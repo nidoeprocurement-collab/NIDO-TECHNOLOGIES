@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import type { MyOrder, MyOrderStatus, OrderCartItem } from '@/contexts/MyOrdersContext';
 
@@ -320,4 +321,13 @@ export async function updateOrderApprovalMetaInSupabase(
   if (error) {
     throw new Error(error.message || 'Unable to update order approval status.');
   }
+  void notifyBusinessEvent({
+    category: 'procurement_notification',
+    module: 'Orders',
+    title: `Procurement Order ${approvalStatus}`,
+    summary: `Procurement Order ${orderNumber} approval status updated to ${approvalStatus}.`,
+    documentNumber: orderNumber,
+    actionLink: `/orders/${orderNumber}`,
+    dedupeKey: `ord-approval-${orderNumber}-${approvalStatus}`,
+  });
 }

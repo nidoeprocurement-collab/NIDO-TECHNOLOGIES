@@ -3,8 +3,18 @@ import type {
   ReportExportFormat,
   ReportRunStatus,
   ScheduleStatus,
-  ReportCreateDraft,
 } from "@/components/reports/report-center/ReportsCenterUI";
+import { supabase } from "./supabase";
+import { hasAuthenticatedSupabaseSession } from "./financeApi";
+import { runBackgroundSupabaseSync } from "./stage6bModulesApi";
+import {
+  deleteSavedReportInSupabase,
+  fetchReportExecutionHistoryFromSupabase,
+  fetchSavedReportsFromSupabase,
+  insertReportExecutionHistoryInSupabase,
+  resolveCurrentUserClientId,
+  upsertSavedReportInSupabase,
+} from "./stage6iTransactionAndReportApi";
 
 const SCHEDULES_KEY = "nido_reports_center_schedules_v1";
 const HISTORY_KEY = "nido_reports_center_history_v1";
@@ -93,6 +103,60 @@ export function getReportCenterSchedules(): StoredReportCenterSchedule[] {
     .filter((record) => Boolean(record?.id && record.name && record.module));
 }
 
+export async function hydrateReportCenterFromSupabase(): Promise<void> {
+  try {
+    if (!(await hasAuthenticatedSupabaseSession())) return;
+    const [reports, history] = await Promise.all([
+      fetchSavedReportsFromSupabase(),
+      fetchReportExecutionHistoryFromSupabase(),
+    ]);
+    if (reports.length > 0) {
+      const mappedSchedules: StoredReportCenterSchedule[] = reports
+        .filter((r) => r.is_scheduled)
+        .map((r) => ({
+          id: r.id,
+          name: r.title,
+          reportType: r.report_type,
+          module: r.module,
+          frequency: r.frequency || "Weekly",
+          recipients: Array.isArray(r.recipients) ? r.recipients : [],
+          nextRun: r.next_run_at || "",
+          status: (r.schedule_status === "Paused" ? "Paused" : "Active") as ScheduleStatus,
+          dateRange: String(r.filters?.dateRange || "This Month"),
+          entityIds: Array.isArray(r.filters?.entityIds) ? (r.filters.entityIds as string[]) : [],
+          allEntities: Boolean(r.filters?.allEntities ?? true),
+          draft: (r.config || {}) as unknown as ReportCreateDraft,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        }));
+      writeList(SCHEDULES_KEY, mappedSchedules);
+    }
+    if (history.length > 0) {
+      const mappedHistory: StoredReportCenterHistory[] = history.map((h) => ({
+        id: h.id,
+        name: h.report_name,
+        scope: h.client_id ? "Client" : "Organization",
+        reportType: h.report_type,
+        module: h.module,
+        generatedAt: new Date(h.executed_at).toLocaleString(),
+        generatedAtIso: h.executed_at,
+        period: "",
+        source: "Supabase",
+        delivery: h.delivery,
+        status: (h.status.includes("Failed") ? "Failed" : "Completed") as ReportRunStatus,
+        format: (h.format as ReportExportFormat) || "CSV",
+        rowCount: h.row_count,
+        columns: [],
+        rows: [],
+        error: h.error_message ?? undefined,
+      }));
+      writeList(HISTORY_KEY, mappedHistory);
+    }
+  } catch {
+    // Keep offline fallback
+  }
+}
+
 export function saveReportCenterSchedule(
   schedule: Omit<StoredReportCenterSchedule, "id" | "createdAt" | "updatedAt"> & { id?: string; createdAt?: string },
 ): StoredReportCenterSchedule {
@@ -106,6 +170,28 @@ export function saveReportCenterSchedule(
     updatedAt: now,
   };
   writeList(SCHEDULES_KEY, [saved, ...current.filter((record) => record.id !== saved.id)]);
+  runBackgroundSupabaseSync("saved report schedule", async () => {
+    const { data } = await supabase.auth.getSession();
+    const uid = data?.session?.user?.id;
+    if (!uid) return;
+    const clientId = await resolveCurrentUserClientId(uid);
+    await upsertSavedReportInSupabase({
+      id: saved.id,
+      owner_user_id: uid,
+      client_id: clientId,
+      title: saved.name,
+      report_type: saved.reportType,
+      module: saved.module,
+      config: saved.draft as unknown as Record<string, unknown>,
+      filters: { dateRange: saved.dateRange, entityIds: saved.entityIds, allEntities: saved.allEntities },
+      is_scheduled: true,
+      frequency: (saved.frequency === "Daily" || saved.frequency === "Weekly" || saved.frequency === "Monthly") ? saved.frequency : "Weekly",
+      schedule_status: saved.status === "Paused" ? "Paused" : "Active",
+      next_run_at: saved.nextRun || null,
+      recipients: saved.recipients,
+      expected_updated_at: existing?.updatedAt,
+    });
+  });
   return saved;
 }
 
@@ -123,6 +209,11 @@ export function updateReportCenterSchedule(
 
 export function deleteReportCenterSchedule(id: string): void {
   writeList(SCHEDULES_KEY, getReportCenterSchedules().filter((record) => record.id !== id));
+  runBackgroundSupabaseSync("delete saved report", async () => {
+    if (await hasAuthenticatedSupabaseSession()) {
+      await deleteSavedReportInSupabase(id);
+    }
+  });
 }
 
 export function getReportCenterHistory(): StoredReportCenterHistory[] {
@@ -139,6 +230,25 @@ export function saveReportCenterHistory(record: Omit<StoredReportCenterHistory, 
     const serialized = JSON.stringify(records);
     if (serialized.length <= MAX_HISTORY_STORAGE_CHARS) {
       writeList(HISTORY_KEY, records);
+      runBackgroundSupabaseSync("report execution history", async () => {
+        const { data } = await supabase.auth.getSession();
+        const uid = data?.session?.user?.id;
+        if (!uid) return;
+        const clientId = await resolveCurrentUserClientId(uid);
+        await insertReportExecutionHistoryInSupabase({
+          report_id: null,
+          owner_user_id: uid,
+          client_id: clientId,
+          report_name: saved.name,
+          report_type: saved.reportType,
+          module: saved.module,
+          format: saved.format,
+          delivery: saved.delivery,
+          status: saved.status,
+          row_count: saved.rowCount,
+          error_message: saved.error ?? null,
+        });
+      });
       return saved;
     }
     records = records.slice(0, records.length - 1);

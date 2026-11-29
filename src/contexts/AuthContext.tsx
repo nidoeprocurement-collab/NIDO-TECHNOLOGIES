@@ -11,6 +11,7 @@ import React, {
   useState,
 } from 'react';
 import { supabase } from '@/lib/supabase';
+import { hydrateStage6bModulesForUser } from '@/lib/stage6bBootstrap';
 import type { ActionKey, ModulePermissions } from '@/lib/permissionsStore';
 import {
   getImpersonationSession,
@@ -310,6 +311,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthenticatedProfile(mappedUser);
         setAccessDenied(false);
         setAccessDeniedReason(null);
+        void hydrateStage6bModulesForUser(mappedUser.id);
 
         return {
           authenticated: true,

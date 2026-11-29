@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import type { InvoiceLineItem, StoredInvoice } from '@/lib/invoiceStore';
 
@@ -78,6 +79,19 @@ export interface DbClientInvoiceRow {
   client_invoice_items?: Array<Record<string, unknown>> | null;
 }
 
+export interface DbNoteItemRow {
+  id: string;
+  description: string;
+  hsn_sac: string | null;
+  quantity: number | string;
+  unit_price: number | string;
+  discount?: number | string;
+  taxable_value: number | string;
+  gst_rate: number | string;
+  gst_amount: number | string;
+  line_total: number | string;
+}
+
 export interface DbNoteRow {
   id: string;
   debit_note_number?: string;
@@ -94,8 +108,24 @@ export interface DbNoteRow {
   taxable_value: number | string;
   gst_amount: number | string;
   total_amount: number | string;
+  discount_amount?: number | string;
+  shipping_charges?: number | string;
+  adjustment?: number | string;
+  tax_mode?: 'tds' | 'tcs' | null;
+  tds_tcs_amount?: number | string;
+  transaction_classification?: string;
+  withholding_type?: 'none' | 'tds' | 'tcs';
+  withholding_section?: string | null;
+  withholding_rate?: number | string;
+  withholding_base_amount?: number | string;
+  withholding_amount?: number | string;
+  gross_total?: number | string;
+  net_settlement_amount?: number | string;
+  withholding_snapshot?: Record<string, unknown> | null;
   status: string;
   remarks: string | null;
+  credit_note_items?: DbNoteItemRow[] | null;
+  debit_note_items?: DbNoteItemRow[] | null;
 }
 
 export interface DbFinancialTransactionRow {
@@ -244,6 +274,20 @@ export async function saveVendorBillInSupabase(
       items.map((it) => ({ ...it, bill_id: saved.id })),
     );
   }
+  if (saved.purchase_order_id && typeof (supabase as { rpc?: unknown })?.rpc === 'function') {
+    await verifyVendorBillThreeWayMatchInSupabase(saved.id).catch(() => null);
+  }
+  void notifyBusinessEvent({
+    category: 'bill_notification',
+    module: 'Bills',
+    title: `Vendor Bill ${saved.status}`,
+    summary: `Vendor Bill ${saved.bill_number} (${saved.vendor_name}) saved with status ${saved.status}.`,
+    documentNumber: saved.bill_number,
+    amountText: `₹${Number(saved.grand_total || 0).toFixed(2)}`,
+    includeFinancialDetails: true,
+    actionLink: '/bills',
+    dedupeKey: `bill-${saved.bill_number}-${saved.status}`,
+  });
   return saved;
 }
 
@@ -333,7 +377,7 @@ export async function loadDebitNotesFromSupabase(): Promise<DbNoteRow[]> {
   assertSupabaseFrom();
   const { data, error } = await supabase
     .from('debit_notes')
-    .select('*')
+    .select('*,debit_note_items(*)')
     .order('created_at', { ascending: false });
   if (error) throw new Error(error.message || 'Unable to load debit notes.');
   return Array.isArray(data) ? (data as DbNoteRow[]) : [];
@@ -343,10 +387,54 @@ export async function loadCreditNotesFromSupabase(): Promise<DbNoteRow[]> {
   assertSupabaseFrom();
   const { data, error } = await supabase
     .from('credit_notes')
-    .select('*')
+    .select('*,credit_note_items(*)')
     .order('created_at', { ascending: false });
   if (error) throw new Error(error.message || 'Unable to load credit notes.');
   return Array.isArray(data) ? (data as DbNoteRow[]) : [];
+}
+
+export async function hasAuthenticatedSupabaseSession(): Promise<boolean> {
+  try {
+    if (typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession !== 'function') {
+      return false;
+    }
+    const { data } = await supabase.auth.getSession();
+    return Boolean(data?.session?.user?.id);
+  } catch {
+    return false;
+  }
+}
+
+export async function allocateDocumentNumberInSupabase(
+  seqKey: string,
+  customPrefix?: string | null,
+): Promise<string> {
+  const { data, error } = await supabase.rpc('allocate_user_document_number', {
+    p_seq_key: seqKey,
+    p_custom_prefix: customPrefix ?? null,
+  });
+  if (error || !data) {
+    throw new Error(error?.message || `Unable to allocate ${seqKey} document number.`);
+  }
+  return String(data);
+}
+
+/**
+ * Allocates a server-side document number when an authenticated Supabase
+ * session exists. Falls back to the isolated offline generator only when no
+ * authenticated session is active; never silently fabricates a number if the
+ * server RPC fails during an authenticated session.
+ */
+export async function resolveAuthoritativeDocumentNumber(
+  seqKey: string,
+  offlineFallback: () => string,
+  customPrefix?: string | null,
+): Promise<string> {
+  const authenticated = await hasAuthenticatedSupabaseSession();
+  if (!authenticated) {
+    return offlineFallback();
+  }
+  return allocateDocumentNumberInSupabase(seqKey, customPrefix);
 }
 
 export async function loadFinancialTransactionsFromSupabase(
@@ -405,5 +493,328 @@ export async function recordFinancialPaymentInSupabase(params: {
   if (error) {
     throw new Error(error.message || 'Unable to record financial payment.');
   }
-  return data as DbFinancialTransactionRow;
+  const saved = data as DbFinancialTransactionRow;
+  void notifyBusinessEvent({
+    category: 'payment_notification',
+    module: 'Payments',
+    title: 'Payment Recorded',
+    summary: `${params.ledgerType === 'receivable' ? 'Payment receipt' : 'Vendor payment'} ${saved.transaction_ref} recorded for ${params.partyName}.`,
+    documentNumber: saved.transaction_ref,
+    amountText: `₹${Number(params.amount || 0).toFixed(2)}`,
+    includeFinancialDetails: true,
+    clientId: params.clientId ?? null,
+    dedupeKey: `pmt-${params.idempotencyKey || saved.transaction_ref}`,
+  });
+  return saved;
+}
+
+export type CanonicalFinancialNoteStatus =
+  | 'Draft'
+  | 'Pending Approval'
+  | 'Approved'
+  | 'Issued'
+  | 'Applied'
+  | 'Cancelled';
+
+export function normalizeFinancialNoteStatus(status: string): CanonicalFinancialNoteStatus {
+  const s = status.trim().toLowerCase();
+  if (s === 'draft') return 'Draft';
+  if (s === 'pending approval' || s === 'pending') return 'Pending Approval';
+  if (s === 'approved') return 'Approved';
+  if (s === 'open' || s === 'issued') return 'Issued';
+  if (s === 'applied') return 'Applied';
+  if (s === 'cancelled' || s === 'void') return 'Cancelled';
+  return 'Draft';
+}
+
+export function toUiCreditNoteStatus(status: string): 'draft' | 'open' {
+  return normalizeFinancialNoteStatus(status) === 'Draft' ? 'draft' : 'open';
+}
+
+export function toUiVendorCreditStatus(status: string): 'DRAFT' | 'OPEN' | 'APPLIED' {
+  const canonical = normalizeFinancialNoteStatus(status);
+  if (canonical === 'Applied') return 'APPLIED';
+  if (canonical === 'Draft') return 'DRAFT';
+  return 'OPEN';
+}
+
+export async function saveClientInvoiceAtomicInSupabase(
+  invoice: StoredInvoice,
+  actorName?: string,
+): Promise<DbClientInvoiceRow> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('save_client_invoice_atomic', {
+    p_payload: {
+      invoice_number: invoice.invoiceNumber,
+      source_proforma_id: invoice.sourceProformaId && isSupabaseUuid(invoice.sourceProformaId) ? invoice.sourceProformaId : null,
+      client_id: invoice.clientId && isSupabaseUuid(invoice.clientId) ? invoice.clientId : null,
+      client_name: invoice.clientName,
+      contact_person: invoice.contactPerson || null,
+      client_gstin: invoice.clientGstin || null,
+      client_contact: invoice.clientContact || null,
+      client_contacts: invoice.clientContacts || [],
+      billing_address: invoice.billingAddress || null,
+      shipping_address: invoice.shippingAddress || null,
+      place_of_supply: invoice.placeOfSupply || null,
+      invoice_date: invoice.invoiceDate || new Date().toISOString().slice(0, 10),
+      due_date: invoice.dueDate || null,
+      originating_order_number: invoice.originatingOrderId || null,
+      po_reference: invoice.poReference || null,
+      shipping_charges: invoice.shippingCharges || 0,
+      platform_fee: invoice.platformFee || 0,
+      adjustment: invoice.adjustment || 0,
+      terms_conditions: invoice.termsConditions || null,
+      bank_snapshot: {
+        bankName: invoice.bankName || '',
+        bankAccountName: invoice.bankAccountName || '',
+        bankAccountNo: invoice.bankAccountNo || '',
+        bankIfsc: invoice.bankIfsc || '',
+        bankBranch: invoice.bankBranch || '',
+      },
+      notes: invoice.notes || null,
+      status: invoice.status,
+      archived: Boolean(invoice.archived),
+      sent_at: invoice.sentAt || null,
+      actor_name: actorName || 'NIDO Staff',
+      line_items: (invoice.lineItems || []).map((li) => ({
+        sub_order_id: li.subOrderId || null,
+        description: li.description,
+        item_details: li.itemDetails || null,
+        hsn_sac: li.hsnSac || null,
+        quantity: li.quantity,
+        rate: li.rate,
+        discount: li.discount || 0,
+        discount_pct: li.discountPct || 0,
+        tax_percent: li.taxPercent || 0,
+        tax_type: li.taxType || null,
+      })),
+    },
+  });
+  if (error) throw new Error(error.message || 'Unable to save client invoice.');
+  const saved = data as DbClientInvoiceRow;
+  void notifyBusinessEvent({
+    category: 'invoice_notification',
+    module: 'Invoices',
+    title: `Client Invoice ${saved.status}`,
+    summary: `Invoice ${saved.invoice_number} for ${saved.client_name} saved with status ${saved.status}.`,
+    documentNumber: saved.invoice_number,
+    amountText: `₹${Number(saved.grand_total || 0).toFixed(2)}`,
+    includeFinancialDetails: true,
+    clientId: saved.client_id ?? null,
+    actionLink: `/invoices/${saved.invoice_number}`,
+    dedupeKey: `inv-${saved.invoice_number}-${saved.status}`,
+  });
+  return saved;
+}
+
+export async function saveSalesQuoteAtomicInSupabase(payload: Record<string, unknown>) {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('save_sales_quote_atomic', {
+    p_payload: payload,
+  });
+  if (error) throw new Error(error.message || 'Unable to save sales quote.');
+  return data;
+}
+
+export interface AtomicNoteItemInput {
+  description: string;
+  hsn_sac?: string | null;
+  quantity: number;
+  unit_price: number;
+  discount?: number;
+  gst_rate: number;
+}
+
+export interface AtomicNotePayload {
+  noteNumber?: string | null;
+  partyType: 'client' | 'vendor';
+  clientId?: string | null;
+  vendorId?: string | null;
+  partyName: string;
+  invoiceId?: string | null;
+  billId?: string | null;
+  sourceDocumentNumber?: string | null;
+  noteDate?: string;
+  reason: string;
+  shippingCharges?: number;
+  adjustment?: number;
+  taxMode?: 'tds' | 'tcs' | null;
+  tdsTcsAmount?: number;
+  transactionClassification?: string;
+  withholdingSection?: string | null;
+  status: string;
+  remarks?: string | null;
+  items: AtomicNoteItemInput[];
+  actorName?: string;
+}
+
+export async function saveCreditNoteAtomicInSupabase(input: AtomicNotePayload): Promise<DbNoteRow> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('save_credit_note_atomic', {
+    p_payload: {
+      credit_note_number: input.noteNumber || null,
+      party_type: input.partyType,
+      client_id: input.clientId && isSupabaseUuid(input.clientId) ? input.clientId : null,
+      vendor_id: input.vendorId && isSupabaseUuid(input.vendorId) ? input.vendorId : null,
+      party_name: input.partyName,
+      invoice_id: input.invoiceId && isSupabaseUuid(input.invoiceId) ? input.invoiceId : null,
+      bill_id: input.billId && isSupabaseUuid(input.billId) ? input.billId : null,
+      source_document_number: input.sourceDocumentNumber || null,
+      note_date: input.noteDate || new Date().toISOString().slice(0, 10),
+      reason: input.reason,
+      shipping_charges: input.shippingCharges || 0,
+      adjustment: input.adjustment || 0,
+      tax_mode: input.taxMode ?? null,
+      tds_tcs_amount: input.tdsTcsAmount || 0,
+      transaction_classification: input.transactionClassification || (input.partyType === 'vendor' ? 'vendor_credit_note' : 'client_credit_note'),
+      withholding_section: input.withholdingSection ?? null,
+      status: normalizeFinancialNoteStatus(input.status),
+      remarks: input.remarks || null,
+      actor_name: input.actorName || 'NIDO Staff',
+      items: input.items,
+    },
+  });
+  if (error) throw new Error(error.message || 'Unable to save credit note.');
+  const saved = data as DbNoteRow;
+  void notifyBusinessEvent({
+    category: 'invoice_bill_notification',
+    module: 'Credit Notes',
+    title: `Credit Note ${saved.status}`,
+    summary: `Credit Note ${saved.credit_note_number || saved.id} for ${input.partyName} saved with status ${saved.status}.`,
+    documentNumber: saved.credit_note_number || undefined,
+    amountText: `₹${Number(saved.grand_total || 0).toFixed(2)}`,
+    includeFinancialDetails: true,
+    clientId: input.clientId ?? null,
+    dedupeKey: `cn-${saved.credit_note_number || saved.id}-${saved.status}`,
+  });
+  return saved;
+}
+
+export async function saveDebitNoteAtomicInSupabase(input: AtomicNotePayload): Promise<DbNoteRow> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('save_debit_note_atomic', {
+    p_payload: {
+      debit_note_number: input.noteNumber || null,
+      party_type: input.partyType,
+      client_id: input.clientId && isSupabaseUuid(input.clientId) ? input.clientId : null,
+      vendor_id: input.vendorId && isSupabaseUuid(input.vendorId) ? input.vendorId : null,
+      party_name: input.partyName,
+      invoice_id: input.invoiceId && isSupabaseUuid(input.invoiceId) ? input.invoiceId : null,
+      bill_id: input.billId && isSupabaseUuid(input.billId) ? input.billId : null,
+      source_document_number: input.sourceDocumentNumber || null,
+      note_date: input.noteDate || new Date().toISOString().slice(0, 10),
+      reason: input.reason,
+      shipping_charges: input.shippingCharges || 0,
+      adjustment: input.adjustment || 0,
+      tax_mode: input.taxMode ?? null,
+      tds_tcs_amount: input.tdsTcsAmount || 0,
+      transaction_classification: input.transactionClassification || (input.partyType === 'vendor' ? 'vendor_debit_note' : 'client_debit_note'),
+      withholding_section: input.withholdingSection ?? null,
+      status: normalizeFinancialNoteStatus(input.status),
+      remarks: input.remarks || null,
+      actor_name: input.actorName || 'NIDO Staff',
+      items: input.items,
+    },
+  });
+  if (error) throw new Error(error.message || 'Unable to save debit note.');
+  const saved = data as DbNoteRow;
+  void notifyBusinessEvent({
+    category: 'invoice_bill_notification',
+    module: 'Debit Notes',
+    title: `Debit Note ${saved.status}`,
+    summary: `Debit Note ${saved.debit_note_number || saved.id} for ${input.partyName} saved with status ${saved.status}.`,
+    documentNumber: saved.debit_note_number || undefined,
+    amountText: `₹${Number(saved.grand_total || 0).toFixed(2)}`,
+    includeFinancialDetails: true,
+    clientId: input.clientId ?? null,
+    dedupeKey: `dn-${saved.debit_note_number || saved.id}-${saved.status}`,
+  });
+  return saved;
+}
+
+export async function applyVendorCreditAtomicInSupabase(params: {
+  creditNoteId: string;
+  billId: string;
+  amount?: number;
+  idempotencyKey?: string;
+  actorName?: string;
+}) {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('apply_vendor_credit_atomic', {
+    p_credit_note_id: params.creditNoteId,
+    p_bill_id: params.billId,
+    p_amount: params.amount ?? null,
+    p_idempotency_key: params.idempotencyKey ?? null,
+    p_actor_name: params.actorName ?? 'Finance Team',
+  });
+  if (error) throw new Error(error.message || 'Unable to apply vendor credit to bill.');
+  return data;
+}
+
+export interface ThreeWayMatchDiscrepancy {
+  type: string;
+  item?: string;
+  message?: string;
+  billed_total?: number;
+  po_qty?: number;
+  accepted_qty?: number;
+  bill_price?: number;
+  po_price?: number;
+}
+
+export interface ThreeWayMatchResult {
+  matched: boolean;
+  status: 'matched' | 'mismatch' | 'unlinked';
+  discrepancies: ThreeWayMatchDiscrepancy[];
+  checked_at: string;
+}
+
+export async function verifyVendorBillThreeWayMatchInSupabase(
+  billId: string,
+): Promise<ThreeWayMatchResult> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('verify_vendor_bill_three_way_match', {
+    p_bill_id: billId,
+  });
+  if (error) throw new Error(error.message || 'Unable to verify 3-way match.');
+  return data as ThreeWayMatchResult;
+}
+
+export interface FinancialReconciliationSummary {
+  total_po_value: number;
+  goods_received_value: number;
+  vendor_bill_gross_value: number;
+  vendor_bill_tds_withholding: number;
+  vendor_bill_net_payable: number;
+  vendor_outstanding_balance: number;
+  vendor_payments_made: number;
+  client_invoice_value: number;
+  client_payments_received: number;
+  client_outstanding_balance: number;
+  partially_received_orders: number;
+  unbilled_accepted_grns: number;
+  bills_awaiting_approval: number;
+  payment_allocation_discrepancies: number;
+  generated_at: string;
+}
+
+export async function loadFinancialReconciliationSummaryFromSupabase(): Promise<FinancialReconciliationSummary> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('get_financial_reconciliation_summary');
+  if (error) throw new Error(error.message || 'Unable to load financial reconciliation summary.');
+  return data as FinancialReconciliationSummary;
 }

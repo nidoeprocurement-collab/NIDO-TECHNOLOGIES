@@ -16,6 +16,7 @@ export interface GeneratedInvoiceEntry {
 export interface RecurringInvoice {
   id: string;
   profileName: string;
+  clientId?: string;
   clientName: string;
   clientGstin?: string;
   billingAddress?: string;
@@ -41,7 +42,77 @@ export interface RecurringInvoice {
   updatedAt: string;
 }
 
+import {
+  deleteRecurringInvoiceInSupabase,
+  fetchRecurringInvoicesFromSupabase,
+  isValidUuid,
+  runBackgroundSupabaseSync,
+  upsertRecurringInvoiceInSupabase,
+} from './stage6bModulesApi';
+
 const STORE_KEY = 'nido_recurring_invoices';
+let cachedRecurring: RecurringInvoice[] | null = null;
+
+export async function hydrateRecurringInvoicesFromSupabase(): Promise<RecurringInvoice[]> {
+  try {
+    const rows = await fetchRecurringInvoicesFromSupabase();
+    const mapped: RecurringInvoice[] = rows.map((r) => ({
+      id: r.id,
+      profileName: r.profile_name,
+      clientName: r.client_name,
+      clientGstin: r.client_gstin ?? undefined,
+      billingAddress: r.billing_address ?? undefined,
+      subtotal: Number(r.subtotal),
+      taxAmount: Number(r.tax_amount),
+      grandTotal: Number(r.grand_total),
+      frequency: r.frequency,
+      status: r.status,
+      startDate: r.start_date,
+      endDate: r.end_date ?? undefined,
+      nextInvoiceDate: r.next_invoice_date,
+      lastInvoiceDate: r.last_invoice_date ?? undefined,
+      paymentTerms: r.payment_terms,
+      notes: r.notes ?? undefined,
+      invoicesSent: r.invoices_sent,
+      generatedInvoices: r.generated_invoices as GeneratedInvoiceEntry[],
+      createdAt: '',
+      updatedAt: '',
+    }));
+    cachedRecurring = mapped;
+    window.dispatchEvent(new CustomEvent('recurringInvoicesUpdated'));
+    return mapped;
+  } catch {
+    return getAllRecurring();
+  }
+}
+
+function syncRecurringToSupabase(rec: RecurringInvoice): void {
+  runBackgroundSupabaseSync('recurring invoice', () =>
+    upsertRecurringInvoiceInSupabase({
+      id: isValidUuid(rec.id) ? rec.id : crypto.randomUUID(),
+      profile_name: rec.profileName,
+      client_id: isValidUuid(rec.clientId) ? rec.clientId : null,
+      client_name: rec.clientName,
+      client_gstin: rec.clientGstin ?? null,
+      billing_address: rec.billingAddress ?? null,
+      subtotal: rec.subtotal || 0,
+      tax_amount: rec.taxAmount || 0,
+      grand_total: rec.grandTotal || 0,
+      frequency: rec.frequency,
+      status: rec.status,
+      start_date: rec.startDate,
+      end_date: rec.endDate ?? null,
+      next_invoice_date: rec.nextInvoiceDate,
+      last_invoice_date: rec.lastInvoiceDate ?? null,
+      payment_terms: rec.paymentTerms || 'Net 30',
+      notes: rec.notes ?? null,
+      invoice_template: {},
+      invoices_sent: rec.invoicesSent || 0,
+      generated_invoices: rec.generatedInvoices || [],
+      execution_history: [],
+    }),
+  );
+}
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 function nextDate(from: string, freq: RecurringFrequency): string {
@@ -58,6 +129,7 @@ function nextDate(from: string, freq: RecurringFrequency): string {
 
 // ─── CRUD ──────────────────────────────────────────────────────────────────────
 export function getAllRecurring(): RecurringInvoice[] {
+  if (cachedRecurring) return cachedRecurring;
   try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch { return []; }
 }
 
@@ -65,13 +137,21 @@ export function saveRecurring(rec: RecurringInvoice): void {
   const all = getAllRecurring();
   const idx = all.findIndex(r => r.id === rec.id);
   if (idx >= 0) all[idx] = rec; else all.unshift(rec);
+  if (cachedRecurring !== null) cachedRecurring = all;
   localStorage.setItem(STORE_KEY, JSON.stringify(all));
+  syncRecurringToSupabase(rec);
   window.dispatchEvent(new CustomEvent('recurringInvoicesUpdated'));
 }
 
 export function deleteRecurring(id: string): void {
   const all = getAllRecurring().filter(r => r.id !== id);
+  if (cachedRecurring !== null) cachedRecurring = all;
   localStorage.setItem(STORE_KEY, JSON.stringify(all));
+  if (isValidUuid(id)) {
+    runBackgroundSupabaseSync('recurring invoice deletion', () =>
+      deleteRecurringInvoiceInSupabase(id),
+    );
+  }
   window.dispatchEvent(new CustomEvent('recurringInvoicesUpdated'));
 }
 
@@ -83,7 +163,9 @@ export function toggleStatus(id: string): void {
   rec.status = rec.status === 'active' ? 'paused' : 'active';
   rec.updatedAt = new Date().toISOString();
   all[idx] = rec;
+  if (cachedRecurring !== null) cachedRecurring = all;
   localStorage.setItem(STORE_KEY, JSON.stringify(all));
+  syncRecurringToSupabase(rec);
   window.dispatchEvent(new CustomEvent('recurringInvoicesUpdated'));
 }
 

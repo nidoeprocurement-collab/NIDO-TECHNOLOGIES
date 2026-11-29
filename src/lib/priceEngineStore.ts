@@ -15,6 +15,8 @@ import { getVendors } from './vendorDataStore';
 import { getClients } from './clientStore';
 import { getClientCatalog, saveClientCatalog, updateClientCatalogProductPrice } from './clientCatalogStore';
 import { getEffectiveVendorTaxPct, getEffectiveTaxPctForCategory } from './taxEngine';
+import { supabase } from './supabase';
+import { isValidUuid, runBackgroundSupabaseSync } from './stage6bModulesApi';
 
 // ─── Per-vendor / per-client settings ──────────────────────────────────────
 // Charges/margins aren't captured anywhere else in the real data sources
@@ -38,7 +40,33 @@ export interface VendorCommonSettings {
 
 const DEFAULT_VENDOR_SETTINGS: VendorCommonSettings = { logisticsPct: 0, handlingPct: 0, extraCharges: [] };
 
+let cachedVendorSettings: Record<string, VendorCommonSettings> | null = null;
+
+export async function hydrateVendorPriceEngineSettingsFromSupabase(): Promise<void> {
+  try {
+    if (typeof (supabase as { from?: unknown })?.from !== 'function') return;
+    const { data, error } = await supabase
+      .from('vendor_price_engine_settings')
+      .select('vendor_id, logistics_pct, handling_pct, extra_charges');
+    if (error || !Array.isArray(data)) return;
+    const mapped: Record<string, VendorCommonSettings> = {};
+    for (const row of data) {
+      mapped[String(row.vendor_id)] = {
+        logisticsPct: Number(row.logistics_pct) || 0,
+        handlingPct: Number(row.handling_pct) || 0,
+        extraCharges: Array.isArray(row.extra_charges) ? (row.extra_charges as ChargeItem[]) : [],
+      };
+    }
+    cachedVendorSettings = mapped;
+    localStorage.setItem(VENDOR_SETTINGS_KEY, JSON.stringify(mapped));
+    window.dispatchEvent(new Event('priceEngineSettingsUpdated'));
+  } catch {
+    // Offline fallback uses local cache
+  }
+}
+
 function getAllVendorSettings(): Record<string, VendorCommonSettings> {
+  if (cachedVendorSettings) return cachedVendorSettings;
   try {
     const raw = localStorage.getItem(VENDOR_SETTINGS_KEY);
     if (raw) return JSON.parse(raw);
@@ -54,9 +82,25 @@ export function getVendorCommonSettings(vendorId: string): VendorCommonSettings 
 }
 
 export function saveVendorCommonSettings(vendorId: string, settings: VendorCommonSettings): void {
-  const all = getAllVendorSettings();
-  all[vendorId] = settings;
+  const all = { ...getAllVendorSettings(), [vendorId]: settings };
+  cachedVendorSettings = all;
   localStorage.setItem(VENDOR_SETTINGS_KEY, JSON.stringify(all));
+  if (isValidUuid(vendorId)) {
+    runBackgroundSupabaseSync('vendor price engine settings', async () => {
+      const { error } = await supabase
+        .from('vendor_price_engine_settings')
+        .upsert(
+          {
+            vendor_id: vendorId,
+            logistics_pct: settings.logisticsPct,
+            handling_pct: settings.handlingPct,
+            extra_charges: settings.extraCharges,
+          },
+          { onConflict: 'vendor_id' },
+        );
+      if (error) throw new Error(error.message);
+    });
+  }
   window.dispatchEvent(new Event('priceEngineSettingsUpdated'));
 }
 

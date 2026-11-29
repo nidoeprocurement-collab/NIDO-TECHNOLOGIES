@@ -2,6 +2,14 @@
 // Single source of truth for all tax calculations across the platform.
 // Every module must derive tax through this engine — never calculate separately.
 
+import {
+  loadDefaultNidoOrgSettingsFromSupabase,
+  saveDefaultNidoOrgSettingsToSupabase,
+} from './settingsApi';
+import { runBackgroundSupabaseSync } from './stage6bModulesApi';
+import { supabase } from './supabase';
+import type { WithholdingRuleConfig } from './withholdingEngine';
+
 // ─── Storage keys ─────────────────────────────────────────────────────────────
 const KEYS = {
   TAX_CATEGORIES:        'nido_tax_categories',
@@ -11,10 +19,63 @@ const KEYS = {
   VENDOR_TAX_SETTINGS:   'nido_vendor_tax_settings',
   CLIENT_TAX_SETTINGS:   'nido_client_tax_settings',
   SERVICE_TAX_SETTINGS:  'nido_service_tax_settings',
+  WITHHOLDING_RULES:     'nido_tax_withholding_rules',
   TAX_AUDIT_LOG:         'nido_tax_audit_log',
 } as const;
 
+let cachedTaxSettings: Record<string, unknown> | null = null;
+
+function buildTaxSettingsSnapshot(): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = { ...(cachedTaxSettings ?? {}) };
+  for (const key of Object.values(KEYS)) {
+    if (snapshot[key] === undefined) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) snapshot[key] = JSON.parse(raw);
+      } catch { /* ignore */ }
+    }
+  }
+  return snapshot;
+}
+
+export async function hydrateTaxEngineFromSupabase(): Promise<void> {
+  try {
+    const { organization, settings } = await loadDefaultNidoOrgSettingsFromSupabase();
+    if (!organization || !settings || typeof settings.taxEngine !== 'object' || settings.taxEngine === null) {
+      return;
+    }
+    const remote = settings.taxEngine as Record<string, unknown>;
+    cachedTaxSettings = { ...remote };
+    for (const key of Object.values(KEYS)) {
+      if (remote[key] !== undefined) {
+        try {
+          localStorage.setItem(key, JSON.stringify(remote[key]));
+        } catch { /* ignore */ }
+      }
+    }
+    window.dispatchEvent(new CustomEvent('taxEngineUpdated', { detail: { key: 'supabase_hydrate' } }));
+    window.dispatchEvent(new Event('priceEngineSettingsUpdated'));
+  } catch {
+    // Offline / non-configuration-reader fallback uses existing local cache/defaults
+  }
+}
+
+function syncTaxEngineToSupabase(): void {
+  const snapshot = buildTaxSettingsSnapshot();
+  runBackgroundSupabaseSync('tax engine settings', async () => {
+    const { organization, settings } = await loadDefaultNidoOrgSettingsFromSupabase();
+    if (!organization) return;
+    await saveDefaultNidoOrgSettingsToSupabase(organization.id, {
+      ...(settings ?? {}),
+      taxEngine: snapshot,
+    });
+  });
+}
+
 function load<T>(key: string, fallback: T): T {
+  if (cachedTaxSettings && cachedTaxSettings[key] !== undefined) {
+    return cachedTaxSettings[key] as T;
+  }
   try {
     const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as T;
@@ -23,7 +84,9 @@ function load<T>(key: string, fallback: T): T {
 }
 
 function save(key: string, value: unknown): void {
+  cachedTaxSettings = { ...(cachedTaxSettings ?? {}), [key]: value };
   localStorage.setItem(key, JSON.stringify(value));
+  syncTaxEngineToSupabase();
   window.dispatchEvent(new CustomEvent('taxEngineUpdated', { detail: { key } }));
   // Also notify price-engine-aware pages so they re-render with updated tax rates
   window.dispatchEvent(new Event('priceEngineSettingsUpdated'));
@@ -60,6 +123,50 @@ const DEFAULT_TAX_CATEGORIES: TaxCategory[] = [
 
 export function getTaxCategories(): TaxCategory[] {
   return load(KEYS.TAX_CATEGORIES, DEFAULT_TAX_CATEGORIES);
+}
+
+export function getWithholdingRules(): WithholdingRuleConfig[] {
+  return load<WithholdingRuleConfig[]>(KEYS.WITHHOLDING_RULES, []);
+}
+
+export async function saveWithholdingRulesToSupabase(
+  rules: WithholdingRuleConfig[],
+  auditUser = 'System',
+): Promise<WithholdingRuleConfig[]> {
+  const prev = getWithholdingRules();
+  const hasAuth =
+    typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession === 'function'
+    && Boolean((await supabase.auth.getSession()).data?.session?.user?.id);
+
+  if (hasAuth && typeof (supabase as { rpc?: unknown })?.rpc === 'function') {
+    const { data, error } = await supabase.rpc('save_withholding_rules_atomic', {
+      p_rules: rules,
+      p_actor_name: auditUser,
+    });
+    if (error) {
+      throw new Error(error.message || 'Unable to save withholding rules.');
+    }
+    const saved = Array.isArray(data) ? (data as WithholdingRuleConfig[]) : rules;
+    cachedTaxSettings = { ...(cachedTaxSettings ?? {}), [KEYS.WITHHOLDING_RULES]: saved, withholdingRules: saved };
+    localStorage.setItem(KEYS.WITHHOLDING_RULES, JSON.stringify(saved));
+    recordAuditEntry({
+      user: auditUser,
+      module: 'Withholding Rules (TDS/TCS)',
+      prevValue: JSON.stringify(prev),
+      newValue: JSON.stringify(saved),
+    });
+    window.dispatchEvent(new CustomEvent('taxEngineUpdated', { detail: { key: KEYS.WITHHOLDING_RULES } }));
+    return saved;
+  }
+
+  recordAuditEntry({
+    user: auditUser,
+    module: 'Withholding Rules (TDS/TCS)',
+    prevValue: JSON.stringify(prev),
+    newValue: JSON.stringify(rules),
+  });
+  save(KEYS.WITHHOLDING_RULES, rules);
+  return rules;
 }
 
 export function saveTaxCategories(categories: TaxCategory[], auditUser = 'System'): void {

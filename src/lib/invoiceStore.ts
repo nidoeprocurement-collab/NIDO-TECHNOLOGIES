@@ -2,14 +2,17 @@ import { getPrefix } from './configService';
 import type { ProductCommercialTerms } from './productCommercialTerms';
 import { isPhysicalOrHybridProduct } from './productTypeRules';
 import { supabase } from './supabase';
-import { saveClientInvoiceInSupabase } from './financeApi';
+import {
+  resolveAuthoritativeDocumentNumber,
+  saveClientInvoiceAtomicInSupabase,
+} from './financeApi';
 
 function syncInvoiceToSupabase(invoice: StoredInvoice): void {
   try {
     if (typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession !== 'function') return;
     void supabase.auth.getSession().then(({ data }) => {
       if (data?.session?.user?.id) {
-        void saveClientInvoiceInSupabase(invoice).catch(() => {});
+        void saveClientInvoiceAtomicInSupabase(invoice).catch(() => {});
       }
     });
   } catch {
@@ -344,6 +347,13 @@ export function archiveInvoice(id: string, reason: string): void {
 export function deleteInvoice(id: string): void {
   localStorage.setItem(STORE_KEY, JSON.stringify(seedInvoices().filter((invoice) => invoice.id !== id)));
   window.dispatchEvent(new Event('nidoInvoicesUpdated'));
+}
+
+export async function allocateInvoiceNumber(isProforma = false): Promise<string> {
+  return resolveAuthoritativeDocumentNumber(
+    isProforma ? 'PRO_INV' : 'INV',
+    isProforma ? generateProformaInvoiceNumber : generateInvoiceNumber,
+  );
 }
 
 export function generateInvoiceNumber(): string {

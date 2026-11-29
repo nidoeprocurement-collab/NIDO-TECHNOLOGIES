@@ -2,6 +2,12 @@
 // Single source of truth for all SLA rules across the platform.
 // Every module must derive SLA timelines, thresholds, and escalation rules from here.
 
+import {
+  loadDefaultNidoOrgSettingsFromSupabase,
+  saveDefaultNidoOrgSettingsToSupabase,
+} from './settingsApi';
+import { runBackgroundSupabaseSync } from './stage6bModulesApi';
+
 const KEYS = {
   VENDOR_SLA:       'nido_sla_vendor',
   CLIENT_SLA:       'nido_sla_client',
@@ -13,7 +19,58 @@ const KEYS = {
   AUDIT_LOG:        'nido_sla_audit_log',
 } as const;
 
+let cachedSlaSettings: Record<string, unknown> | null = null;
+
+function buildSlaSettingsSnapshot(): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = { ...(cachedSlaSettings ?? {}) };
+  for (const key of Object.values(KEYS)) {
+    if (snapshot[key] === undefined) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) snapshot[key] = JSON.parse(raw);
+      } catch { /* ignore */ }
+    }
+  }
+  return snapshot;
+}
+
+export async function hydrateSlaEngineFromSupabase(): Promise<void> {
+  try {
+    const { organization, settings } = await loadDefaultNidoOrgSettingsFromSupabase();
+    if (!organization || !settings || typeof settings.slaEngine !== 'object' || settings.slaEngine === null) {
+      return;
+    }
+    const remote = settings.slaEngine as Record<string, unknown>;
+    cachedSlaSettings = { ...remote };
+    for (const key of Object.values(KEYS)) {
+      if (remote[key] !== undefined) {
+        try {
+          localStorage.setItem(key, JSON.stringify(remote[key]));
+        } catch { /* ignore */ }
+      }
+    }
+    window.dispatchEvent(new CustomEvent('slaEngineUpdated', { detail: { key: 'supabase_hydrate' } }));
+  } catch {
+    // Offline / non-configuration-reader fallback uses existing local cache/defaults
+  }
+}
+
+function syncSlaEngineToSupabase(): void {
+  const snapshot = buildSlaSettingsSnapshot();
+  runBackgroundSupabaseSync('SLA engine settings', async () => {
+    const { organization, settings } = await loadDefaultNidoOrgSettingsFromSupabase();
+    if (!organization) return;
+    await saveDefaultNidoOrgSettingsToSupabase(organization.id, {
+      ...(settings ?? {}),
+      slaEngine: snapshot,
+    });
+  });
+}
+
 function load<T>(key: string, fallback: T): T {
+  if (cachedSlaSettings && cachedSlaSettings[key] !== undefined) {
+    return cachedSlaSettings[key] as T;
+  }
   try {
     const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as T;
@@ -22,7 +79,9 @@ function load<T>(key: string, fallback: T): T {
 }
 
 function save(key: string, value: unknown): void {
+  cachedSlaSettings = { ...(cachedSlaSettings ?? {}), [key]: value };
   localStorage.setItem(key, JSON.stringify(value));
+  syncSlaEngineToSupabase();
   window.dispatchEvent(new CustomEvent('slaEngineUpdated', { detail: { key } }));
 }
 

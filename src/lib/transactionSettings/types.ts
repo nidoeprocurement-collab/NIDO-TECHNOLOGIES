@@ -52,6 +52,7 @@ export interface DigitalSignatureSetting {
   authorizedPerson: string;
   designation: string;
   description: string;
+  storagePath?: string;
   signatureImageDataUrl?: string;
   isActive: boolean;
   isDefault: boolean;

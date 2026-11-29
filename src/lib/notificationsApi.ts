@@ -55,6 +55,15 @@ export async function markNotificationReadInSupabase(notificationId: string): Pr
   if (error) throw new Error(error.message || 'Unable to mark notification as read.');
 }
 
+export async function markAllNotificationsReadInSupabase(): Promise<number> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('mark_all_notifications_read');
+  if (error) throw new Error(error.message || 'Unable to mark all notifications as read.');
+  return Number(data ?? 0);
+}
+
 export async function createUserNotificationInSupabase(params: {
   recipientUserId: string;
   title: string;

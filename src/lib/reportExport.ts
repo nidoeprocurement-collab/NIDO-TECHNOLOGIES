@@ -1,6 +1,6 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import * as XLSX from "xlsx";
+import { buildXlsxBase64, downloadXlsxFile } from "@/lib/excelHelpers";
 import type { ReportExportColumn, ReportExportData } from "@/contexts/ReportControlsContext";
 
 export type ReportFileFormat = "CSV" | "Excel" | "PDF";
@@ -54,13 +54,13 @@ export function reportDataToCsv(
   return [...preamble.map(csvValue), ...(preamble.length ? [""] : []), header, ...body].join("\r\n");
 }
 
-export function createReportExportAttachment(
+export async function createReportExportAttachment(
   format: ReportFileFormat,
   title: string,
   columns: ReportExportColumn[],
   rows: ReportExportData["rows"],
   options: ReportExportOptions = {},
-): { filename: string; content: string } {
+): Promise<{ filename: string; content: string }> {
   const name = safeFileName(title);
   const date = new Date().toISOString().slice(0, 10);
   const preamble = options.headerContext?.length ? [title, ...options.headerContext] : [];
@@ -71,17 +71,15 @@ export function createReportExportAttachment(
   }
 
   if (format === "Excel") {
-    const worksheet = XLSX.utils.aoa_to_sheet([
+    const aoa = [
       ...preamble.map((line) => [line]),
       ...(preamble.length ? [[]] : []),
       columns.map((column) => column.label),
       ...rows.map((row) => columns.map((column) => cellText(row[column.key]))),
-    ]);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
+    ];
     return {
       filename: `${name}-${date}.xlsx`,
-      content: XLSX.write(workbook, { type: "base64", bookType: "xlsx" }),
+      content: await buildXlsxBase64(aoa, "Report", preamble.length ? preamble.length + 1 : 0),
     };
   }
 
@@ -134,15 +132,13 @@ export function downloadReportExport(
   }
 
   if (format === "Excel") {
-    const worksheet = XLSX.utils.aoa_to_sheet([
+    const aoa = [
       ...preamble.map((line) => [line]),
       ...(preamble.length ? [[]] : []),
       columns.map((column) => column.label),
       ...rows.map((row) => columns.map((column) => cellText(row[column.key]))),
-    ]);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
-    XLSX.writeFile(workbook, `${name}-${date}.xlsx`);
+    ];
+    void downloadXlsxFile(aoa, `${name}-${date}.xlsx`, "Report", preamble.length ? preamble.length + 1 : 0);
     return;
   }
 

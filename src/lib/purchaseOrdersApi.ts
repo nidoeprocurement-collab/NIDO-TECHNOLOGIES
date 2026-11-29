@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { getCatalogProducts } from '@/lib/catalogStore';
 import {
@@ -279,6 +280,15 @@ export async function raisePOAndConsumeStockInSupabase(
   if (!match) {
     throw new Error(`Purchase Order ${poNumber} could not be reloaded after raising.`);
   }
+  void notifyBusinessEvent({
+    category: 'purchase_order_notification',
+    module: 'Purchase Orders',
+    title: 'Purchase Order Raised',
+    summary: `Purchase Order ${poNumber} for ${match.vendorName} has been raised.`,
+    documentNumber: poNumber,
+    actionLink: `/purchase-orders/${poNumber}`,
+    dedupeKey: `po-raised-${poNumber}`,
+  });
   return match;
 }
 

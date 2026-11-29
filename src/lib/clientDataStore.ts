@@ -1,4 +1,57 @@
 import { formatCurrency } from "./formatters";
+import {
+  fetchContractsFromSupabase,
+  isValidUuid,
+  runBackgroundSupabaseSync,
+  upsertContractInSupabase,
+} from "./stage6bModulesApi";
+
+let cachedContracts: ClientContractRecord[] | null = null;
+
+export async function hydrateContractsFromSupabase(): Promise<ClientContractRecord[]> {
+  try {
+    const rows = await fetchContractsFromSupabase();
+    const mapped: ClientContractRecord[] = rows.map((r) => ({
+      ...(r.sections as unknown as ClientContractRecord),
+      contractId: r.contract_number || r.id,
+      clientId: r.client_id ?? "",
+      clientName: r.client_name,
+      contractName: r.contract_name,
+      contractType: r.contract_type,
+      startDate: r.start_date ?? "",
+      endDate: r.end_date ?? "",
+      contractValue: String(r.contract_value ?? 0),
+      status: r.status,
+      archivedAt: r.status === "Archived" ? r.updated_at : undefined,
+      updatedAt: r.updated_at ?? "",
+    }));
+    cachedContracts = mapped;
+    return mapped;
+  } catch {
+    return read<ClientContractRecord[]>(CONTRACTS_KEY, []);
+  }
+}
+
+function syncContractToSupabase(contract: ClientContractRecord): void {
+  runBackgroundSupabaseSync("contract", () =>
+    upsertContractInSupabase({
+      id: isValidUuid(contract.contractId) ? contract.contractId : crypto.randomUUID(),
+      contract_number: contract.contractId,
+      client_id: isValidUuid(contract.clientId) ? contract.clientId : null,
+      client_name: contract.clientName || "",
+      contract_name: contract.contractName || contract.contractId,
+      contract_type: contract.contractType || "Master Service Agreement",
+      start_date: contract.startDate || null,
+      end_date: contract.endDate || null,
+      contract_value: Number(String(contract.contractValue || "0").replace(/[^0-9.-]/g, "")) || 0,
+      status: contract.archivedAt ? "Archived" : ((contract.status as "Active") || "Active"),
+      terms_conditions: "",
+      sections: contract as unknown as Record<string, unknown>,
+      attachments: [],
+      history: [],
+    }),
+  );
+}
 
 const ORDERS_KEY = "nido_client_orders_v1";
 const SERVICES_KEY = "nido_client_services_v1";
@@ -279,20 +332,22 @@ export function saveClientDocument(documentOrClientId: ClientDocumentRecord | st
 }
 
 export function getClientContracts(clientId: string): ClientContractRecord[] {
-  return read<ClientContractRecord[]>(CONTRACTS_KEY, [])
+  const source = cachedContracts ?? read<ClientContractRecord[]>(CONTRACTS_KEY, []);
+  return source
     .filter((item) => item.clientId === clientId)
     .sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
 }
 
 export function getClientContract(clientId: string, contractId?: string): ClientContractRecord | null {
-  const contracts = read<ClientContractRecord[]>(CONTRACTS_KEY, []).filter((item) => item.clientId === clientId);
+  const source = cachedContracts ?? read<ClientContractRecord[]>(CONTRACTS_KEY, []);
+  const contracts = source.filter((item) => item.clientId === clientId);
   return contractId
     ? contracts.find((item) => item.contractId === contractId) || null
     : contracts[0] || null;
 }
 
 export function saveClientContract(contract: ClientContractRecord): void {
-  const all = read<ClientContractRecord[]>(CONTRACTS_KEY, []);
+  const all = cachedContracts ?? read<ClientContractRecord[]>(CONTRACTS_KEY, []);
   const existingIndex = all.findIndex((item) =>
     item.clientId === contract.clientId && item.contractId === contract.contractId
   );
@@ -304,11 +359,13 @@ export function saveClientContract(contract: ClientContractRecord): void {
   } else {
     all.push(contract);
   }
+  if (cachedContracts !== null) cachedContracts = all;
   write(CONTRACTS_KEY, all);
+  syncContractToSupabase(contract);
 }
 
 export function archiveClientContract(clientId: string, contractId: string): boolean {
-  const all = read<ClientContractRecord[]>(CONTRACTS_KEY, []);
+  const all = cachedContracts ?? read<ClientContractRecord[]>(CONTRACTS_KEY, []);
   const existingIndex = all.findIndex((item) =>
     item.clientId === clientId && item.contractId === contractId
   );
@@ -316,11 +373,14 @@ export function archiveClientContract(clientId: string, contractId: string): boo
 
   const now = new Date().toISOString();
   const contract = all[existingIndex];
-  all[existingIndex] = {
+  const updated = {
     ...contract,
     archivedAt: contract.archivedAt || now,
     updatedAt: now,
   };
+  all[existingIndex] = updated;
+  if (cachedContracts !== null) cachedContracts = all;
   write(CONTRACTS_KEY, all);
+  syncContractToSupabase(updated);
   return true;
 }

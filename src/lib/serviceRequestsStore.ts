@@ -4,9 +4,78 @@
  */
 
 const STORE_KEY = "nido_service_requests";
-const SEQ_KEY   = "nido_service_requests_seq";
+const SEQ_KEY = "nido_service_requests_seq";
 import { getPrefix } from "./configService";
 import { resolveAutoAssignment } from "./autoAssignmentStore";
+import {
+  fetchServiceRequestsFromSupabase,
+  isValidUuid,
+  runBackgroundSupabaseSync,
+  upsertServiceRequestInSupabase,
+} from "./stage6bModulesApi";
+
+let cachedRequests: StoredServiceRequest[] | null = null;
+
+export async function hydrateServiceRequestsFromSupabase(): Promise<StoredServiceRequest[]> {
+  try {
+    const rows = await fetchServiceRequestsFromSupabase();
+    const mapped: StoredServiceRequest[] = rows.map((r) => ({
+      id: r.request_number || r.id,
+      requestType: r.request_type,
+      itemAsset: r.item_asset,
+      assetTag: r.asset_tag,
+      location: r.location,
+      requestDate: r.request_date,
+      requestDateTs: r.request_date_ts,
+      status: r.status,
+      priority: r.priority,
+      nextAppointment: r.next_appointment,
+      requestedBy: r.requested_by,
+      clientId: r.client_id ?? undefined,
+      requestedById: r.requested_by_id ?? undefined,
+      requestedByEmail: r.requested_by_email ?? undefined,
+      department: r.department ?? undefined,
+      assignedTo: r.assigned_to ?? undefined,
+      assignedRole: r.assigned_role ?? undefined,
+      autoAssigned: r.auto_assigned,
+      payload: r.payload,
+    }));
+    cachedRequests = mapped;
+    window.dispatchEvent(new Event("serviceRequestsUpdated"));
+    return mapped;
+  } catch {
+    return load();
+  }
+}
+
+function syncServiceRequestToSupabase(req: StoredServiceRequest): void {
+  runBackgroundSupabaseSync("service request", () =>
+    upsertServiceRequestInSupabase({
+      id: isValidUuid(req.id) ? req.id : crypto.randomUUID(),
+      request_number: req.id,
+      client_id: isValidUuid(req.clientId) ? req.clientId : null,
+      request_type: req.requestType,
+      item_asset: req.itemAsset || "",
+      asset_tag: req.assetTag || "",
+      location: req.location || "",
+      request_date: req.requestDate || "",
+      request_date_ts: req.requestDateTs || Date.now(),
+      status: req.status || "Open",
+      priority: req.priority || "Medium",
+      next_appointment: req.nextAppointment || "",
+      requested_by: req.requestedBy || "",
+      requested_by_id: req.requestedById ?? null,
+      requested_by_email: req.requestedByEmail ?? null,
+      department: req.department ?? null,
+      assigned_to: req.assignedTo ?? null,
+      assigned_role: req.assignedRole ?? null,
+      auto_assigned: Boolean(req.autoAssigned),
+      resolution_notes: "",
+      payload: req.payload ?? {},
+      history: [],
+    }),
+  );
+}
 
 export interface StoredServiceRequest {
   id: string;
@@ -60,7 +129,7 @@ export function addServiceRequest(req: Omit<StoredServiceRequest, "id" | "reques
   const id = `${effectivePrefix}${year}-${String(seq).padStart(5, "0")}`;
 
   const now = new Date();
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const requestDate = `${now.getDate()} ${months[now.getMonth()]} ${now.getFullYear()}`;
 
   const full: StoredServiceRequest = {
@@ -96,12 +165,16 @@ export function addServiceRequest(req: Omit<StoredServiceRequest, "id" | "reques
   };
 
   const existing = load();
-  save([full, ...existing]);
+  const next = [full, ...existing];
+  if (cachedRequests !== null) cachedRequests = next;
+  save(next);
+  syncServiceRequestToSupabase(full);
   window.dispatchEvent(new Event("serviceRequestsUpdated"));
   return full;
 }
 
 export function getServiceRequests(): StoredServiceRequest[] {
+  if (cachedRequests !== null) return cachedRequests;
   return load();
 }
 
@@ -121,7 +194,9 @@ export function updateServiceRequest(
     requestDateTs: existing.requestDateTs,
   };
   requests[index] = updated;
+  if (cachedRequests !== null) cachedRequests = requests;
   save(requests);
+  syncServiceRequestToSupabase(updated);
   window.dispatchEvent(new Event("serviceRequestsUpdated"));
   return updated;
 }
