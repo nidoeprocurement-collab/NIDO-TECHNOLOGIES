@@ -401,32 +401,24 @@ function AppRoutes() {
             <Route path="/onboarding/:token" element={<UserOnboardingPage />} />
             <Route path="/preview-product" element={<ProductPreviewPage />} />
             <Route
-              path="/sales/delivery-challans/create"
-              element={
-                isAuthenticated ? (
-                  <NewDeliveryChallanPage />
-                ) : (
-                  <Navigate to="/login" replace />
-                )
-              }
-            />
-            <Route
-              path="/sales/delivery-challans/:id/preview"
-              element={
-                isAuthenticated ? (
-                  <DCPreviewPage />
-                ) : (
-                  <Navigate to="/login" replace />
-                )
-              }
-            />
-            <Route
               path="/support/track/:ticketId"
-              element={<TicketTrackingPage />}
+              element={
+                isAuthenticated ? (
+                  <TicketTrackingPage />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
             />
             <Route
               path="/shop/product/:productId/enquire"
-              element={<ProductEnquiryPage />}
+              element={
+                isAuthenticated ? (
+                  <ProductEnquiryPage />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
             />
             <Route
               path="/"
@@ -438,6 +430,14 @@ function AppRoutes() {
                 )
               }
             >
+              <Route
+                path="sales/delivery-challans/create"
+                element={<NewDeliveryChallanPage />}
+              />
+              <Route
+                path="sales/delivery-challans/:id/preview"
+                element={<DCPreviewPage />}
+              />
               <Route index element={<RootRedirect />} />
               <Route path="home" element={<HomePage />} />
               <Route path="categories" element={<Navigate to="/shop" replace />} />
@@ -1151,7 +1151,14 @@ function AppRoutes() {
               <Route path="client-debit-notes" element={<CreditNotesPage key="client-debit" noteKind="debit" />} />
               <Route path="eway-bills" element={<EWayBillsPage />} />
               <Route path="invoices" element={<InvoicePage />} />
-              <Route path="reports" element={<ReportsPage />} />
+              <Route
+                path="reports"
+                element={
+                  <PageErrorBoundary title="Reports failed to load" resetKey={location.pathname}>
+                    <ReportsPage />
+                  </PageErrorBoundary>
+                }
+              />
               <Route path="reports/*" element={<Navigate to="/reports" replace />} />
 
               {/* ── Client Portal Routes ────────────────────────────────────── */}

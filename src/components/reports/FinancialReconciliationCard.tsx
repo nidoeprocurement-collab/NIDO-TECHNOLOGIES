@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, RefreshCw, Scale } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/contexts/PermissionsContext';
 import {
   hasAuthenticatedSupabaseSession,
   loadFinancialReconciliationSummaryFromSupabase,
@@ -14,11 +15,13 @@ function money(n: number): string {
 }
 
 export function FinancialReconciliationCard() {
-  const { user, hasPermission } = useAuth();
-  const isInternal = user?.userType !== 'client_portal';
+  const { isNidoAdmin, isClientPortalUser, authContext } = useAuth();
+  const { hasPermission, isSuperAdmin } = usePermissions();
+  const isInternal = isNidoAdmin && !isClientPortalUser;
+  const isSystemOwner = isSuperAdmin || Boolean(authContext?.role?.is_system_owner);
   const canView = Boolean(
     isInternal &&
-      (user?.isSystemOwner || hasPermission('finance', 'view') || hasPermission('reports', 'view')),
+    (isSystemOwner || hasPermission('finance', 'view') || hasPermission('reports', 'view')),
   );
 
   const [expanded, setExpanded] = useState(false);
