@@ -10,7 +10,12 @@ import { getPrefix } from "@/lib/configService";
 import { safeReadJson } from "@/lib/utils";
 import { generateBillPdf, generateBillPdfBase64 } from "@/lib/billPdf";
 import { supabase } from "@/lib/supabase";
-import { saveVendorBillInSupabase } from "@/lib/financeApi";
+import {
+  hasAuthenticatedSupabaseSession,
+  loadVendorBillsFromSupabase,
+  saveVendorBillInSupabase,
+  type ThreeWayMatchResult,
+} from "@/lib/financeApi";
 import { ThreeWayMatchBadge } from "@/components/finance/ThreeWayMatchBadge";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
@@ -89,6 +94,7 @@ interface BillEntry {
   items: BillItem[];
   tdsType: "TDS" | "TCS";
   adjustment: number;
+  threeWayMatch?: ThreeWayMatchResult | null;
 }
 
 interface BillForm {
@@ -107,6 +113,7 @@ interface BillForm {
   items: BillItem[];
   tdsType: "TDS" | "TCS";
   adjustment: number;
+  threeWayMatch?: ThreeWayMatchResult | null;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -318,6 +325,10 @@ const normalizeBill = (raw: Record<string, unknown>): BillEntry => {
     items: items.length ? items : [newItem(`item-${Date.now()}`)],
     tdsType: raw.tdsType === "TCS" ? "TCS" : "TDS",
     adjustment: toNumber(raw.adjustment, 0),
+    threeWayMatch:
+      raw.threeWayMatch && typeof raw.threeWayMatch === "object"
+        ? (raw.threeWayMatch as ThreeWayMatchResult)
+        : null,
   };
 };
 
@@ -375,7 +386,13 @@ function FieldLabel({ children, required }: { children: React.ReactNode; require
 }
 
 // ── Inline PDF view (matches PurchaseOrderPdfView style) ──────────────────────
-function BillPdfView({ bill }: { bill: BillEntry }) {
+function BillPdfView({
+  bill,
+  onMatchUpdated,
+}: {
+  bill: BillEntry;
+  onMatchUpdated?: (billId: string, result: ThreeWayMatchResult) => void;
+}) {
   const totals = getBillTotals(bill);
   const balanceDue = Math.max(totals.total - bill.paymentMade, 0);
   const hasDigitalItems = bill.items.some(isDigitalDocumentProduct);
@@ -391,7 +408,13 @@ function BillPdfView({ bill }: { bill: BillEntry }) {
             <p className="text-xs uppercase text-gray-400 tracking-wider">{bill.status}</p>
             <div className="flex flex-wrap items-center gap-2 mt-0.5">
               <p className="text-sm font-semibold text-blue-700">Bill #{bill.billNumber}</p>
-              <ThreeWayMatchBadge billId={bill.id} billNumber={bill.billNumber} />
+              <ThreeWayMatchBadge
+                billId={bill.id}
+                billNumber={bill.billNumber}
+                initialMatch={bill.threeWayMatch ?? null}
+                hasPoLink={Boolean(bill.sourcePurchaseOrderId || bill.orderNumber)}
+                onMatchUpdated={(result) => onMatchUpdated?.(bill.id, result)}
+              />
             </div>
           </div>
         </div>
@@ -504,6 +527,92 @@ export default function BillsPage() {
   const [search, setSearch] = useState("");
   const [pdfLoading, setPdfLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (!(await hasAuthenticatedSupabaseSession())) return;
+        const rows = await loadVendorBillsFromSupabase();
+        if (!active || !rows.length) return;
+        const mapped: BillEntry[] = rows.map((row) => {
+          const rawStatus = String(row.status || "").toUpperCase();
+          const status: BillStatus =
+            rawStatus === "PAID"
+              ? "PAID"
+              : rawStatus === "DRAFT"
+                ? "DRAFT"
+                : "OPEN";
+          const rawMeta =
+            row.metadata && typeof row.metadata === "object"
+              ? (row.metadata as Record<string, unknown>)
+              : {};
+          const storedMatch =
+            rawMeta.three_way_match && typeof rawMeta.three_way_match === "object"
+              ? (rawMeta.three_way_match as ThreeWayMatchResult)
+              : null;
+          const dbItems = Array.isArray(row.vendor_bill_items) ? row.vendor_bill_items : [];
+          return {
+            id: row.id,
+            billNumber: row.bill_number,
+            orderNumber: row.po_number || "",
+            sourcePurchaseOrderId: row.purchase_order_id || row.po_number || undefined,
+            referenceNumber: row.vendor_invoice_number || row.internal_reference || "",
+            vendorName: row.vendor_name,
+            vendorAddress: "",
+            billDate: toIndianDate(row.bill_date),
+            dueDate: toIndianDate(row.due_date || row.bill_date),
+            paymentTerms: row.payment_terms || "Due on Receipt",
+            reverseCharge: false,
+            status,
+            notes: row.notes || "",
+            attachmentType: "Upload File",
+            paymentMade: Number(row.amount_paid) || 0,
+            items: dbItems.length
+              ? dbItems.map((it, idx) => ({
+                  id: String(it.id ?? `${row.id}-item-${idx}`),
+                  itemDetails: String(it.description ?? ""),
+                  account: "",
+                  hsnSac: String(it.hsn_sac ?? ""),
+                  quantity: Number(it.quantity) || 0,
+                  rate: Number(it.unit_price) || 0,
+                  discount: Number(it.discount) || 0,
+                  taxPercent: Number(it.gst_rate) || 0,
+                  customerName: "",
+                }))
+              : [newItem(`item-${row.id}`)],
+            tdsType: "TDS",
+            adjustment: 0,
+            threeWayMatch: storedMatch,
+          };
+        });
+        setBills((current) => {
+          const byBillNo = new Map(mapped.map((m) => [m.billNumber, m]));
+          const localOnly = current.filter((c) => !byBillNo.has(c.billNumber));
+          return [...mapped, ...localOnly];
+        });
+      } catch {
+        // Keep local bills fallback when offline or unauthenticated
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleMatchUpdated = (billId: string, result: ThreeWayMatchResult) => {
+    setBills((current) => {
+      const next = current.map((b) =>
+        b.id === billId ? { ...b, threeWayMatch: result } : b,
+      );
+      try {
+        localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   const createMode = location.pathname.endsWith("/create");
   const editMode = location.pathname.endsWith("/edit") && !!params.id;
@@ -1170,10 +1279,17 @@ export default function BillsPage() {
           <Card className="border-gray-200 shadow-sm">
             <CardContent className="px-6 py-4">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div className="flex items-center gap-4 text-sm">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-4 text-sm">
+                  <div className="flex flex-wrap items-center gap-3">
                     <h2 className="text-xl font-bold text-gray-900">Bill #{selectedBill.billNumber}</h2>
                     <Badge className={`text-xs font-semibold ${STATUS_STYLE[selectedBill.status]}`} variant="outline">{selectedBill.status}</Badge>
+                    <ThreeWayMatchBadge
+                      billId={selectedBill.id}
+                      billNumber={selectedBill.billNumber}
+                      initialMatch={selectedBill.threeWayMatch ?? null}
+                      hasPoLink={Boolean(selectedBill.sourcePurchaseOrderId || selectedBill.orderNumber)}
+                      onMatchUpdated={(result) => handleMatchUpdated(selectedBill.id, result)}
+                    />
                   </div>
                   <span className="text-gray-300">|</span>
                   <span className="text-gray-500">Payments Made: <span className="font-medium text-gray-800">{money(selectedBill.paymentMade)}</span></span>
@@ -1192,7 +1308,7 @@ export default function BillsPage() {
               </div>
 
               {showPdfView ? (
-                <BillPdfView bill={selectedBill} />
+                <BillPdfView bill={selectedBill} onMatchUpdated={handleMatchUpdated} />
               ) : (
                 <div className="grid gap-4 md:grid-cols-4">
                   {[
@@ -1470,6 +1586,7 @@ export default function BillsPage() {
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Reference #</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Vendor Name</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Status</TableHead>
+                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">3-Way Match</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Due Date</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Amount</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center w-14">PDF</TableHead>
@@ -1478,7 +1595,7 @@ export default function BillsPage() {
               <TableBody>
                 {filteredBills.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={10} className="py-14 text-center">
+                    <TableCell colSpan={11} className="py-14 text-center">
                       <div className="flex flex-col items-center gap-3 text-gray-400">
                         <FileText size={36} className="text-gray-300" />
                         <p className="text-sm font-medium">{search.trim() ? "No bills match your search" : "No bills yet"}</p>
@@ -1512,6 +1629,16 @@ export default function BillsPage() {
                         </TableCell>
                         <TableCell className="py-3.5">
                           <Badge className={`text-xs font-semibold ${STATUS_STYLE[bill.status]}`} variant="outline">{bill.status}</Badge>
+                        </TableCell>
+                        <TableCell className="py-3.5" onClick={(e) => e.stopPropagation()}>
+                          <ThreeWayMatchBadge
+                            billId={bill.id}
+                            billNumber={bill.billNumber}
+                            initialMatch={bill.threeWayMatch ?? null}
+                            hasPoLink={Boolean(bill.sourcePurchaseOrderId || bill.orderNumber)}
+                            compact
+                            onMatchUpdated={(result) => handleMatchUpdated(bill.id, result)}
+                          />
                         </TableCell>
                         <TableCell className="text-sm text-gray-600 py-3.5">{bill.dueDate}</TableCell>
                         <TableCell className="text-sm font-semibold text-gray-800 py-3.5 text-right whitespace-nowrap">{money(total)}</TableCell>

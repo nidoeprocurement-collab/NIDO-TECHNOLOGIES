@@ -816,5 +816,30 @@ export async function loadFinancialReconciliationSummaryFromSupabase(): Promise<
   }
   const { data, error } = await supabase.rpc('get_financial_reconciliation_summary');
   if (error) throw new Error(error.message || 'Unable to load financial reconciliation summary.');
-  return data as FinancialReconciliationSummary;
+  const raw = Array.isArray(data) ? data[0] : data;
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Financial reconciliation summary returned an empty response.');
+  }
+  const record = raw as Record<string, unknown>;
+  const num = (key: string): number => {
+    const val = Number(record[key]);
+    return Number.isFinite(val) ? val : 0;
+  };
+  return {
+    total_po_value: num('total_po_value'),
+    goods_received_value: num('goods_received_value'),
+    vendor_bill_gross_value: num('vendor_bill_gross_value'),
+    vendor_bill_tds_withholding: num('vendor_bill_tds_withholding'),
+    vendor_bill_net_payable: num('vendor_bill_net_payable'),
+    vendor_outstanding_balance: num('vendor_outstanding_balance'),
+    vendor_payments_made: num('vendor_payments_made'),
+    client_invoice_value: num('client_invoice_value'),
+    client_payments_received: num('client_payments_received'),
+    client_outstanding_balance: num('client_outstanding_balance'),
+    partially_received_orders: num('partially_received_orders'),
+    unbilled_accepted_grns: num('unbilled_accepted_grns'),
+    bills_awaiting_approval: num('bills_awaiting_approval'),
+    payment_allocation_discrepancies: num('payment_allocation_discrepancies'),
+    generated_at: typeof record.generated_at === 'string' ? record.generated_at : new Date().toISOString(),
+  };
 }
