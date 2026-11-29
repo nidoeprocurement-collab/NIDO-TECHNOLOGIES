@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { FinancialReconciliationCard } from "@/components/reports/FinancialReconciliationCard";
 import ReportsCenterUI, {
   type NewReportSchedule,
   type ReportCreateDraft,
@@ -272,10 +273,10 @@ function reportDraftForSchedule(
     entityIds: schedule.entityIds,
     allEntities: schedule.allEntities,
     module: schedule.module,
-     selectedColumns: orderReportCenterColumns(
-       schedule.module,
-       sameSelection && currentDraft.selectedColumns.length ? currentDraft.selectedColumns : defaultColumns,
-     ),
+    selectedColumns: orderReportCenterColumns(
+      schedule.module,
+      sameSelection && currentDraft.selectedColumns.length ? currentDraft.selectedColumns : defaultColumns,
+    ),
     dateFrom: schedule.dateRange === "Saved per schedule" && sameSelection ? currentDraft.dateFrom : "",
     dateTo: schedule.dateRange === "Saved per schedule" && sameSelection ? currentDraft.dateTo : "",
     format: sameSelection ? currentDraft.format : "Excel",
@@ -484,7 +485,7 @@ export default function ReportsPage() {
         if (!recipients.length) throw new Error("Add at least one email recipient.");
         const invalidAddress = recipients.find((address) => !EMAIL_PATTERN.test(address));
         if (invalidAddress) throw new Error(`Invalid email address: ${invalidAddress}`);
-        const attachment = createReportExportAttachment(reportDraft.format, title, exportColumns, rows, { headerContext });
+        const attachment = await createReportExportAttachment(reportDraft.format, title, exportColumns, rows, { headerContext });
         const runKey = `reports-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const results = await Promise.allSettled(recipients.map((to) => sendEmail({
           templateKey: "general_notification",
@@ -686,12 +687,12 @@ export default function ReportsPage() {
         ? saved.name
         : saved.draft
           ? reportHistoryName(saved.draft, currentEntities)
-        : saved.name;
+          : saved.name;
       const headerContext = saved.scopeHeader
         ? [saved.scopeHeader]
         : saved.draft
           ? reportScopeHeaderLines(saved.draft, currentEntities)
-        : saved.scopeDetail ? [`Report scope: ${saved.scopeDetail}`] : [];
+          : saved.scopeDetail ? [`Report scope: ${saved.scopeDetail}`] : [];
       const exportColumns = saved.draft
         ? displayReportColumns(columns, saved.draft, currentEntities, saved.scopeHeader)
         : columns;
@@ -717,50 +718,53 @@ export default function ReportsPage() {
   }));
 
   return (
-    <ReportsCenterUI
-      activeTab={tab}
-      onTabChange={setTab}
-      entitiesByType={entitiesByType}
-      modulesByType={REPORT_CENTER_MODULES}
-      columnsByModule={availableColumnsByModule}
-      createDraft={{ ...draft, selectedColumns: mappedSelectedColumns }}
-      onCreateDraftChange={setDraft}
-      previewRecords={previewRecords}
-      previewCount={filteredRecords.length}
-      previewError={sourceError || (sourceLoading ? "Loading live report data…" : "")}
-      previewCurrency={currency}
-      previewScope={reportScopeHeaderLines(draft, entitiesByType)[0]}
-      onPreview={() => setReloadToken((token) => token + 1)}
-      onDownloadReport={(reportDraft) => { void executeReport(reportDraft, "Manual", "Download"); }}
-      onSendReportEmail={(reportDraft) => { void executeReport(reportDraft, "Manual", "Email"); }}
-      scheduledReports={scheduleItems}
-      recentDeliveries={recentDeliveries}
-      deliveryTimezone="Asia/Kolkata (IST)"
-      savedDateRange="Saved per schedule"
-      onCreateSchedule={onCreateSchedule}
-      onRunSchedule={onRunSchedule}
-      onEditSchedule={onEditSchedule}
-      onPauseSchedule={(record) => {
-        updateReportCenterSchedule(record.id, { status: "paused", nextRun: "" });
-        setStoredSchedules(getReportCenterSchedules());
-      }}
-      onResumeSchedule={(record) => {
-        const current = getReportCenterSchedules().find((item) => item.id === record.id);
-        if (current) updateReportCenterSchedule(record.id, { status: "active", nextRun: nextRunForFrequency(current.frequency) });
-        setStoredSchedules(getReportCenterSchedules());
-      }}
-      onDeleteSchedule={(record) => {
-        deleteReportCenterSchedule(record.id);
-        setStoredSchedules(getReportCenterSchedules());
-      }}
-      onConnectDelivery={() => navigate("/configuration/email-settings")}
-      onViewScheduleHistory={() => setTab("history")}
-      historyRecords={historyViewRecords}
-      onRefreshHistory={() => {
-        setStoredHistory(getReportCenterHistory());
-        setStoredSchedules(getReportCenterSchedules());
-      }}
-      onDownloadHistoryRecord={onDownloadHistoryRecord}
-    />
+    <div className="space-y-4">
+      <FinancialReconciliationCard />
+      <ReportsCenterUI
+        activeTab={tab}
+        onTabChange={setTab}
+        entitiesByType={entitiesByType}
+        modulesByType={REPORT_CENTER_MODULES}
+        columnsByModule={availableColumnsByModule}
+        createDraft={{ ...draft, selectedColumns: mappedSelectedColumns }}
+        onCreateDraftChange={setDraft}
+        previewRecords={previewRecords}
+        previewCount={filteredRecords.length}
+        previewError={sourceError || (sourceLoading ? "Loading live report data…" : "")}
+        previewCurrency={currency}
+        previewScope={reportScopeHeaderLines(draft, entitiesByType)[0]}
+        onPreview={() => setReloadToken((token) => token + 1)}
+        onDownloadReport={(reportDraft) => { void executeReport(reportDraft, "Manual", "Download"); }}
+        onSendReportEmail={(reportDraft) => { void executeReport(reportDraft, "Manual", "Email"); }}
+        scheduledReports={scheduleItems}
+        recentDeliveries={recentDeliveries}
+        deliveryTimezone="Asia/Kolkata (IST)"
+        savedDateRange="Saved per schedule"
+        onCreateSchedule={onCreateSchedule}
+        onRunSchedule={onRunSchedule}
+        onEditSchedule={onEditSchedule}
+        onPauseSchedule={(record) => {
+          updateReportCenterSchedule(record.id, { status: "paused", nextRun: "" });
+          setStoredSchedules(getReportCenterSchedules());
+        }}
+        onResumeSchedule={(record) => {
+          const current = getReportCenterSchedules().find((item) => item.id === record.id);
+          if (current) updateReportCenterSchedule(record.id, { status: "active", nextRun: nextRunForFrequency(current.frequency) });
+          setStoredSchedules(getReportCenterSchedules());
+        }}
+        onDeleteSchedule={(record) => {
+          deleteReportCenterSchedule(record.id);
+          setStoredSchedules(getReportCenterSchedules());
+        }}
+        onConnectDelivery={() => navigate("/configuration/email-settings")}
+        onViewScheduleHistory={() => setTab("history")}
+        historyRecords={historyViewRecords}
+        onRefreshHistory={() => {
+          setStoredHistory(getReportCenterHistory());
+          setStoredSchedules(getReportCenterSchedules());
+        }}
+        onDownloadHistoryRecord={onDownloadHistoryRecord}
+      />
+    </div>
   );
 }

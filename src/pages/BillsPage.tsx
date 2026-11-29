@@ -11,6 +11,7 @@ import { safeReadJson } from "@/lib/utils";
 import { generateBillPdf, generateBillPdfBase64 } from "@/lib/billPdf";
 import { supabase } from "@/lib/supabase";
 import { saveVendorBillInSupabase } from "@/lib/financeApi";
+import { ThreeWayMatchBadge } from "@/components/finance/ThreeWayMatchBadge";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
 import { DIGITAL_PRODUCT_HEADERS, getDocumentProductPresentation, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
@@ -388,7 +389,10 @@ function BillPdfView({ bill }: { bill: BillEntry }) {
           <div className="h-16 w-16 rounded-xl bg-blue-600 flex items-center justify-center text-white text-2xl font-bold">N</div>
           <div>
             <p className="text-xs uppercase text-gray-400 tracking-wider">{bill.status}</p>
-            <p className="text-sm font-semibold text-blue-700">Bill #{bill.billNumber}</p>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <p className="text-sm font-semibold text-blue-700">Bill #{bill.billNumber}</p>
+              <ThreeWayMatchBadge billId={bill.id} billNumber={bill.billNumber} />
+            </div>
           </div>
         </div>
         <div className="text-right">
@@ -567,6 +571,14 @@ export default function BillsPage() {
         void supabase.auth.getSession().then(({ data }) => {
           if (data?.session?.user?.id && next[0]) {
             const latest = next[0];
+            const billItems = Array.isArray(latest.items) ? latest.items : [];
+            const calcSub = billItems.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.rate) || 0), 0);
+            const calcDisc = billItems.reduce((s, it) => s + (Number(it.discount) || 0), 0);
+            const calcTax = billItems.reduce((s, it) => {
+              const base = Math.max(0, (Number(it.quantity) || 0) * (Number(it.rate) || 0) - (Number(it.discount) || 0));
+              return s + (base * (Number(it.taxPercent) || 0)) / 100;
+            }, 0);
+            const calcGrand = Math.round((calcSub - calcDisc + calcTax + (Number((latest as unknown as { adjustment?: number }).adjustment) || 0)) * 100) / 100;
             void saveVendorBillInSupabase({
               bill_number: latest.billNumber || latest.id,
               vendor_id: latest.vendorId,
@@ -575,8 +587,21 @@ export default function BillsPage() {
               po_number: latest.sourcePurchaseOrderId || undefined,
               notes: latest.notes,
               status: latest.status === "PAID" ? "Paid" : latest.status === "DRAFT" ? "Draft" : "Approved",
-              grand_total: Number((latest as unknown as { total?: number }).total) || 0,
-            }).catch(() => {});
+              subtotal: Math.round(calcSub * 100) / 100,
+              total_discount: Math.round(calcDisc * 100) / 100,
+              total_tax: Math.round(calcTax * 100) / 100,
+              grand_total: calcGrand,
+              items: billItems.map((it) => ({
+                item_name: it.itemDetails,
+                hsn_sac: it.hsnSac,
+                quantity: Number(it.quantity) || 0,
+                rate: Number(it.rate) || 0,
+                discount: Number(it.discount) || 0,
+                tax_percentage: Number(it.taxPercent) || 0,
+              })),
+            }).catch((err) => {
+              toast.error(err instanceof Error ? err.message : "Failed to save vendor bill in Supabase");
+            });
           }
         });
       }
