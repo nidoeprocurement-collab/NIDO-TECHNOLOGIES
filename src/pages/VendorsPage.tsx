@@ -53,7 +53,7 @@ import { migrateLocalVendorProductsToSupabaseIfNeeded } from "@/lib/vendorProduc
 import { getAllPOs, type StoredPO } from "@/lib/purchaseOrderStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { getVendorUpdateAuditFields } from "@/lib/vendorAudit";
-import * as XLSX from "xlsx";
+import { downloadXlsxFile } from "@/lib/excelHelpers";
 
 type Vendor = StoredVendor;
 
@@ -582,14 +582,14 @@ export default function App() {
         .map(part => part.replace(/\bId\b/g, "ID"))
         .join(" / ")
     );
-    const worksheet = XLSX.utils.aoa_to_sheet([
-      headers,
-      ...rows.map(row => columns.map(column => row[column] ?? "")),
-    ]);
-    worksheet["!cols"] = headers.map(header => ({ wch: Math.min(Math.max(header.length + 2, 14), 36) }));
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Vendors");
-    XLSX.writeFile(workbook, "vendors-export.xlsx");
+    void downloadXlsxFile(
+      [
+        headers,
+        ...rows.map(row => columns.map(column => row[column] ?? "")),
+      ],
+      "vendors-export.xlsx",
+      "Vendors",
+    );
   };
 
   const onHoldCount = activeVendors.filter(v => v.status === "On Hold").length;

@@ -25,7 +25,7 @@ import {
   readMasterReportOrders,
 } from "@/lib/customReportOrderData";
 import { useI18n } from "@/i18n/I18nProvider";
-import * as XLSX from "xlsx";
+import { downloadXlsxFile } from "@/lib/excelHelpers";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
@@ -704,10 +704,7 @@ export default function CustomReportDetailPage() {
       autoTable(doc, { head: [columns], body: safeRows, startY: 22, styles: { fontSize: 8 } });
       doc.save(`${filename}.pdf`);
     } else {
-      const worksheet = XLSX.utils.aoa_to_sheet([columns, ...safeRows]);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
-      XLSX.writeFile(workbook, `${filename}.xlsx`);
+      void downloadXlsxFile([columns, ...safeRows], `${filename}.xlsx`, "Report");
     }
     toast({ title: `${format} export started`, description: `${safeRows.length} filtered report rows exported.` });
   };

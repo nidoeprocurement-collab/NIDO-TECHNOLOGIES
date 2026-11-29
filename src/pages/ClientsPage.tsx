@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom"
 import { useAuth } from "@/contexts/AuthContext"
 import { getPrefix } from "@/lib/configService"
 import { toast } from "sonner"
-import * as XLSX from "xlsx"
+import { parseXlsxToObjects } from "@/lib/excelHelpers"
 import {
   getClients as getStoredClients,
   saveClients as saveStoredClients,
@@ -46,19 +46,19 @@ import { Button } from "@/components/ui/button"
 type ClientStatus = "active" | "pending" | "inactive"
 
 const statusColors: Record<string, string> = {
-  active:   "bg-emerald-100 text-emerald-700",
-  pending:  "bg-blue-100 text-blue-700",
+  active: "bg-emerald-100 text-emerald-700",
+  pending: "bg-blue-100 text-blue-700",
   inactive: "bg-gray-100 text-gray-500",
   archived: "bg-red-100 text-red-600",
 }
 
 const tierColors: Record<string, string> = {
-  Premium:           "bg-amber-100 text-amber-700",
+  Premium: "bg-amber-100 text-amber-700",
   "Premium Clients": "bg-amber-100 text-amber-700",
-  Standard:          "bg-blue-100 text-blue-700",
+  Standard: "bg-blue-100 text-blue-700",
   "Standard Clients": "bg-blue-100 text-blue-700",
-  Basic:             "bg-gray-100 text-gray-600",
-  "Medium Clients":  "bg-gray-100 text-gray-600",
+  Basic: "bg-gray-100 text-gray-600",
+  "Medium Clients": "bg-gray-100 text-gray-600",
 }
 
 function formatBalance(val: any): string {
@@ -110,9 +110,9 @@ function RowActionsMenu({ client, onOverview, onEdit, onArchive, onSetStatus, on
   }, [])
 
   const statuses: { label: ClientStatus; icon: React.ReactNode; color: string }[] = [
-    { label: "active",   icon: <CheckCircle className="w-3.5 h-3.5" />, color: "text-emerald-600" },
-    { label: "pending",  icon: <Clock       className="w-3.5 h-3.5" />, color: "text-blue-600"    },
-    { label: "inactive", icon: <XCircle     className="w-3.5 h-3.5" />, color: "text-gray-500"    },
+    { label: "active", icon: <CheckCircle className="w-3.5 h-3.5" />, color: "text-emerald-600" },
+    { label: "pending", icon: <Clock className="w-3.5 h-3.5" />, color: "text-blue-600" },
+    { label: "inactive", icon: <XCircle className="w-3.5 h-3.5" />, color: "text-gray-500" },
   ]
 
   return (
@@ -212,8 +212,8 @@ function ClientOverviewPopup({
 
         <div className="grid grid-cols-3 divide-x divide-gray-100 border-b border-gray-100">
           {[
-            { label: "Tier",     value: client.tier   || "—", icon: <Star        className="w-4 h-4 text-amber-400" /> },
-            { label: "Status",   value: client.status || "—", icon: <CheckCircle className="w-4 h-4 text-emerald-500" /> },
+            { label: "Tier", value: client.tier || "—", icon: <Star className="w-4 h-4 text-amber-400" /> },
+            { label: "Status", value: client.status || "—", icon: <CheckCircle className="w-4 h-4 text-emerald-500" /> },
             { label: "Category", value: client.category ? client.category.split(" ")[0] : "—", icon: <Building2 className="w-4 h-4 text-blue-500" /> },
           ].map(s => (
             <div key={s.label} className="flex flex-col items-center py-3 gap-1">
@@ -228,8 +228,8 @@ function ClientOverviewPopup({
           <div className="flex flex-col gap-3">
             <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Contact</h3>
             {[
-              { icon: <Users  className="w-3.5 h-3.5 text-blue-400" />, v: client.rep },
-              { icon: <Mail   className="w-3.5 h-3.5 text-blue-400" />, v: client.email },
+              { icon: <Users className="w-3.5 h-3.5 text-blue-400" />, v: client.rep },
+              { icon: <Mail className="w-3.5 h-3.5 text-blue-400" />, v: client.email },
               { icon: <MapPin className="w-3.5 h-3.5 text-blue-400" />, v: [client.billingCity, client.billingState].filter(Boolean).join(", ") || client.billingAddress },
             ].map((r, i) => r.v ? (
               <div key={i} className="flex items-start gap-2">
@@ -367,7 +367,7 @@ function ProvisionDialog({
 }) {
   const [copiedField, setCopiedField] = useState<"email" | "password" | null>(null)
   const copy = (text: string, field: "email" | "password") => {
-    navigator.clipboard.writeText(text).catch(() => {})
+    navigator.clipboard.writeText(text).catch(() => { })
     setCopiedField(field)
     setTimeout(() => setCopiedField(null), 2000)
   }
@@ -389,8 +389,8 @@ function ProvisionDialog({
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
         </div>
         <div className="bg-green-50 border border-green-200 rounded-xl p-3 mb-5">
-           <p className="text-sm text-purple-800 font-medium">Credentials are ready for review.</p>
-           <p className="text-xs text-purple-700 mt-1">Portal access will remain inactive until you confirm access in the next step.</p>
+          <p className="text-sm text-purple-800 font-medium">Credentials are ready for review.</p>
+          <p className="text-xs text-purple-700 mt-1">Portal access will remain inactive until you confirm access in the next step.</p>
         </div>
         <div className="space-y-3 mb-6">
           {([["Login Email", result.email, "email"], ["Temporary Password", result.password, "password"]] as const).map(([label, val, field]) => (
@@ -408,7 +408,7 @@ function ProvisionDialog({
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-5">
           <p className="text-xs text-amber-800"><strong>Important:</strong> Save these credentials now — the password cannot be recovered later.</p>
         </div>
-         <Button className="w-full" onClick={onDone}>Done</Button>
+        <Button className="w-full" onClick={onDone}>Done</Button>
       </div>
     </div>
   )
@@ -546,27 +546,27 @@ export default function ClientsPageUI() {
 
   // Stats computed from real data — each tile is a filter key
   const stats = useMemo(() => [
-    { label: "Total Clients",   filterKey: "All",      value: clients.length,                                                            color: "text-gray-900",  icon: <Building2 className="text-gray-400"  /> },
-    { label: "Active Clients",  filterKey: "Active",   value: clients.filter(c => (c.status || "").toLowerCase() === "active").length,   color: "text-green-600", icon: <Users     className="text-green-400" /> },
-    { label: "Pending",         filterKey: "Pending",  value: clients.filter(c => (c.status || "").toLowerCase() === "pending").length,  color: "text-blue-600",  icon: <Clock     className="text-blue-400"  /> },
-    { label: "Inactive",        filterKey: "Inactive", value: clients.filter(c => (c.status || "").toLowerCase() === "inactive").length, color: "text-gray-500",  icon: <XCircle   className="text-gray-400"  /> },
-    { label: "Premium Clients", filterKey: "Premium",  value: clients.filter(c => (c.tier   || "").toLowerCase().startsWith("premium")).length,  color: "text-amber-600", icon: <Star      className="text-amber-400" /> },
+    { label: "Total Clients", filterKey: "All", value: clients.length, color: "text-gray-900", icon: <Building2 className="text-gray-400" /> },
+    { label: "Active Clients", filterKey: "Active", value: clients.filter(c => (c.status || "").toLowerCase() === "active").length, color: "text-green-600", icon: <Users className="text-green-400" /> },
+    { label: "Pending", filterKey: "Pending", value: clients.filter(c => (c.status || "").toLowerCase() === "pending").length, color: "text-blue-600", icon: <Clock className="text-blue-400" /> },
+    { label: "Inactive", filterKey: "Inactive", value: clients.filter(c => (c.status || "").toLowerCase() === "inactive").length, color: "text-gray-500", icon: <XCircle className="text-gray-400" /> },
+    { label: "Premium Clients", filterKey: "Premium", value: clients.filter(c => (c.tier || "").toLowerCase().startsWith("premium")).length, color: "text-amber-600", icon: <Star className="text-amber-400" /> },
   ], [clients])
 
   // Filtering + pagination
   const filtered = useMemo(() => {
     switch (activeFilter) {
-      case "Active":   return clients.filter(c => (c.status || "").toLowerCase() === "active")
-      case "Pending":  return clients.filter(c => (c.status || "").toLowerCase() === "pending")
+      case "Active": return clients.filter(c => (c.status || "").toLowerCase() === "active")
+      case "Pending": return clients.filter(c => (c.status || "").toLowerCase() === "pending")
       case "Inactive": return clients.filter(c => (c.status || "").toLowerCase() === "inactive")
-      case "Premium":  return clients.filter(c => (c.tier   || "").toLowerCase().startsWith("premium"))
-      default:         return clients
+      case "Premium": return clients.filter(c => (c.tier || "").toLowerCase().startsWith("premium"))
+      default: return clients
     }
   }, [clients, activeFilter])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE))
-  const safePage   = Math.min(currentPage, totalPages)
-  const paged      = filtered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE)
+  const safePage = Math.min(currentPage, totalPages)
+  const paged = filtered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE)
 
   const handleTileClick = (filterKey: string) => {
     setActiveFilter(prev => prev === filterKey ? "All" : filterKey)
@@ -689,30 +689,16 @@ export default function ClientsPageUI() {
     const reader = new FileReader()
 
     if (isExcel) {
-      reader.onload = (e) => {
-        try {
-          const data = new Uint8Array(e.target?.result as ArrayBuffer)
-          const workbook = XLSX.read(data, { type: "array" })
-          const firstSheetName = workbook.SheetNames[0]
-          const worksheet = firstSheetName ? workbook.Sheets[firstSheetName] : undefined
-          if (!worksheet) {
-            toast.error("No worksheet found in the Excel file.")
-            return
-          }
-          const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, { defval: "" })
-          const rows: Record<string, string>[] = rawRows.map((raw) =>
-            Object.fromEntries(
-              Object.entries(raw).map(([k, v]) => [k.trim(), String(v ?? "").trim()]),
-            ),
-          )
+      void parseXlsxToObjects(file)
+        .then((rows) => {
           processBulkImportRows(rows)
-        } catch {
+        })
+        .catch(() => {
           toast.error("Error parsing Excel file. Please check the format.")
-        } finally {
+        })
+        .finally(() => {
           event.target.value = ""
-        }
-      }
-      reader.readAsArrayBuffer(file)
+        })
     } else {
       reader.onload = (e) => {
         try {
@@ -746,19 +732,19 @@ export default function ClientsPageUI() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem className="cursor-pointer" onClick={() => navigate("/clients/add")}>
-                <Plus     className="h-4 w-4 mr-2" /> Add Client
+                <Plus className="h-4 w-4 mr-2" /> Add Client
               </DropdownMenuItem>
               <DropdownMenuItem className="cursor-pointer" onClick={handleExport}>
                 <Download className="h-4 w-4 mr-2" /> Export Clients
               </DropdownMenuItem>
               <DropdownMenuItem className="cursor-pointer" onClick={() => setShowBulkImport(true)}>
-                <Upload   className="h-4 w-4 mr-2" /> Bulk Import
+                <Upload className="h-4 w-4 mr-2" /> Bulk Import
               </DropdownMenuItem>
               <DropdownMenuItem className="cursor-pointer" onClick={handleDownloadTemplate}>
                 <FileDown className="h-4 w-4 mr-2" /> Download Template
               </DropdownMenuItem>
               <DropdownMenuItem className="cursor-pointer" onClick={() => setShowArchived(true)}>
-                <Archive  className="h-4 w-4 mr-2" /> Archived Clients ({archivedClients.length})
+                <Archive className="h-4 w-4 mr-2" /> Archived Clients ({archivedClients.length})
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

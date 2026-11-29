@@ -906,12 +906,8 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
       let raw = "";
       const isExcel = /\.xlsx?$|\.xls$/i.test(file.name);
       if (isExcel) {
-        const buffer = await file.arrayBuffer();
-        const XLSX = await import("xlsx");
-        const workbook = XLSX.read(buffer, { type: "array" });
-        const sheetName = workbook.SheetNames[0];
-        if (!sheetName) throw new Error("The Excel workbook contains no sheets.");
-        raw = XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName]);
+        const { parseXlsxToCsv } = await import("@/lib/excelHelpers");
+        raw = await parseXlsxToCsv(file);
       } else {
         raw = await file.text();
       }

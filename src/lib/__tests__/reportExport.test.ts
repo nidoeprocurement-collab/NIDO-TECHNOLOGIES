@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import readXlsxFile from "read-excel-file/node";
 import { createReportExportAttachment, reportDataToCsv } from "@/lib/reportExport";
 
 describe("report export headers", () => {
@@ -18,20 +18,24 @@ describe("report export headers", () => {
     ]);
   });
 
-  it("adds the selected entity to downloaded Excel report headers", () => {
-    const attachment = createReportExportAttachment(
+  it("adds the selected entity to downloaded Excel report headers", async () => {
+    const attachment = await createReportExportAttachment(
       "Excel",
       "Client Contracts Report — Acme Industries",
       [{ key: "clientName", label: "Client Name" }],
       [{ clientName: "Acme Industries" }],
       { headerContext: ["Client: Acme Industries"] },
     );
-    const workbook = XLSX.read(attachment.content, { type: "base64" });
-    const sheet = workbook.Sheets.Report;
+    const bytes = Uint8Array.from(atob(attachment.content), (c) => c.charCodeAt(0));
+    const parsed = await readXlsxFile(Buffer.from(bytes));
+    const rows =
+      Array.isArray(parsed) && parsed[0] && !Array.isArray(parsed[0]) && typeof parsed[0] === "object" && "data" in parsed[0]
+        ? (parsed[0] as { data: unknown[][] }).data
+        : parsed;
 
-    expect(sheet.A1?.v).toBe("Client Contracts Report — Acme Industries");
-    expect(sheet.A2?.v).toBe("Client: Acme Industries");
-    expect(sheet.A4?.v).toBe("Client Name");
-    expect(sheet.A5?.v).toBe("Acme Industries");
+    expect(rows[0]?.[0]).toBe("Client Contracts Report — Acme Industries");
+    expect(rows[1]?.[0]).toBe("Client: Acme Industries");
+    expect(rows[3]?.[0]).toBe("Client Name");
+    expect(rows[4]?.[0]).toBe("Acme Industries");
   });
 });
