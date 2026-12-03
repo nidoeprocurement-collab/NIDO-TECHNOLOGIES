@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CATEGORY_SUBCATEGORIES } from '@/lib/categories';
+import { getPaginationItems } from '@/lib/pagination';
 import { getCatalogProducts, deleteCatalogProduct, saveCatalogProduct, setCatalogProductsCache, generateMasterProductCode, removeArchivedProductFromDownstream, findCatalogProductByName, normalizeCatalogProductName } from '@/lib/catalogStore';
 import {
   addMasterCatalogueAuditLogInSupabase,
@@ -511,7 +512,16 @@ export default function CatalogUpdatesTab() {
 
   const filtered = items.filter(i => {
     if (i.publishStatus === 'archived') return false;
-    if (search && !i.name.toLowerCase().includes(search.toLowerCase()) && !i.sku.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const matches =
+        i.name.toLowerCase().includes(q) ||
+        i.sku.toLowerCase().includes(q) ||
+        (i.masterProductCode || '').toLowerCase().includes(q) ||
+        (i.brand || '').toLowerCase().includes(q) ||
+        (i.category || '').toLowerCase().includes(q);
+      if (!matches) return false;
+    }
     if (categoryFilter !== 'all' && i.category !== categoryFilter) return false;
     if (statusFilter !== 'all' && (i.publishStatus || 'draft') !== statusFilter) return false;
     if (brandFilter !== 'all' && i.brand !== brandFilter) return false;
@@ -1305,8 +1315,38 @@ export default function CatalogUpdatesTab() {
 
         <TabsContent value="catalogue" className="space-y-6 mt-0">
 
-      {/* Actions Bar */}
-      <div className="flex items-center justify-end gap-2">
+      {/* Search & Actions Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+          <Input
+            type="text"
+            placeholder="Search products by name, SKU, code, brand, or category..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setListPage(1);
+              setThumbPage(1);
+            }}
+            className="pl-9 pr-8 h-9 bg-white border-gray-300 text-sm"
+            data-testid="input-catalogue-search"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setListPage(1);
+                setThumbPage(1);
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              aria-label="Clear search"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-2">
         {/* View Toggle */}
         <div className="flex items-center border border-gray-300 rounded-md overflow-hidden">
           <button
@@ -1354,6 +1394,7 @@ export default function CatalogUpdatesTab() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
       </div>
 
       {/* Bulk Actions Bar */}
@@ -1496,33 +1537,39 @@ export default function CatalogUpdatesTab() {
                 )}
               </TableBody>
             </Table>
-            <div className="flex items-center justify-between mt-4 text-xs text-gray-600">
-              <span>
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-4 text-xs text-gray-600">
+              <span className="whitespace-nowrap">
                 {selectedIds.length > 0 ? `${selectedIds.length} selected · ` : ''}
                 Showing {filtered.length === 0 ? 0 : (listSafePage - 1) * PAGE_SIZE + 1}–{Math.min(listSafePage * PAGE_SIZE, filtered.length)} of {filtered.length} entries
               </span>
               {listTotalPages > 1 && (
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1 max-w-full">
                   <button
                     onClick={() => setListPage(p => Math.max(1, p - 1))}
                     disabled={listSafePage === 1}
-                    className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors"
+                    className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
                   >
                     ‹ Prev
                   </button>
-                  {Array.from({ length: listTotalPages }, (_, i) => i + 1).map(pg => (
-                    <button
-                      key={pg}
-                      onClick={() => setListPage(pg)}
-                      className={`w-7 h-7 rounded border text-xs transition-colors ${pg === listSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
-                    >
-                      {pg}
-                    </button>
-                  ))}
+                  {getPaginationItems(listSafePage, listTotalPages).map((pg, idx) =>
+                    pg === 'ellipsis' ? (
+                      <span key={`list-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={pg}
+                        onClick={() => setListPage(pg)}
+                        className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === listSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
+                      >
+                        {pg}
+                      </button>
+                    )
+                  )}
                   <button
                     onClick={() => setListPage(p => Math.min(listTotalPages, p + 1))}
                     disabled={listSafePage === listTotalPages}
-                    className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors"
+                    className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
                   >
                     Next ›
                   </button>
@@ -1556,32 +1603,38 @@ export default function CatalogUpdatesTab() {
           )}
 
           {/* Pagination bar */}
-          <div className="mt-4 flex items-center justify-between text-xs text-gray-600">
-            <span>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-600">
+            <span className="whitespace-nowrap">
               Showing {filtered.length === 0 ? 0 : (thumbSafePage - 1) * PAGE_SIZE + 1}–{Math.min(thumbSafePage * PAGE_SIZE, filtered.length)} of {filtered.length} products
             </span>
             {thumbTotalPages > 1 && (
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 max-w-full">
                 <button
                   onClick={() => setThumbPage(p => Math.max(1, p - 1))}
                   disabled={thumbSafePage === 1}
-                  className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors"
+                  className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
                 >
                   ‹ Prev
                 </button>
-                {Array.from({ length: thumbTotalPages }, (_, i) => i + 1).map(pg => (
-                  <button
-                    key={pg}
-                    onClick={() => setThumbPage(pg)}
-                    className={`w-7 h-7 rounded border text-xs transition-colors ${pg === thumbSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
-                  >
-                    {pg}
-                  </button>
-                ))}
+                {getPaginationItems(thumbSafePage, thumbTotalPages).map((pg, idx) =>
+                  pg === 'ellipsis' ? (
+                    <span key={`thumb-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={pg}
+                      onClick={() => setThumbPage(pg)}
+                      className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === thumbSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
+                    >
+                      {pg}
+                    </button>
+                  )
+                )}
                 <button
                   onClick={() => setThumbPage(p => Math.min(thumbTotalPages, p + 1))}
                   disabled={thumbSafePage === thumbTotalPages}
-                  className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors"
+                  className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
                 >
                   Next ›
                 </button>
