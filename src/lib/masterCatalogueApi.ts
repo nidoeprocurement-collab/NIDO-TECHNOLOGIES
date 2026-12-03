@@ -158,20 +158,38 @@ function assertSupabaseFrom() {
   }
 }
 
+const MASTER_CATALOGUE_BATCH_SIZE = 1000;
+
 export async function loadMasterCatalogueFromSupabase(): Promise<CatalogProduct[]> {
   assertSupabaseFrom();
-  const { data, error } = await supabase
-    .from('master_catalogue_items')
-    .select(SELECT_COLUMNS)
-    .order('created_at', { ascending: false });
+  const allRows: DbMasterCatalogueRow[] = [];
+  let from = 0;
 
-  if (error) {
-    throw new Error(error.message || 'Unable to load master catalogue from Supabase.');
+  while (true) {
+    const query = supabase
+      .from('master_catalogue_items')
+      .select(SELECT_COLUMNS)
+      .order('created_at', { ascending: false }) as unknown as {
+      range?: (start: number, end: number) => Promise<{ data: DbMasterCatalogueRow[] | null; error: { message?: string } | null }>;
+    } & Promise<{ data: DbMasterCatalogueRow[] | null; error: { message?: string } | null }>;
+
+    const paginatedQuery = typeof query.range === 'function' ? query.range(from, from + MASTER_CATALOGUE_BATCH_SIZE - 1) : query;
+    const { data, error } = await paginatedQuery;
+
+    if (error) {
+      throw new Error(error.message || 'Unable to load master catalogue from Supabase.');
+    }
+
+    const batch = Array.isArray(data) ? (data as DbMasterCatalogueRow[]) : [];
+    allRows.push(...batch);
+
+    if (typeof query.range !== 'function' || batch.length < MASTER_CATALOGUE_BATCH_SIZE) {
+      break;
+    }
+    from += MASTER_CATALOGUE_BATCH_SIZE;
   }
 
-  const mapped = (Array.isArray(data) ? (data as DbMasterCatalogueRow[]) : []).map(
-    mapDbMasterCatalogueRowToProduct,
-  );
+  const mapped = allRows.map(mapDbMasterCatalogueRowToProduct);
   setCatalogProductsCache(mapped);
   return mapped;
 }

@@ -64,6 +64,26 @@ describe("masterCatalogueApi & Phase 3 RLS migration", () => {
     expect(items[0].minStockThreshold).toBe(2);
   });
 
+  it("paginates beyond Supabase 1000-row limit when range() is available", async () => {
+    const firstBatch = Array.from({ length: 1000 }, (_, i) => ({
+      ...sampleRow,
+      id: `11111111-1111-4111-8111-${String(i).padStart(12, "0")}`,
+      sku_code: `SKU-${i}`,
+    }));
+    const secondBatch = [{ ...sampleRow, id: "22222222-2222-4222-8222-222222222222", sku_code: "SKU-1000" }];
+    const rangeMock = vi
+      .fn()
+      .mockResolvedValueOnce({ data: firstBatch, error: null })
+      .mockResolvedValueOnce({ data: secondBatch, error: null });
+    const orderMock = vi.fn(() => ({ range: rangeMock }));
+    const selectMock = vi.fn(() => ({ order: orderMock }));
+    (supabase as unknown as { from: unknown }).from = vi.fn(() => ({ select: selectMock }));
+    const items = await loadMasterCatalogueFromSupabase();
+    expect(items).toHaveLength(1001);
+    expect(rangeMock).toHaveBeenNthCalledWith(1, 0, 999);
+    expect(rangeMock).toHaveBeenNthCalledWith(2, 1000, 1999);
+  });
+
   it("creates, updates, and archives products in Supabase", async () => {
     const singleMock = vi
       .fn()
