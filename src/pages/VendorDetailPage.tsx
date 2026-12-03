@@ -698,6 +698,8 @@ export default function VendorDetailPage() {
     { label: "Status", value: vendor.status, sub: vendor.onboardedDate, accent: vendor.status === "Active" ? "text-emerald-600" : "text-gray-600" },
   ];
 
+  const vendorCodeDisplay = getVendorDisplayCode(vendor);
+
   const statusColor = {
     Active: "bg-emerald-100 text-emerald-700",
     Inactive: "bg-gray-100 text-gray-500",
@@ -710,7 +712,7 @@ export default function VendorDetailPage() {
       <div className="flex min-h-screen flex-col bg-[#f8fafc] font-[Inter,sans-serif]">
         <header className="flex items-center justify-between border-b border-gray-200 bg-white px-4 py-2">
           <div>
-            <p className="text-[9px] font-semibold tracking-[0.16em] text-blue-600">{vendor.id}</p>
+            <p className="text-[9px] font-semibold tracking-[0.16em] text-blue-600">{vendorCodeDisplay}</p>
             <h1 className="text-sm font-bold leading-tight text-gray-900">{vendor.name}</h1>
           </div>
           <button
