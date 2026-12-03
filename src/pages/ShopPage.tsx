@@ -4,7 +4,7 @@ import { Search, Filter, ShoppingCart, Check, ChevronDown, ChevronLeft, ChevronR
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
 import FloatingCartButton from "@/components/FloatingCartButton";
-import { getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
+import { filterVendorComparisonsByPreferred, getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
 import { loadClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
 import { loadShopVendorOptionsFromSupabase } from "@/lib/cartAndStockApi";
 import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
@@ -536,7 +536,7 @@ function ProductDetailDialog({ product, open, onClose, onMoqChange, clientId, al
             onClick={onClose}
             className="flex items-center gap-1.5 text-blue-600 font-medium hover:underline shrink-0"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6"/></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6" /></svg>
             Products
           </button>
           <ChevronRight size={14} className="text-gray-300 shrink-0" />
@@ -681,11 +681,11 @@ function ProductDetailDialog({ product, open, onClose, onMoqChange, clientId, al
 
                 <button
                   onClick={handleAdd}
-                    disabled={!product.inStock || isInCart}
-                    className={`w-full mt-4 h-11 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all ${!product.inStock ? "bg-gray-200 text-gray-400 cursor-not-allowed" : isInCart ? "bg-green-600 text-white cursor-default" : "bg-blue-600 hover:bg-blue-700 text-white"}`}
+                  disabled={!product.inStock || isInCart}
+                  className={`w-full mt-4 h-11 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all ${!product.inStock ? "bg-gray-200 text-gray-400 cursor-not-allowed" : isInCart ? "bg-green-600 text-white cursor-default" : "bg-blue-600 hover:bg-blue-700 text-white"}`}
                 >
                   {isInCart ? <Check size={16} /> : <ShoppingCart size={16} />}
-                   {!product.inStock ? "Out of Stock" : isInCart ? "Added to Cart" : "Select a vendor first"}
+                  {!product.inStock ? "Out of Stock" : isInCart ? "Added to Cart" : "Select a vendor first"}
                 </button>
 
                 <div className="mt-5 space-y-2.5 border-t border-gray-100 pt-4">
@@ -784,11 +784,10 @@ function ProductDetailDialog({ product, open, onClose, onMoqChange, clientId, al
                             onSelectProduct(rp);
                           }}
                           disabled={rpInCart}
-                          className={`mt-2 flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-semibold transition-colors ${
-                            rpInCart
+                          className={`mt-2 flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-semibold transition-colors ${rpInCart
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default"
                               : "border-blue-200 text-blue-600 hover:bg-blue-50"
-                          }`}
+                            }`}
                         >
                           {rpInCart ? <Check size={12} /> : <ShoppingCart size={12} />}
                           {rpInCart ? "Added to Cart" : "View & Select Vendor"}
@@ -871,9 +870,8 @@ function ServiceDetailsDialog({
                     type="button"
                     aria-label={`View product image ${index + 1}`}
                     onClick={() => setSelectedImage(image)}
-                    className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 bg-white ${
-                      selectedImage === image ? "border-blue-500" : "border-gray-200"
-                    }`}
+                    className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 bg-white ${selectedImage === image ? "border-blue-500" : "border-gray-200"
+                      }`}
                   >
                     <img src={image} alt="" className="max-h-full max-w-full object-contain" />
                   </button>
@@ -966,12 +964,19 @@ function ConfiguredServiceProductCard({
 
   useEffect(() => {
     const refreshVendors = () => {
-      if (product.productCode) setVendorComps(computeVendorComparisons(product.productCode, product.category));
+      if (product.productCode) {
+        setVendorComps(
+          filterVendorComparisonsByPreferred(
+            computeVendorComparisons(product.productCode, product.category),
+            product.preferredVendorIds,
+          ),
+        );
+      }
     };
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
     return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
-  }, [product.productCode, product.category]);
+  }, [product.productCode, product.category, product.preferredVendorIds]);
 
   useEffect(() => {
     setSelectedVendor(current => {
@@ -1003,18 +1008,18 @@ function ConfiguredServiceProductCard({
     : 0;
   const effectiveVendorLandedCost = selectedVendor
     ? getLandedCost(
-        effectiveVendorPrice,
-        getVendorCommonSettings(selectedVendor.vendorId),
-        product.category,
-      )
+      effectiveVendorPrice,
+      getVendorCommonSettings(selectedVendor.vendorId),
+      product.category,
+    )
     : 0;
   const effectiveBaseClientSellingPriceExclGst = selectedVendor && clientId
     ? computeClientSellingPriceExclGst(
-        clientId,
-        product.productCode,
-        product.category,
-        effectiveVendorLandedCost,
-      )
+      clientId,
+      product.productCode,
+      product.category,
+      effectiveVendorLandedCost,
+    )
     : 0;
   const clientSellingPriceExclGst = effectiveBaseClientSellingPriceExclGst;
   const draftConfigurationPriceAdjustment = getCloudConfigurationPriceAdjustment(configurationFields, draftConfiguration);
@@ -1023,18 +1028,18 @@ function ConfiguredServiceProductCard({
     : 0;
   const draftEffectiveVendorLandedCost = selectedVendor
     ? getLandedCost(
-        draftEffectiveVendorPrice,
-        getVendorCommonSettings(selectedVendor.vendorId),
-        product.category,
-      )
+      draftEffectiveVendorPrice,
+      getVendorCommonSettings(selectedVendor.vendorId),
+      product.category,
+    )
     : 0;
   const draftEstimatedPrice = selectedVendor && clientId
     ? computeClientSellingPriceExclGst(
-        clientId,
-        product.productCode,
-        product.category,
-        draftEffectiveVendorLandedCost,
-      )
+      clientId,
+      product.productCode,
+      product.category,
+      draftEffectiveVendorLandedCost,
+    )
     : 0;
   const canUseVendor = (vendor: VendorComparisonRow) =>
     isDigitalProduct(product)
@@ -1084,11 +1089,10 @@ function ConfiguredServiceProductCard({
 
   return (
     <div
-      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white shadow-sm transition-shadow ${
-        isDigitalNoStock
+      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white shadow-sm transition-shadow ${isDigitalNoStock
           ? "border-red-200 opacity-75 cursor-not-allowed"
           : "border-blue-100 hover:shadow-md cursor-pointer"
-      } ${isGrid ? "min-h-[520px]" : "h-full"}`}
+        } ${isGrid ? "min-h-[520px]" : "h-full"}`}
       onClick={() => {
         if (!isDigitalNoStock) onPreview(product);
       }}
@@ -1160,19 +1164,19 @@ function ConfiguredServiceProductCard({
                   Selected options · adjustment per unit
                 </p>
                 <div className="space-y-0.5">
-                {selectedConfigurationEntries.map(({ label, value, priceAdjustment }) => (
-                  <div key={label} className="flex items-baseline justify-between gap-2 text-[9px] leading-tight">
-                    <p className="min-w-0 break-words text-gray-500">
-                      <span className="font-medium text-gray-400">{label}: </span>
-                      <span className="font-semibold text-gray-700">{value}</span>
-                    </p>
-                    <span className="shrink-0 font-semibold text-gray-600">
-                      {priceAdjustment === 0
-                        ? "Included"
-                        : `${priceAdjustment > 0 ? "+" : ""}${formatCurrency(priceAdjustment)} / unit`}
-                    </span>
-                  </div>
-                ))}
+                  {selectedConfigurationEntries.map(({ label, value, priceAdjustment }) => (
+                    <div key={label} className="flex items-baseline justify-between gap-2 text-[9px] leading-tight">
+                      <p className="min-w-0 break-words text-gray-500">
+                        <span className="font-medium text-gray-400">{label}: </span>
+                        <span className="font-semibold text-gray-700">{value}</span>
+                      </p>
+                      <span className="shrink-0 font-semibold text-gray-600">
+                        {priceAdjustment === 0
+                          ? "Included"
+                          : `${priceAdjustment > 0 ? "+" : ""}${formatCurrency(priceAdjustment)} / unit`}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1213,11 +1217,10 @@ function ConfiguredServiceProductCard({
           type="button"
           onClick={handleAdd}
           disabled={!canAdd}
-          className={`col-span-2 flex items-center justify-center gap-2 rounded-lg py-2.5 text-[12px] font-semibold transition-colors ${
-            !canAdd
+          className={`col-span-2 flex items-center justify-center gap-2 rounded-lg py-2.5 text-[12px] font-semibold transition-colors ${!canAdd
               ? "cursor-not-allowed border border-gray-200 bg-gray-50 text-gray-400"
               : "bg-blue-600 text-white hover:bg-blue-700"
-          }`}
+            }`}
         >
           {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
           {isInCart ? "Added to Cart" : "Add to Cart"}
@@ -1328,12 +1331,17 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
   useEffect(() => {
     const refreshVendors = () => {
       if (!product.productCode) return;
-      setVendorComps(computeVendorComparisons(product.productCode, product.category));
+      setVendorComps(
+        filterVendorComparisonsByPreferred(
+          computeVendorComparisons(product.productCode, product.category),
+          product.preferredVendorIds,
+        ),
+      );
     };
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
     return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
-  }, [product.productCode, product.category]);
+  }, [product.productCode, product.category, product.preferredVendorIds]);
 
   useEffect(() => {
     if (!selectedVendor) return;
@@ -1381,11 +1389,11 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
   const cardGstRate = getEffectiveTaxPctForCategory(product.category);
   const clientSellingPriceExclGst = selectedVendor && clientId
     ? computeClientSellingPriceExclGst(
-        clientId,
-        product.productCode,
-        product.category,
-        selectedVendor.landedCostPerUnit,
-      )
+      clientId,
+      product.productCode,
+      product.category,
+      selectedVendor.landedCostPerUnit,
+    )
     : undefined;
 
   const hsnForCategory = (() => {
@@ -1426,11 +1434,11 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
         vendorPrice: selectedVendor.basePrice,
         clientSellingPriceExclGst: clientId
           ? computeClientSellingPriceExclGst(
-              clientId,
-              product.productCode,
-              product.category,
-              selectedVendor.landedCostPerUnit,
-            )
+            clientId,
+            product.productCode,
+            product.category,
+            selectedVendor.landedCostPerUnit,
+          )
           : selectedVendor.basePrice,
         landedCost: selectedVendor.landedCostPerUnit,
         gstSnapshot: cardGstRate,
@@ -1583,11 +1591,11 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
                 const leadTime = formatLeadTimeByType(comp.leadTime, productType);
                 const price = !isOOS && clientId
                   ? computeClientSellingPriceExclGst(
-                      clientId,
-                      product.productCode,
-                      product.category,
-                      comp.landedCostPerUnit,
-                    )
+                    clientId,
+                    product.productCode,
+                    product.category,
+                    comp.landedCostPerUnit,
+                  )
                   : 0;
                 return (
                   <button
@@ -1605,10 +1613,9 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
                         setVendorSearch("");
                       }
                     }}
-                    className={`w-full grid items-center px-3 py-2 text-left transition-colors ${
-                      isSelected ? 'bg-blue-50' : isOOS ? 'opacity-50 cursor-not-allowed bg-gray-50' : 'hover:bg-gray-50'
-                    }`}
-                     style={{ gridTemplateColumns: "2fr 1.7fr 1fr 1.25fr 1.25fr 1fr" }}
+                    className={`w-full grid items-center px-3 py-2 text-left transition-colors ${isSelected ? 'bg-blue-50' : isOOS ? 'opacity-50 cursor-not-allowed bg-gray-50' : 'hover:bg-gray-50'
+                      }`}
+                    style={{ gridTemplateColumns: "2fr 1.7fr 1fr 1.25fr 1.25fr 1fr" }}
                   >
                     {/* Vendor name */}
                     <div className="flex items-center gap-2 min-w-0 pr-2">
@@ -1618,61 +1625,59 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
                       <div className="min-w-0">
                         <p className={`text-[10px] font-semibold truncate ${isOOS ? 'text-gray-400' : 'text-gray-800'}`}>{comp.vendorName}</p>
                         {badge && (
-                          <span className={`inline-block text-[8px] font-bold px-1 py-0.5 rounded leading-none mt-0.5 ${
-                            badge === "Recommended" ? "text-blue-700 bg-blue-100" :
-                            badge === "Fastest" ? "text-emerald-700 bg-emerald-100" :
-                            badge === "Best Price" ? "text-amber-700 bg-amber-100" :
-                            "text-violet-700 bg-violet-100"
-                          }`}>
+                          <span className={`inline-block text-[8px] font-bold px-1 py-0.5 rounded leading-none mt-0.5 ${badge === "Recommended" ? "text-blue-700 bg-blue-100" :
+                              badge === "Fastest" ? "text-emerald-700 bg-emerald-100" :
+                                badge === "Best Price" ? "text-amber-700 bg-amber-100" :
+                                  "text-violet-700 bg-violet-100"
+                            }`}>
                             {badge === "Recommended" && "★ "}{badge}
                           </span>
                         )}
                       </div>
                     </div>
-                     {/* Pricing model */}
-                     <span className="text-[10px] leading-tight text-gray-700">{productPricingModel}</span>
+                    {/* Pricing model */}
+                    <span className="text-[10px] leading-tight text-gray-700">{productPricingModel}</span>
                     {/* Price */}
                     <span className="text-[10px] font-semibold text-gray-800">
                       {!isOOS && price > 0 ? formatCurrency(price, undefined, { decimals: 0 }) : '--'}
                     </span>
-                      {/* Stock / provisioning */}
-                      {isDigital ? (
-                        isOOS ? (
-                          <span className="text-[10px] leading-tight font-semibold text-red-500">
-                            No Stock
-                            <span className="block text-[9px] font-medium text-red-400">Not Available</span>
-                          </span>
-                        ) : (
-                          <span className="text-[10px] leading-tight font-semibold text-emerald-600">
-                            {leadTime.primary}
-                            {leadTime.secondary && <span className="block text-[9px] font-medium text-gray-400">{leadTime.secondary}</span>}
-                          </span>
-                        )
+                    {/* Stock / provisioning */}
+                    {isDigital ? (
+                      isOOS ? (
+                        <span className="text-[10px] leading-tight font-semibold text-red-500">
+                          No Stock
+                          <span className="block text-[9px] font-medium text-red-400">Not Available</span>
+                        </span>
                       ) : (
-                        <span className={`text-[10px] leading-tight font-semibold ${
-                          availability.status === 'Out of Stock' ? 'text-red-500' :
+                        <span className="text-[10px] leading-tight font-semibold text-emerald-600">
+                          {leadTime.primary}
+                          {leadTime.secondary && <span className="block text-[9px] font-medium text-gray-400">{leadTime.secondary}</span>}
+                        </span>
+                      )
+                    ) : (
+                      <span className={`text-[10px] leading-tight font-semibold ${availability.status === 'Out of Stock' ? 'text-red-500' :
                           availability.status === 'Low Stock' ? 'text-amber-600' : 'text-emerald-600'
                         }`}>
-                          {availability.primary}
-                          <span className="block text-[9px] font-medium text-gray-400">
-                            {availability.isUnlimited ? 'Instant' : availability.status}
-                          </span>
+                        {availability.primary}
+                        <span className="block text-[9px] font-medium text-gray-400">
+                          {availability.isUnlimited ? 'Instant' : availability.status}
                         </span>
-                      )}
-                      {/* Lead time / tenure */}
-                      {isDigital ? (
-                        <span className="text-[10px] leading-tight text-gray-700">
-                          {tenureBilling.tenure}
-                          <span className="block text-[9px] text-gray-400">{tenureBilling.billing}</span>
-                        </span>
-                      ) : (
-                        <span className="text-[10px] leading-tight text-gray-700">
-                          {leadTime.primary}
-                          {leadTime.secondary && <span className="block text-[9px] text-gray-400">{leadTime.secondary}</span>}
-                        </span>
-                      )}
-                     {/* MOQ */}
-                     <span className="text-[10px] text-gray-700">{comp.moq > 0 ? `${comp.moq} ${productQuantityLabel}` : '--'}</span>
+                      </span>
+                    )}
+                    {/* Lead time / tenure */}
+                    {isDigital ? (
+                      <span className="text-[10px] leading-tight text-gray-700">
+                        {tenureBilling.tenure}
+                        <span className="block text-[9px] text-gray-400">{tenureBilling.billing}</span>
+                      </span>
+                    ) : (
+                      <span className="text-[10px] leading-tight text-gray-700">
+                        {leadTime.primary}
+                        {leadTime.secondary && <span className="block text-[9px] text-gray-400">{leadTime.secondary}</span>}
+                      </span>
+                    )}
+                    {/* MOQ */}
+                    <span className="text-[10px] text-gray-700">{comp.moq > 0 ? `${comp.moq} ${productQuantityLabel}` : '--'}</span>
                   </button>
                 );
               })}
@@ -1697,147 +1702,146 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
 
       {/* Client price is shown after vendor selection; GST is calculated in the cart. */}
       {selectedVendor && (
-      <div className="px-3 pt-2" onClick={e => e.stopPropagation()}>
-        <div className="flex items-end justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-1 text-[9px] text-gray-500">
-              <Tag size={10} className="text-gray-400 shrink-0" />
-              <span className="font-medium">Price</span>
+        <div className="px-3 pt-2" onClick={e => e.stopPropagation()}>
+          <div className="flex items-end justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1 text-[9px] text-gray-500">
+                <Tag size={10} className="text-gray-400 shrink-0" />
+                <span className="font-medium">Price</span>
+              </div>
+              <p className="text-[15px] font-bold text-gray-900 mt-0.5">{displayPrice}</p>
             </div>
-            <p className="text-[15px] font-bold text-gray-900 mt-0.5">{displayPrice}</p>
+            <span className="text-[9px] text-gray-400 text-right">GST {cardGstRate}%<br />added in cart</span>
           </div>
-          <span className="text-[9px] text-gray-400 text-right">GST {cardGstRate}%<br />added in cart</span>
         </div>
-      </div>
       )}
 
       {/* Commercial details are revealed only after a vendor is selected. */}
       {selectedVendor && (
-      <div className="px-3 pt-2 border-t border-gray-100 space-y-1.5" onClick={e => e.stopPropagation()}>
-        {/* Type-specific commercial terms, matching the Vendor Products table. */}
-         <div className="grid grid-cols-2 gap-3">
-           <div>
-             <div className="flex items-center gap-1 text-[9px] text-gray-500">
-               <Layers3 size={10} className="text-gray-400 shrink-0" />
-               <span className="font-medium">Pricing Model</span>
-             </div>
-             <p className="text-[10px] font-semibold text-gray-800 mt-0.5 leading-tight">{commercialTerms.pricingModel}</p>
-           </div>
-          <div>
-            <div className="flex items-center gap-1 text-[9px] text-gray-500">
-              <Package size={10} className="text-gray-400 shrink-0" />
-               <span className="font-medium">{isDigital ? "Users / Licenses" : "Units / MOQ"}</span>
-            </div>
-             <p className="text-[11px] font-semibold text-gray-800 mt-0.5">{displayMoq}</p>
-          </div>
-           <div>
-             <div className="flex items-center gap-1 text-[9px] text-gray-500">
-               <Clock size={10} className="text-gray-400 shrink-0" />
-               <span className="font-medium">{isDigital ? "Provisioning Time" : "Lead Time"}</span>
-             </div>
-             <p className="text-[10px] font-semibold text-gray-800 mt-0.5 leading-tight">{displayLeadTime}</p>
-           </div>
-             <div>
-               <div className="flex items-center gap-1 text-[9px] text-gray-500">
-                 <Package size={10} className="text-gray-400 shrink-0" />
-                 <span className="font-medium">{isDigital ? "Tenure / Billing" : "Stock"}</span>
-               </div>
-               {isDigital ? (
-                 <>
-                   <p className="text-[11px] font-semibold mt-0.5 text-gray-800">{tenureBilling.tenure}</p>
-                   <p className="text-[9px] font-medium leading-tight text-gray-400">{tenureBilling.billing}</p>
-                 </>
-               ) : (
-                 <>
-                   <p className={`text-[11px] font-semibold mt-0.5 ${commercialTerms.availabilityStatus === "Out of Stock" ? "text-red-600" : "text-emerald-600"}`}>
-                     {commercialTerms.availabilityPrimary}
-                   </p>
-                   <p className="text-[9px] font-medium leading-tight text-gray-400">
-                     {commercialTerms.availabilityIsUnlimited ? "Instant" : commercialTerms.availabilityStatus}
-                   </p>
-                   {termsVendor && termsVendor.stock > 0 && firstSlabHint && (
-                     <p className="text-[9px] text-emerald-600 font-medium leading-tight">{firstSlabHint.discountPct}% off on {firstSlabHint.minQty}+ Units</p>
-                   )}
-                 </>
-               )}
-             </div>
-        </div>
-
-        {/* Quantity row */}
-        {selectedVendor ? (
-          <div className="flex items-end justify-end gap-2 pb-2">
+        <div className="px-3 pt-2 border-t border-gray-100 space-y-1.5" onClick={e => e.stopPropagation()}>
+          {/* Type-specific commercial terms, matching the Vendor Products table. */}
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <p className="text-[9px] text-gray-500 font-medium mb-1">Quantity</p>
-              <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
-                <button
-                  onClick={() => {
-                    const v = Math.max(Math.max(1, selectedVendor.moq), qty - 1);
-                    setQty(v);
-                    setQtyDraft(String(v));
-                  }}
-                  className="px-2.5 py-1.5 text-gray-600 hover:bg-gray-100 text-sm leading-none"
-                >−</button>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={Math.max(1, selectedVendor.moq)}
-                  max={maxQty}
-                  value={qtyDraft}
-                  onChange={e => setQtyDraft(e.target.value)}
-                  onBlur={() => {
-                    const minQty = Math.max(1, selectedVendor.moq);
-                    const parsed = parseInt(qtyDraft, 10);
-                    const normalized = Math.min(maxQty ?? Number.MAX_SAFE_INTEGER, Math.max(minQty, Number.isFinite(parsed) ? parsed : minQty));
-                    setQty(normalized);
-                    setQtyDraft(String(normalized));
-                  }}
-                  onKeyDown={e => {
-                    if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
-                  }}
-                  className="w-12 px-1 py-1.5 text-[11px] font-semibold text-gray-800 text-center outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  aria-label={`Quantity for ${product.name}`}
-                />
-                <button
-                  onClick={() => {
-                    if (maxQty === undefined || qty < maxQty) {
-                      const v = qty + 1;
+              <div className="flex items-center gap-1 text-[9px] text-gray-500">
+                <Layers3 size={10} className="text-gray-400 shrink-0" />
+                <span className="font-medium">Pricing Model</span>
+              </div>
+              <p className="text-[10px] font-semibold text-gray-800 mt-0.5 leading-tight">{commercialTerms.pricingModel}</p>
+            </div>
+            <div>
+              <div className="flex items-center gap-1 text-[9px] text-gray-500">
+                <Package size={10} className="text-gray-400 shrink-0" />
+                <span className="font-medium">{isDigital ? "Users / Licenses" : "Units / MOQ"}</span>
+              </div>
+              <p className="text-[11px] font-semibold text-gray-800 mt-0.5">{displayMoq}</p>
+            </div>
+            <div>
+              <div className="flex items-center gap-1 text-[9px] text-gray-500">
+                <Clock size={10} className="text-gray-400 shrink-0" />
+                <span className="font-medium">{isDigital ? "Provisioning Time" : "Lead Time"}</span>
+              </div>
+              <p className="text-[10px] font-semibold text-gray-800 mt-0.5 leading-tight">{displayLeadTime}</p>
+            </div>
+            <div>
+              <div className="flex items-center gap-1 text-[9px] text-gray-500">
+                <Package size={10} className="text-gray-400 shrink-0" />
+                <span className="font-medium">{isDigital ? "Tenure / Billing" : "Stock"}</span>
+              </div>
+              {isDigital ? (
+                <>
+                  <p className="text-[11px] font-semibold mt-0.5 text-gray-800">{tenureBilling.tenure}</p>
+                  <p className="text-[9px] font-medium leading-tight text-gray-400">{tenureBilling.billing}</p>
+                </>
+              ) : (
+                <>
+                  <p className={`text-[11px] font-semibold mt-0.5 ${commercialTerms.availabilityStatus === "Out of Stock" ? "text-red-600" : "text-emerald-600"}`}>
+                    {commercialTerms.availabilityPrimary}
+                  </p>
+                  <p className="text-[9px] font-medium leading-tight text-gray-400">
+                    {commercialTerms.availabilityIsUnlimited ? "Instant" : commercialTerms.availabilityStatus}
+                  </p>
+                  {termsVendor && termsVendor.stock > 0 && firstSlabHint && (
+                    <p className="text-[9px] text-emerald-600 font-medium leading-tight">{firstSlabHint.discountPct}% off on {firstSlabHint.minQty}+ Units</p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Quantity row */}
+          {selectedVendor ? (
+            <div className="flex items-end justify-end gap-2 pb-2">
+              <div>
+                <p className="text-[9px] text-gray-500 font-medium mb-1">Quantity</p>
+                <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
+                  <button
+                    onClick={() => {
+                      const v = Math.max(Math.max(1, selectedVendor.moq), qty - 1);
                       setQty(v);
                       setQtyDraft(String(v));
-                    }
-                  }}
-                  disabled={maxQty !== undefined && qty >= maxQty}
-                  className={`px-2.5 py-1.5 text-sm leading-none ${maxQty !== undefined && qty >= maxQty ? 'text-gray-300 cursor-not-allowed' : 'text-gray-600 hover:bg-gray-100'}`}
-                >+</button>
+                    }}
+                    className="px-2.5 py-1.5 text-gray-600 hover:bg-gray-100 text-sm leading-none"
+                  >−</button>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={Math.max(1, selectedVendor.moq)}
+                    max={maxQty}
+                    value={qtyDraft}
+                    onChange={e => setQtyDraft(e.target.value)}
+                    onBlur={() => {
+                      const minQty = Math.max(1, selectedVendor.moq);
+                      const parsed = parseInt(qtyDraft, 10);
+                      const normalized = Math.min(maxQty ?? Number.MAX_SAFE_INTEGER, Math.max(minQty, Number.isFinite(parsed) ? parsed : minQty));
+                      setQty(normalized);
+                      setQtyDraft(String(normalized));
+                    }}
+                    onKeyDown={e => {
+                      if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+                    }}
+                    className="w-12 px-1 py-1.5 text-[11px] font-semibold text-gray-800 text-center outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    aria-label={`Quantity for ${product.name}`}
+                  />
+                  <button
+                    onClick={() => {
+                      if (maxQty === undefined || qty < maxQty) {
+                        const v = qty + 1;
+                        setQty(v);
+                        setQtyDraft(String(v));
+                      }
+                    }}
+                    disabled={maxQty !== undefined && qty >= maxQty}
+                    className={`px-2.5 py-1.5 text-sm leading-none ${maxQty !== undefined && qty >= maxQty ? 'text-gray-300 cursor-not-allowed' : 'text-gray-600 hover:bg-gray-100'}`}
+                  >+</button>
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          <>
-            <div className="flex items-center gap-1.5">
-              <Tag size={10} className="text-gray-400 shrink-0" />
-              <span className="text-[9px] text-gray-500 font-medium">Price per Unit</span>
-              <span className="text-[10px] font-semibold text-gray-800 ml-auto">--</span>
-            </div>
-          </>
-        )}
-      </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5">
+                <Tag size={10} className="text-gray-400 shrink-0" />
+                <span className="text-[9px] text-gray-500 font-medium">Price per Unit</span>
+                <span className="text-[10px] font-semibold text-gray-800 ml-auto">--</span>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       {/* Add to Cart button */}
-       <div className="mt-3 px-3 pb-3" onClick={e => e.stopPropagation()}>
+      <div className="mt-3 px-3 pb-3" onClick={e => e.stopPropagation()}>
         <button
           onClick={handleAdd}
           disabled={!canAdd}
-          className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-[12px] font-semibold transition-all ${
-            !canAdd
+          className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-[12px] font-semibold transition-all ${!canAdd
               ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
-             : isInCart
+              : isInCart
                 ? 'bg-emerald-600 text-white'
                 : 'bg-blue-600 text-white hover:bg-blue-700'
-          }`}
+            }`}
         >
-           {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
-           {isInCart ? 'Added to Cart' : 'Add to Cart'}
+          {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
+          {isInCart ? 'Added to Cart' : 'Add to Cart'}
         </button>
       </div>
     </div>
@@ -1946,16 +1950,15 @@ function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product:
           type="button"
           onClick={handleAdd}
           disabled={isImpersonating || !product.inStock || isInCart}
-          className={`flex w-full items-center justify-center gap-2 rounded-lg border py-2.5 text-[12px] font-semibold transition-colors ${
-            isImpersonating || !product.inStock
+          className={`flex w-full items-center justify-center gap-2 rounded-lg border py-2.5 text-[12px] font-semibold transition-colors ${isImpersonating || !product.inStock
               ? "cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400"
               : isInCart
                 ? "border-emerald-600 bg-emerald-600 text-white"
                 : "border-blue-300 bg-white text-blue-600 hover:bg-blue-50"
-          }`}
+            }`}
         >
-           {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
-           {isInCart ? "Added to Cart" : product.inStock ? "Select Vendor" : "Unavailable"}
+          {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
+          {isInCart ? "Added to Cart" : product.inStock ? "Select Vendor" : "Unavailable"}
         </button>
       </div>
     </div>
@@ -2104,7 +2107,7 @@ export default function ShopPage() {
         (product.roles || []).some(role =>
           role.trim().toLowerCase() === selectedRequester.role.trim().toLowerCase()
         )
-        )
+      )
       : []
     : catalogProducts;
   const allCats = ["All Categories", ...Array.from(new Set(visibleCatalogProducts.map(p => p.category)))];
@@ -2206,11 +2209,10 @@ export default function ShopPage() {
             <button
               type="button"
               onClick={() => { setClientOpen(o => !o); setSortOpen(false); setMoreFiltersOpen(false); }}
-              className={`flex min-w-[180px] items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors md:text-sm ${
-                clientOpen || selectedClientId
+              className={`flex min-w-[180px] items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors md:text-sm ${clientOpen || selectedClientId
                   ? "border-blue-300 bg-blue-50 text-blue-700"
                   : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
-              }`}
+                }`}
             >
               <Building2 size={14} className="shrink-0" />
               <span className="flex-1 truncate text-left">{selectedClient ? selectedClient.name : "Select Client"}</span>
@@ -2223,9 +2225,8 @@ export default function ShopPage() {
                     key={c.id}
                     type="button"
                     onClick={() => handleClientChange(c.id)}
-                    className={`w-full px-3 py-2 text-left text-xs transition-colors hover:bg-gray-50 ${
-                      selectedClientId === c.id ? "bg-blue-50 font-medium text-blue-600" : "text-gray-700"
-                    }`}
+                    className={`w-full px-3 py-2 text-left text-xs transition-colors hover:bg-gray-50 ${selectedClientId === c.id ? "bg-blue-50 font-medium text-blue-600" : "text-gray-700"
+                      }`}
                   >
                     <span className="block font-medium">{c.name}</span>
                     <span className="block text-[10px] text-gray-400">{c.id}</span>
@@ -2262,11 +2263,10 @@ export default function ShopPage() {
                 setShopTab("all");
                 setCurrentPage(1);
               }}
-              className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors md:text-sm ${
-                active
+              className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors md:text-sm ${active
                   ? "bg-white text-blue-700 shadow-sm"
                   : "text-gray-500 hover:bg-white/70 hover:text-gray-800"
-              }`}
+                }`}
             >
               <Icon size={15} />
               {tab.label}
@@ -2339,9 +2339,8 @@ export default function ShopPage() {
                         key={tab.id}
                         type="button"
                         onClick={() => handleShopTabChange(tab.id)}
-                        className={`flex min-h-14 flex-col items-start justify-between rounded-lg border px-2 py-1.5 text-left text-[10px] transition-colors ${
-                          active ? "border-blue-200 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-600 hover:border-blue-200 hover:bg-blue-50/50"
-                        }`}
+                        className={`flex min-h-14 flex-col items-start justify-between rounded-lg border px-2 py-1.5 text-left text-[10px] transition-colors ${active ? "border-blue-200 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-600 hover:border-blue-200 hover:bg-blue-50/50"
+                          }`}
                       >
                         <span className="flex w-full items-center justify-between gap-1">
                           <Icon size={12} className={active ? "text-blue-600" : "text-gray-400"} />
@@ -2388,26 +2387,26 @@ export default function ShopPage() {
 
                 <div className="mt-3 border-t border-gray-100 pt-2">
                   <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Quick availability</p>
-                <button
-                  type="button"
-                  onClick={() => { setAvailability(availability === "In Stock" ? "All" : "In Stock"); setMoreFiltersOpen(false); resetPage(); }}
-                  className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs text-gray-700 hover:bg-gray-50"
-                >
-                  In-stock products
-                  <span className={`h-4 w-4 rounded border ${availability === "In Stock" ? "border-blue-600 bg-blue-600" : "border-gray-300"}`}>
-                    {availability === "In Stock" && <Check size={12} className="text-white" />}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setAvailability(availability === "Out of Stock" ? "All" : "Out of Stock"); setMoreFiltersOpen(false); resetPage(); }}
-                  className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs text-gray-700 hover:bg-gray-50"
-                >
-                  Out-of-stock products
-                  <span className={`h-4 w-4 rounded border ${availability === "Out of Stock" ? "border-blue-600 bg-blue-600" : "border-gray-300"}`}>
-                    {availability === "Out of Stock" && <Check size={12} className="text-white" />}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAvailability(availability === "In Stock" ? "All" : "In Stock"); setMoreFiltersOpen(false); resetPage(); }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs text-gray-700 hover:bg-gray-50"
+                  >
+                    In-stock products
+                    <span className={`h-4 w-4 rounded border ${availability === "In Stock" ? "border-blue-600 bg-blue-600" : "border-gray-300"}`}>
+                      {availability === "In Stock" && <Check size={12} className="text-white" />}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAvailability(availability === "Out of Stock" ? "All" : "Out of Stock"); setMoreFiltersOpen(false); resetPage(); }}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs text-gray-700 hover:bg-gray-50"
+                  >
+                    Out-of-stock products
+                    <span className={`h-4 w-4 rounded border ${availability === "Out of Stock" ? "border-blue-600 bg-blue-600" : "border-gray-300"}`}>
+                      {availability === "Out of Stock" && <Check size={12} className="text-white" />}
+                    </span>
+                  </button>
                 </div>
               </div>
             )}
@@ -2476,22 +2475,22 @@ export default function ShopPage() {
           <p className="font-medium text-gray-500">
             {catalogProducts.length === 0
               ? (() => {
-                  const emptyCatalogClientName =
-                    selectedClient?.name || (isClientPortalUser ? user?.clientName : undefined);
-                  return emptyCatalogClientName
-                    ? `No products have been added to ${emptyCatalogClientName}'s catalog yet`
-                    : "No products have been added to this catalog yet";
-                })()
+                const emptyCatalogClientName =
+                  selectedClient?.name || (isClientPortalUser ? user?.clientName : undefined);
+                return emptyCatalogClientName
+                  ? `No products have been added to ${emptyCatalogClientName}'s catalog yet`
+                  : "No products have been added to this catalog yet";
+              })()
               : selectedRequester
                 ? `No products are assigned to ${selectedRequester.name}`
-              : "No products match your filters"}
+                : "No products match your filters"}
           </p>
           <p className="text-sm mt-1">
             {catalogProducts.length === 0
               ? "Go to the client's Catalog tab to add products from the master catalog."
               : selectedRequester
                 ? `This user has the ${selectedRequester.role} role. Assign products to this role in the client's Catalog tab.`
-              : "Try adjusting your search or filters."}
+                : "Try adjusting your search or filters."}
           </p>
         </div>
       ) : (

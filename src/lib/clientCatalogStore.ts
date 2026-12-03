@@ -14,6 +14,7 @@ export interface ClientCatalogEntry {
   productType?: string;
   physicalType?: string;
   roles: string[];
+  preferredVendorIds?: string[];
   preference?: string;
   cpc?: string;
   price: string;
@@ -58,6 +59,17 @@ export function saveClientCatalog(clientId: string, entries: ClientCatalogEntry[
   const store = read();
   store[clientId] = entries;
   write(store);
+}
+
+/** Filters vendor comparison rows to only the client's preferred vendors when configured. */
+export function filterVendorComparisonsByPreferred<T extends { vendorId: string }>(
+  comps: T[],
+  preferredVendorIds?: string[],
+): T[] {
+  if (!Array.isArray(preferredVendorIds) || preferredVendorIds.length === 0) return comps;
+  const allowed = new Set(preferredVendorIds.map((id) => String(id).trim()).filter(Boolean));
+  if (allowed.size === 0) return comps;
+  return comps.filter((comp) => allowed.has(String(comp.vendorId).trim()));
 }
 
 export function addToClientCatalog(clientId: string, newEntries: ClientCatalogEntry[]): void {

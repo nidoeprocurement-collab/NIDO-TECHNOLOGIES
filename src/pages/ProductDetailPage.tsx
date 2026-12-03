@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
+import { filterVendorComparisonsByPreferred, getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
 import { getCatalogProducts } from "@/lib/catalogStore";
 import {
   getAllProductPricing,
@@ -224,12 +224,17 @@ export default function ProductDetailPage() {
   useEffect(() => {
     if (!product?.productCode) return;
     const refreshVendors = () => {
-      setVendorComps(computeVendorComparisons(product.productCode, product.category));
+      setVendorComps(
+        filterVendorComparisonsByPreferred(
+          computeVendorComparisons(product.productCode, product.category),
+          product.preferredVendorIds,
+        ),
+      );
     };
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
     return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
-  }, [product?.productCode, product?.category]);
+  }, [product?.productCode, product?.category, product?.preferredVendorIds]);
 
   useEffect(() => {
     if (!selectedVendor) return;
@@ -299,11 +304,11 @@ export default function ProductDetailPage() {
   const gstRate = getEffectiveTaxPctForCategory(product?.category ?? "");
   const selectedClientPriceExcl = selectedVendor && clientId
     ? computeClientSellingPriceExclGst(
-        clientId,
-        product.productCode,
-        product.category,
-        selectedVendor.landedCostPerUnit,
-      )
+      clientId,
+      product.productCode,
+      product.category,
+      selectedVendor.landedCostPerUnit,
+    )
     : undefined;
   const displayPriceExcl = selectedClientPriceExcl ?? product.priceNum * 100 / (100 + gstRate);
   const effectivePrice = discountPct > 0 ? displayPriceExcl * (1 - discountPct / 100) : displayPriceExcl;
@@ -335,12 +340,12 @@ export default function ProductDetailPage() {
         clientId,
         category: product.category,
         productCode: product.productCode,
-         productType: product.productType,
-         physicalType: product.physicalType,
-         commercialTerms: getProductCommercialTerms(productType, {
-           moq: selectedVendor.moq,
-           leadTime: selectedVendor.leadTime,
-         }),
+        productType: product.productType,
+        physicalType: product.physicalType,
+        commercialTerms: getProductCommercialTerms(productType, {
+          moq: selectedVendor.moq,
+          leadTime: selectedVendor.leadTime,
+        }),
         fulfillmentType: product.fulfillmentType,
         leadTime: formatLeadTimeByType(selectedVendor.leadTime, productType).primary,
         selectedVendorId: selectedVendor.vendorId,
@@ -349,17 +354,17 @@ export default function ProductDetailPage() {
         vendorPrice: selectedVendor.basePrice,
         clientSellingPriceExclGst: clientId
           ? computeClientSellingPriceExclGst(
-              clientId,
-              product.productCode,
-              product.category,
-              selectedVendor.landedCostPerUnit,
-            )
+            clientId,
+            product.productCode,
+            product.category,
+            selectedVendor.landedCostPerUnit,
+          )
           : selectedVendor.basePrice,
         landedCost: selectedVendor.landedCostPerUnit,
         gstSnapshot: gstRate,
-         hsnSnapshot,
+        hsnSnapshot,
       },
-       Math.max(1, orderQty)
+      Math.max(1, orderQty)
     );
     setAdded(true);
     setTimeout(() => setAdded(false), 2000);
@@ -413,9 +418,8 @@ export default function ProductDetailPage() {
                   <button
                     key={i}
                     onClick={() => setActiveImg(i)}
-                    className={`w-14 h-14 rounded-lg border-2 overflow-hidden bg-gray-50 flex items-center justify-center transition-colors ${
-                      activeImg === i ? "border-blue-500" : "border-gray-200 hover:border-gray-400"
-                    }`}
+                    className={`w-14 h-14 rounded-lg border-2 overflow-hidden bg-gray-50 flex items-center justify-center transition-colors ${activeImg === i ? "border-blue-500" : "border-gray-200 hover:border-gray-400"
+                      }`}
                   >
                     {img ? (
                       <img src={img} alt={`${product.name} view ${i + 1}`} className="w-full h-full object-contain" />
@@ -502,7 +506,7 @@ export default function ProductDetailPage() {
 
               {discountPct > 0 ? (
                 <>
-                   <p className="text-sm text-gray-400 line-through mt-1">{formatPrice(displayPriceExcl)}</p>
+                  <p className="text-sm text-gray-400 line-through mt-1">{formatPrice(displayPriceExcl)}</p>
                   <p className="text-3xl font-bold text-green-600 mt-0.5">
                     {formatPrice(effectivePrice)}
                     {product.priceNum > 0 && <span className="text-sm font-normal text-gray-500"> / each</span>}
@@ -511,8 +515,8 @@ export default function ProductDetailPage() {
                 </>
               ) : (
                 <p className="text-3xl font-bold text-gray-900 mt-1">
-                   {formatPrice(displayPriceExcl)}
-                   {displayPriceExcl > 0 && <span className="text-sm font-normal text-gray-500"> / each</span>}
+                  {formatPrice(displayPriceExcl)}
+                  {displayPriceExcl > 0 && <span className="text-sm font-normal text-gray-500"> / each</span>}
                 </p>
               )}
 
@@ -597,11 +601,11 @@ export default function ProductDetailPage() {
                               <span className="text-[10px] font-semibold text-gray-800">
                                 {eligible && clientId
                                   ? formatPrice(computeClientSellingPriceExclGst(
-                                      clientId,
-                                      product.productCode,
-                                      product.category,
-                                      comp.landedCostPerUnit,
-                                    ))
+                                    clientId,
+                                    product.productCode,
+                                    product.category,
+                                    comp.landedCostPerUnit,
+                                  ))
                                   : "—"}
                               </span>
                               <span className={`text-[9px] leading-tight font-semibold ${!eligible || availability.status === "Out of Stock" ? "text-red-500" : availability.status === "Low Stock" ? "text-amber-600" : "text-emerald-600"}`}>
@@ -621,30 +625,29 @@ export default function ProductDetailPage() {
               {/* Qty stepper */}
               <div className="flex items-center gap-3 mt-4">
                 <button
-                   onClick={() => setQty(q => Math.max(Math.max(1, vendorMoq), q - 1))}
+                  onClick={() => setQty(q => Math.max(Math.max(1, vendorMoq), q - 1))}
                   className="w-9 h-9 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:bg-gray-50 text-lg leading-none shrink-0"
                 >
                   −
                 </button>
-                   <span className="flex-1 text-center font-bold text-base">{qty}</span>
+                <span className="flex-1 text-center font-bold text-base">{qty}</span>
                 <button
-                   onClick={() => setQty(q => vendorMaxQty === undefined ? q + 1 : Math.min(vendorMaxQty, q + 1))}
-                   disabled={vendorMaxQty !== undefined && qty >= vendorMaxQty}
+                  onClick={() => setQty(q => vendorMaxQty === undefined ? q + 1 : Math.min(vendorMaxQty, q + 1))}
+                  disabled={vendorMaxQty !== undefined && qty >= vendorMaxQty}
                   className="w-9 h-9 rounded-full border border-gray-300 flex items-center justify-center text-gray-600 hover:bg-gray-50 text-lg leading-none shrink-0"
                 >
                   +
                 </button>
-                 <span className="text-xs text-gray-400 whitespace-nowrap">(Min: {vendorMoq > 0 ? vendorMoq : 1})</span>
+                <span className="text-xs text-gray-400 whitespace-nowrap">(Min: {vendorMoq > 0 ? vendorMoq : 1})</span>
               </div>
 
               {/* Add to Cart */}
               <button
                 onClick={handleAdd}
                 disabled={!selectedVendor}
-                className={`w-full mt-4 h-11 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all ${
-                  !selectedVendor ? "bg-gray-100 text-gray-400 cursor-not-allowed border border-dashed border-gray-300" :
-                  added ? "bg-green-600 text-white" : "bg-blue-600 hover:bg-blue-700 text-white"
-                }`}
+                className={`w-full mt-4 h-11 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all ${!selectedVendor ? "bg-gray-100 text-gray-400 cursor-not-allowed border border-dashed border-gray-300" :
+                    added ? "bg-green-600 text-white" : "bg-blue-600 hover:bg-blue-700 text-white"
+                  }`}
               >
                 {added ? <Check size={16} /> : <ShoppingCart size={16} />}
                 {added ? "Added to Cart!" : !selectedVendor ? "Select a vendor first" : "Add to Cart"}

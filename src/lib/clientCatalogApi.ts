@@ -139,6 +139,12 @@ export function mapDbClientCatalogueRow(row: DbClientCatalogueRow): HydratedClie
     productType: (joined as JoinedMasterProduct | undefined)?.product_type || undefined,
     physicalType: (joined as JoinedMasterProduct | undefined)?.physical_type || undefined,
     roles: Array.isArray(row.allowed_roles) ? row.allowed_roles : [],
+    preferredVendorIds:
+      Array.isArray(row.assigned_vendor_ids) && row.assigned_vendor_ids.length > 0
+        ? row.assigned_vendor_ids
+        : Array.isArray(meta.preferredVendorIds)
+          ? (meta.preferredVendorIds as string[])
+          : undefined,
     preference: row.preference || 'Standard',
     cpc: row.client_product_code,
     price: priceDisplay,
@@ -231,6 +237,9 @@ export async function assignClientCatalogItemsInSupabase(
       display_name: entry.name || null,
       description_override: entry.description || null,
       default_vendor_id: ext.defaultVendorId && isSupabaseUuid(ext.defaultVendorId) ? ext.defaultVendorId : null,
+      assigned_vendor_ids: Array.isArray(entry.preferredVendorIds)
+        ? entry.preferredVendorIds.filter(isSupabaseUuid)
+        : [],
       allowed_roles: Array.isArray(entry.roles) ? entry.roles : [],
       preference: entry.preference || 'Standard',
       visibility: ext.visibility ?? 'visible',
@@ -244,6 +253,9 @@ export async function assignClientCatalogItemsInSupabase(
         availability: entry.availability || 'In Stock',
         img: entry.img || '',
         leadTime: entry.leadTime || '',
+        ...(Array.isArray(entry.preferredVendorIds) && entry.preferredVendorIds.length > 0
+          ? { preferredVendorIds: entry.preferredVendorIds }
+          : {}),
       },
     };
   });
@@ -299,6 +311,9 @@ export async function updateClientCatalogItemInSupabase(
   if (updates.visibility !== undefined) payload.visibility = updates.visibility;
   if (updates.status !== undefined) payload.status = updates.status;
   if (updates.defaultVendorId !== undefined) payload.default_vendor_id = updates.defaultVendorId;
+  if (updates.preferredVendorIds !== undefined) {
+    payload.assigned_vendor_ids = updates.preferredVendorIds.filter(isSupabaseUuid);
+  }
 
   let query = supabase.from('client_catalogue_items').update(payload).eq('client_id', clientId);
   if (ext.clientCatalogItemId && isSupabaseUuid(ext.clientCatalogItemId)) {
