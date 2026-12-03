@@ -6,6 +6,9 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import { getPlatformModuleForPath } from '@/lib/platformModuleCatalog';
 import { getGlobalSearchResults, type GlobalSearchResult } from '@/lib/globalSearch';
+import { getVendorById } from '@/lib/vendorDataStore';
+import { getVendorDisplayCode } from '@/lib/vendorsApi';
+import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import SLANotificationPopup from '@/components/shared/SLANotificationPopup';
 
 // Route to label mapping for breadcrumbs
@@ -83,7 +86,11 @@ function generateBreadcrumbs(pathname: string) {
     // page.
     if (isShopProductPath && index === 1) return;
     const isActive = index === segments.length - 1;
-    const label = routeLabels[segment] || segment.charAt(0).toUpperCase() + segment.slice(1);
+    let label = routeLabels[segment] || segment.charAt(0).toUpperCase() + segment.slice(1);
+    if (segments[0] === 'vendors' && index === 1 && isSupabaseUuid(segment)) {
+      const vendor = getVendorById(segment);
+      label = vendor ? getVendorDisplayCode(vendor) : 'Vendor Details';
+    }
 
     // `vendor-orders/:id` is the vendor PO detail route, but there is no
     // `/vendor-orders` list route — the actual list page lives at

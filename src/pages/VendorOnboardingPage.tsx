@@ -355,10 +355,12 @@ export default function AddVendorPage() {
 
     const existing = getVendors();
     const maxId = existing.reduce((max, v) => {
-      const num = parseInt(v.id.replace(/\D/g, ''), 10);
-      return isNaN(num) ? max : Math.max(max, num);
-    }, 1000);
-    const newId = `${getPrefix('vendor') || 'VND-'}${maxId + 1}`;
+      const code = String(v.vendorCode || '');
+      const match = code.match(/^VND-(\d+)$/i);
+      const num = match ? parseInt(match[1], 10) : NaN;
+      return isNaN(num) || num >= 1000 ? max : Math.max(max, num);
+    }, 0);
+    const newId = `${getPrefix('vendor') || 'VND-'}${String(maxId + 1).padStart(5, '0')}`;
 
     const avgRating = [
       formData.qualityRating,
