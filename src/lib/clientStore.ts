@@ -272,7 +272,7 @@ export function evaluateClientBulkImport(
 ): ClientBulkImportResult {
   const existingIds = new Set(
     existingClients
-      .map((client) => String(client.id || "").trim().toLowerCase())
+      .flatMap((client) => [String(client.id || "").trim().toLowerCase(), String(client.clientCode || "").trim().toLowerCase()])
       .filter(Boolean),
   );
   const existingNames = new Set(

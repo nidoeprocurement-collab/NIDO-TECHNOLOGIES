@@ -27,6 +27,7 @@ import {
   type ProvisionResult,
 } from "@/lib/portalUserStore"
 import {
+  createClientOrganizationWithAdminInSupabase,
   loadClientOrganizationsFromSupabase,
   updateClientOrganizationInSupabase,
 } from "@/lib/clientOrganizationsApi"
@@ -492,6 +493,7 @@ export default function ClientsPageUI() {
   const [archivedOverview, setArchivedOverview] = useState<ArchivedClient | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [showBulkImport, setShowBulkImport] = useState(false)
+  const [isBulkImporting, setIsBulkImporting] = useState(false)
   const [bulkImportSummary, setBulkImportSummary] = useState<ClientBulkImportResult | null>(null)
   const [provisionResult, setProvisionResult] = useState<ProvisionFlow | null>(null)
   const [provisionConfirmation, setProvisionConfirmation] = useState<ProvisionFlow | null>(null)
@@ -656,26 +658,89 @@ export default function ClientsPageUI() {
     document.body.appendChild(a); a.click(); document.body.removeChild(a)
   }
 
-  const processBulkImportRows = (rows: Record<string, string>[]) => {
+  const processBulkImportRows = async (rows: Record<string, string>[]) => {
     const prefix = getPrefix("client") || "CL-"
-    const result = evaluateClientBulkImport(rows, clients, prefix)
+    const evaluated = evaluateClientBulkImport(rows, clients, prefix)
 
-    if (result.imported.length > 0) {
-      persistClients([...clients, ...result.imported])
+    const savedClients: StoredClient[] = []
+    const skipped = [...evaluated.skipped]
+
+    if (evaluated.imported.length > 0) {
+      setIsBulkImporting(true)
+      try {
+        for (const candidate of evaluated.imported) {
+          const email = String(candidate.email || "").trim()
+          if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            skipped.push({
+              id: candidate.clientCode || candidate.id || "—",
+              name: candidate.name || "—",
+              reason: "Missing or invalid Contact Email (required to create client)",
+            })
+            continue
+          }
+
+          try {
+            const clientName = candidate.company_name || candidate.name
+            const adminName = candidate.contact_person || candidate.repName || clientName
+            const provisioned = await createClientOrganizationWithAdminInSupabase({
+              clientName,
+              adminName,
+              adminEmail: email,
+              phone: candidate.phone || candidate.mobile || undefined,
+              category: candidate.category || undefined,
+              tier: candidate.client_tier || candidate.tier || undefined,
+              repName: candidate.contact_person || candidate.repName || undefined,
+            })
+
+            const saved = await updateClientOrganizationInSupabase(provisioned.client_id, {
+              mobile: candidate.mobile || null,
+              website: candidate.website || null,
+              tax_id: candidate.gstin || null,
+              pan: candidate.pan_number || null,
+              billing_address: candidate.billing_address || null,
+              billing_city: candidate.billing_city || null,
+              billing_state: candidate.billing_state || null,
+              billing_pincode: candidate.billing_pincode || null,
+              contract_start_date: candidate.contract_start_date || null,
+              contract_end_date: candidate.contract_end_date || null,
+              metadata: candidate as unknown as Record<string, unknown>,
+            })
+            savedClients.push(saved)
+          } catch (err) {
+            skipped.push({
+              id: candidate.clientCode || candidate.id || "—",
+              name: candidate.name || "—",
+              reason: err instanceof Error ? err.message : "Failed to save client to Supabase",
+            })
+          }
+        }
+
+        if (savedClients.length > 0) {
+          try {
+            const refreshed = await loadClientOrganizationsFromSupabase()
+            setClientsState(refreshed)
+          } catch {
+            persistClients([...clients, ...savedClients])
+          }
+        }
+      } finally {
+        setIsBulkImporting(false)
+      }
     }
 
+    const finalResult: ClientBulkImportResult = { imported: savedClients, skipped }
     setShowBulkImport(false)
-    setBulkImportSummary(result)
+    setBulkImportSummary(finalResult)
 
-    if (result.imported.length > 0 && result.skipped.length > 0) {
+    if (savedClients.length > 0 && skipped.length > 0) {
       toast.warning(
-        `${result.imported.length} client(s) imported, ${result.skipped.length} duplicate client(s) not imported.`,
+        `${savedClients.length} client(s) imported, ${skipped.length} client(s) not imported.`,
       )
-    } else if (result.imported.length > 0) {
-      toast.success(`${result.imported.length} client(s) imported successfully.`)
-    } else if (result.skipped.length > 0) {
+    } else if (savedClients.length > 0) {
+      toast.success(`${savedClients.length} client(s) imported and saved successfully.`)
+    } else if (skipped.length > 0) {
       toast.error(
-        `0 clients imported. ${result.skipped.length} client(s) skipped because Client ID or Client Name already exists.`,
+        `0 clients imported. ${skipped.length} client(s) skipped.`,
       )
     } else {
       toast.error("No valid client rows found in the uploaded file.")
@@ -690,9 +755,7 @@ export default function ClientsPageUI() {
 
     if (isExcel) {
       void parseXlsxToObjects(file)
-        .then((rows) => {
-          processBulkImportRows(rows)
-        })
+        .then((rows) => processBulkImportRows(rows))
         .catch(() => {
           toast.error("Error parsing Excel file. Please check the format.")
         })
@@ -700,11 +763,11 @@ export default function ClientsPageUI() {
           event.target.value = ""
         })
     } else {
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         try {
           const csv = e.target?.result as string
           const rows = parseClientCsv(csv)
-          processBulkImportRows(rows)
+          await processBulkImportRows(rows)
         } catch {
           toast.error("Error parsing CSV file. Please check the format.")
         } finally {
@@ -1005,18 +1068,20 @@ export default function ClientsPageUI() {
               <button onClick={() => setShowBulkImport(false)} className="text-gray-400 hover:text-gray-600">✕</button>
             </div>
             <div className="p-6 space-y-4">
-              <label className="flex flex-col items-center justify-center border-2 border-dashed border-gray-300 rounded-lg p-6 cursor-pointer hover:border-gray-400 transition-colors">
+              <label className={`flex flex-col items-center justify-center border-2 border-dashed border-gray-300 rounded-lg p-6 transition-colors ${isBulkImporting ? "opacity-60 cursor-wait" : "cursor-pointer hover:border-gray-400"}`}>
                 <Upload className="h-8 w-8 text-gray-400 mb-2" />
-                <span className="text-sm text-gray-600">Click to upload CSV or Excel</span>
+                <span className="text-sm text-gray-600">
+                  {isBulkImporting ? "Saving clients to database..." : "Click to upload CSV or Excel"}
+                </span>
                 <span className="text-xs text-gray-500 mt-1">Use the template for correct format (.csv, .xlsx, .xls)</span>
-                <input type="file" accept=".csv,.xlsx,.xls" onChange={handleBulkImport} className="hidden" />
+                <input type="file" accept=".csv,.xlsx,.xls" onChange={handleBulkImport} disabled={isBulkImporting} className="hidden" />
               </label>
               <div className="bg-blue-50 p-3 rounded-lg">
                 <p className="text-xs text-blue-700"><strong>Note:</strong> Clients with an existing Client ID or Client Name are not imported. New clients are saved immediately.</p>
               </div>
             </div>
             <div className="flex justify-end gap-2 p-4 border-t">
-              <button onClick={() => setShowBulkImport(false)} className="px-4 py-2 border rounded-lg hover:bg-gray-50 text-sm">Cancel</button>
+              <button onClick={() => setShowBulkImport(false)} disabled={isBulkImporting} className="px-4 py-2 border rounded-lg hover:bg-gray-50 text-sm disabled:opacity-50">Cancel</button>
             </div>
           </div>
         </div>
