@@ -1,6 +1,16 @@
 import { supabase } from '@/lib/supabase';
 import { invokeSupabaseEdgeFunction } from '@/lib/edgeFunctionError';
+import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import type { StoredClient } from '@/lib/clientStore';
+
+/** Returns the human-readable client code (e.g. CL-00001) and never leaks raw UUIDs to the UI. */
+export function getClientDisplayCode(client: { id?: string | null; clientCode?: string | null }): string {
+  const code = String(client.clientCode ?? '').trim();
+  if (code) return code;
+  const id = String(client.id ?? '').trim();
+  if (id && !isSupabaseUuid(id)) return id;
+  return '—';
+}
 
 interface DbClientOrganizationRow {
   id: string;

@@ -8,6 +8,8 @@ import { getPlatformModuleForPath } from '@/lib/platformModuleCatalog';
 import { getGlobalSearchResults, type GlobalSearchResult } from '@/lib/globalSearch';
 import { getVendorById } from '@/lib/vendorDataStore';
 import { getVendorDisplayCode } from '@/lib/vendorsApi';
+import { getClients } from '@/lib/clientStore';
+import { getClientDisplayCode } from '@/lib/clientOrganizationsApi';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import SLANotificationPopup from '@/components/shared/SLANotificationPopup';
 
@@ -90,6 +92,12 @@ function generateBreadcrumbs(pathname: string) {
     if (segments[0] === 'vendors' && index === 1 && isSupabaseUuid(segment)) {
       const vendor = getVendorById(segment);
       label = vendor ? getVendorDisplayCode(vendor) : 'Vendor Details';
+    } else if (segments[0] === 'clients' && index === 1 && isSupabaseUuid(segment)) {
+      const client = getClients().find(c => c.id === segment);
+      label = client ? getClientDisplayCode(client) : 'Client Details';
+    } else if (isSupabaseUuid(segment)) {
+      if (segments[index + 1] === 'edit') return;
+      label = 'Details';
     }
 
     // `vendor-orders/:id` is the vendor PO detail route, but there is no
