@@ -8,6 +8,15 @@ import {
   type VendorStatus,
 } from '@/lib/vendorDataStore';
 
+/** Returns the human-readable vendor code (e.g. VND-00001) and never leaks raw UUIDs to the UI. */
+export function getVendorDisplayCode(vendor: { id?: string | null; vendorCode?: string | null }): string {
+  const code = String(vendor.vendorCode ?? '').trim();
+  if (code && code !== 'Auto-generated') return code;
+  const id = String(vendor.id ?? '').trim();
+  if (id && !isSupabaseUuid(id)) return id;
+  return '—';
+}
+
 interface DbVendorRow {
   id: string;
   vendor_code: string;

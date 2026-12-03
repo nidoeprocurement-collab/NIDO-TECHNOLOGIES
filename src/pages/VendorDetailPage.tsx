@@ -17,7 +17,7 @@ import VendorNewsActivityPage from "./VendorNewsActivityPage";
 import VendorPerformancePage from "./VendorPerformancePage";
 import VendorConfigurationTab from "./VendorConfigurationTab";
 import { getVendorById, type StoredVendor } from "@/lib/vendorDataStore";
-import { loadVendorByIdFromSupabase } from "@/lib/vendorsApi";
+import { getVendorDisplayCode, loadVendorByIdFromSupabase } from "@/lib/vendorsApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import { getAllPOs, getPODisplayStatus, type StoredPO } from "@/lib/purchaseOrderStore";
 import { StoredDocumentList } from "@/components/shared/LabeledDocumentUploader";
@@ -205,10 +205,7 @@ function OverviewTab({ vendor }: { vendor: StoredVendor }) {
   const shippingPhoneRaw = String(vendor.shippingPhone || shippingAddrDetails?.phone || "").trim();
   const shippingPhoneDisplay = shippingPhoneRaw ? `${shippingPhoneCode} ${shippingPhoneRaw}`.trim() : "—";
 
-  const vendorCodeDisplay =
-    vendor.vendorCode && vendor.vendorCode !== "Auto-generated"
-      ? vendor.vendorCode
-      : vendor.id;
+  const vendorCodeDisplay = getVendorDisplayCode(vendor);
 
   const tagsList = Array.isArray(vendor.tags)
     ? vendor.tags
@@ -756,7 +753,7 @@ export default function VendorDetailPage() {
                 </span>
               </div>
               <div className="flex items-center gap-3 mt-1 flex-wrap">
-                {[vendor.id, vendor.category, vendor.region, `Onboard: ${vendor.onboardedDate}`].map((item, i) => (
+                {[vendorCodeDisplay, vendor.category, vendor.region, `Onboard: ${vendor.onboardedDate}`].map((item, i) => (
                   <span key={i} className="text-xs text-gray-500 flex items-center gap-1">
                     {i > 0 && <span className="text-gray-300">·</span>}
                     {item}

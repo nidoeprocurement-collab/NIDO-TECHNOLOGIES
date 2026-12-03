@@ -45,6 +45,7 @@ import {
 import {
   archiveVendorInSupabase,
   deleteVendorInSupabase,
+  getVendorDisplayCode,
   loadVendorsFromSupabase,
   migrateLocalVendorsToSupabaseIfNeeded,
   updateVendorInSupabase,
@@ -235,7 +236,7 @@ function VendorOverviewPopup({
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="bg-gradient-to-r from-blue-600 to-blue-700 px-4 py-3 flex items-start justify-between">
           <div>
-            <p className="text-blue-200 text-xs font-medium mb-1">{vendor.id}</p>
+            <p className="text-blue-200 text-xs font-medium mb-1">{getVendorDisplayCode(vendor)}</p>
             <h2 className="text-white text-xl font-semibold">{vendor.name}</h2>
             <p className="text-blue-200 text-sm mt-0.5">{vendor.category || "—"} · {vendor.region || vendor.city || "—"}</p>
           </div>
@@ -352,7 +353,7 @@ function ArchivedModal({
                 {vendors.map(v => (
                   <tr key={v.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-3 py-3">
-                      <button onClick={() => onVendorClick(v)} className="text-blue-600 font-bold hover:underline text-xs">{v.id}</button>
+                      <button onClick={() => onVendorClick(v)} className="text-blue-600 font-bold hover:underline text-xs">{getVendorDisplayCode(v)}</button>
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-2">
@@ -472,17 +473,18 @@ export default function App() {
     return activeVendors.filter(v => {
       const matchesTile = (() => {
         switch (activeTileFilter) {
-          case "Active":     return v.status === "Active";
-          case "On Hold":    return v.status === "On Hold";
-          case "Pending":    return v.status === "Pending";
+          case "Active": return v.status === "Active";
+          case "On Hold": return v.status === "On Hold";
+          case "Pending": return v.status === "Pending";
           case "Compliance": return (Number(v.complianceIssues) || 0) > 0;
-          case "HasSpend":   return (Number(v.totalSpend) || 0) > 0;
-          default:           return true;
+          case "HasSpend": return (Number(v.totalSpend) || 0) > 0;
+          default: return true;
         }
       })();
       if (!matchesTile) return false;
       if (!q) return true;
       return [
+        v.vendorCode,
         v.id,
         v.name,
         v.email,
@@ -596,12 +598,12 @@ export default function App() {
   const pendingCount = activeVendors.filter(v => v.status === "Pending").length;
 
   const stats = [
-    { label: "Total Vendors",     filterKey: "All",        value: activeVendors.length,             color: "text-gray-900",   icon: <Building2     className="text-gray-400"   /> },
-    { label: "Active Vendors",    filterKey: "Active",     value: activeCount,                      color: "text-green-600",  icon: <Users         className="text-green-400"  /> },
-    { label: "On Hold",           filterKey: "On Hold",    value: onHoldCount,                      color: "text-orange-600", icon: <PauseCircle   className="text-orange-400" /> },
-    { label: "Pending",           filterKey: "Pending",    value: pendingCount,                     color: "text-blue-600",   icon: <Clock         className="text-blue-400"   /> },
-    { label: "Compliance Issues", filterKey: "Compliance", value: complianceIssues,                 color: "text-red-600",    icon: <AlertTriangle className="text-red-400"    /> },
-    { label: "Total Spend",       filterKey: "HasSpend",   value: formatSpendSummary(totalSpend),   color: "text-purple-700", icon: <IndianRupee   className="text-purple-400" /> },
+    { label: "Total Vendors", filterKey: "All", value: activeVendors.length, color: "text-gray-900", icon: <Building2 className="text-gray-400" /> },
+    { label: "Active Vendors", filterKey: "Active", value: activeCount, color: "text-green-600", icon: <Users className="text-green-400" /> },
+    { label: "On Hold", filterKey: "On Hold", value: onHoldCount, color: "text-orange-600", icon: <PauseCircle className="text-orange-400" /> },
+    { label: "Pending", filterKey: "Pending", value: pendingCount, color: "text-blue-600", icon: <Clock className="text-blue-400" /> },
+    { label: "Compliance Issues", filterKey: "Compliance", value: complianceIssues, color: "text-red-600", icon: <AlertTriangle className="text-red-400" /> },
+    { label: "Total Spend", filterKey: "HasSpend", value: formatSpendSummary(totalSpend), color: "text-purple-700", icon: <IndianRupee className="text-purple-400" /> },
   ];
 
   return (
@@ -774,7 +776,7 @@ export default function App() {
                       className="px-3 py-3 text-blue-600 font-medium cursor-pointer hover:underline text-sm truncate"
                       onClick={() => navigate(`/vendors/${v.id}`)}
                     >
-                      {v.id}
+                      {getVendorDisplayCode(v)}
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-2 min-w-0">

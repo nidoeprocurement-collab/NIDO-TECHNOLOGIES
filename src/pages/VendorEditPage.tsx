@@ -6,7 +6,7 @@ import { Cloud, Star, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { getVendorById } from '@/lib/vendorDataStore';
 import type { StoredVendor, VendorStatus } from '@/lib/vendorDataStore';
-import { loadVendorByIdFromSupabase, updateVendorInSupabase } from '@/lib/vendorsApi';
+import { getVendorDisplayCode, loadVendorByIdFromSupabase, updateVendorInSupabase } from '@/lib/vendorsApi';
 import { useAuth } from '@/contexts/AuthContext';
 import { getVendorUpdateAuditFields } from '@/lib/vendorAudit';
 import { sanitizePhoneNumber, isValidPhoneNumber } from '@/lib/phoneValidation';
@@ -79,7 +79,7 @@ function createEditFormData(vendor?: StoredVendor) {
 
   return {
     vendorName: vendor?.name ?? '',
-    vendorCode: vendor?.vendorCode ?? vendor?.id ?? 'Auto-generated',
+    vendorCode: vendor ? getVendorDisplayCode(vendor) : 'Auto-generated',
     category: vendor?.category ?? '',
     subCategory: vendor?.subCategory ?? '',
     vendorType: vendor?.vendorType ?? '',
@@ -404,7 +404,7 @@ export default function VendorEditPage() {
               <h1 className="text-2xl font-bold text-gray-900">Edit Vendor</h1>
               <p className="text-sm text-gray-600 mt-1">
                 Editing <span className="font-medium text-gray-800">{vendor.name}</span>
-                <span className="ml-2 text-gray-400">({vendor.id})</span>
+                <span className="ml-2 text-gray-400">({getVendorDisplayCode(vendor)})</span>
                 {' '}— Fields marked <span className="text-red-600">*</span> are required.
               </p>
             </div>
