@@ -1,0 +1,41 @@
+name: NIDO Dev Scheduled Reports Worker
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run-scheduled-reports:
+    name: Trigger nido-dev process-scheduled-reports
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate required secret
+        env:
+          CRON_SECRET: ${{ secrets.NIDO_DEV_CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "ERROR: Repository secret NIDO_DEV_CRON_SECRET is not configured."
+            exit 1
+          fi
+
+      - name: Invoke nido-dev process-scheduled-reports Edge Function
+        env:
+          CRON_SECRET: ${{ secrets.NIDO_DEV_CRON_SECRET }}
+        run: |
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST \
+            "https://eicjhhmkpqcnmwrfztit.supabase.co/functions/v1/process-scheduled-reports" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${CRON_SECRET}" \
+            -d '{}')
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "HTTP Status: $HTTP_CODE"
+          echo "Response: $BODY"
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "Scheduled report worker invocation failed."
+            exit 1
+          fi
