@@ -48,6 +48,7 @@ interface RolePermissionsDialogProps {
 }
 
 type PermMatrix = Record<string, ModulePermissions>;
+type PermissionModuleItem = { key: string; label: string; description?: string; custom?: boolean };
 
 function uniqueModules<T extends { key: string; label: string }>(modules: T[]): T[] {
   const seenKeys = new Set<string>();
@@ -64,7 +65,7 @@ function uniqueModules<T extends { key: string; label: string }>(modules: T[]): 
 
 export default function RolePermissionsDialog({ open, onOpenChange, role, onSavePermissions }: RolePermissionsDialogProps) {
   const [matrix, setMatrix] = useState<PermMatrix>({});
-  const [modules, setModules] = useState(getAllModules());
+  const [modules, setModules] = useState<PermissionModuleItem[]>(getAllModules());
   const [removedModuleKeys, setRemovedModuleKeys] = useState<Set<string>>(new Set());
   const [showAddModule, setShowAddModule] = useState(false);
   const [selectedModuleKeys, setSelectedModuleKeys] = useState<string[]>([]);
@@ -328,7 +329,7 @@ export default function RolePermissionsDialog({ open, onOpenChange, role, onSave
                       </div>
                     </td>
                     <td className="py-2.5 px-3 border-b border-border text-xs text-muted-foreground">
-                      {'description' in m ? m.description : 'Custom permission module.'}
+                      {m.description || 'Custom permission module.'}
                     </td>
                     {ACTIONS.map(a => {
                       const enabled = superAdmin || !!modPerms[a.key];
