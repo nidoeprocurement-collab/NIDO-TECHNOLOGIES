@@ -15,6 +15,7 @@ import {
 import {
   getActiveReceipts,
   getArchivedReceipts,
+  hydratePaymentReceiptsFromSupabase,
   archiveReceipt,
   downloadReceiptAttachment,
   formatAttachmentSize,
@@ -35,7 +36,7 @@ function fmtDate(v: string) {
 }
 
 const STATUS_STYLES: Record<string, string> = {
-  paid:  "bg-green-100 text-green-700",
+  paid: "bg-green-100 text-green-700",
   draft: "bg-yellow-100 text-yellow-700",
 };
 
@@ -308,7 +309,13 @@ export default function PaymentReceiptsPage() {
   const [previewReceipt, setPreviewReceipt] = useState<PaymentReceipt | null>(null);
 
   useEffect(() => {
-    setReceipts(getActiveReceipts());
+    const refresh = () => setReceipts(getActiveReceipts());
+    refresh();
+    void hydratePaymentReceiptsFromSupabase().then(refresh).catch(() => { });
+    window.addEventListener("nidoPaymentReceiptsUpdated", refresh);
+    return () => {
+      window.removeEventListener("nidoPaymentReceiptsUpdated", refresh);
+    };
   }, []);
 
   const totalPaid = receipts
@@ -388,9 +395,8 @@ export default function PaymentReceiptsPage() {
                 {["Date", "Payment #", "Customer", "Invoice #", "Mode", "Status", "Amount", "Actions"].map((h, i) => (
                   <th
                     key={h}
-                    className={`px-4 py-3 text-[11px] font-semibold uppercase tracking-widest text-gray-500 ${
-                      i === 6 ? "text-right" : i === 7 ? "text-center" : "text-left"
-                    }`}
+                    className={`px-4 py-3 text-[11px] font-semibold uppercase tracking-widest text-gray-500 ${i === 6 ? "text-right" : i === 7 ? "text-center" : "text-left"
+                      }`}
                   >
                     {h}
                   </th>
@@ -418,9 +424,8 @@ export default function PaymentReceiptsPage() {
                     <tr
                       key={r.id}
                       onClick={() => setPreviewReceipt(isActive ? null : r)}
-                      className={`border-b border-gray-100 last:border-0 cursor-pointer transition-colors ${
-                        isActive ? "bg-blue-50/60" : "hover:bg-gray-50/60"
-                      }`}
+                      className={`border-b border-gray-100 last:border-0 cursor-pointer transition-colors ${isActive ? "bg-blue-50/60" : "hover:bg-gray-50/60"
+                        }`}
                     >
                       <td className="px-4 py-3 text-gray-600">{r.paymentDate}</td>
                       <td className="px-4 py-3 font-medium text-blue-600">{r.paymentNumber}</td>

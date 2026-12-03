@@ -3,7 +3,11 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePageMeta } from "@/contexts/PageMetaContext";
 import { downloadPaymentMadePdf, generatePaymentMadePdfBase64 } from "@/lib/paymentMadePdf";
 import { supabase } from "@/lib/supabase";
-import { recordFinancialPaymentInSupabase } from "@/lib/financeApi";
+import {
+  hasAuthenticatedSupabaseSession,
+  loadFinancialTransactionsFromSupabase,
+  recordFinancialPaymentInSupabase,
+} from "@/lib/financeApi";
 import { getPOByNumber, updatePO } from "@/lib/purchaseOrderStore";
 import { getVendors } from "@/lib/vendorDataStore";
 import { toast } from "@/hooks/use-toast";
@@ -286,6 +290,49 @@ export default function PaymentsMadePage() {
   });
   const [allocations, setAllocations] = useState<Record<string, string>>({});
 
+  // Hydrate payable transactions from Supabase on mount
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (!(await hasAuthenticatedSupabaseSession())) return;
+        const rows = await loadFinancialTransactionsFromSupabase("payable");
+        if (!active) return;
+        const mapped: PaymentEntry[] = rows.map((row) => ({
+          id: row.id,
+          date: row.payment_date || new Date().toISOString().slice(0, 10),
+          paymentNumber: row.transaction_reference || row.id.slice(0, 8),
+          referenceNumber: row.utr_reference || "",
+          vendorName: row.party_name || "",
+          billNumber: "",
+          mode: row.payment_method || "Bank Transfer",
+          status:
+            String(row.status || "").toLowerCase() === "draft" ? "DRAFT" : "PAID",
+          amount: Number(row.amount) || 0,
+          unusedAmount: 0,
+          paidThrough: row.bank_account || "Bank Account",
+          notes: row.notes || "",
+          allocations: [],
+          type: "Bill Payment",
+        }));
+        setPayments((current) => {
+          if (mapped.length === 0) return current;
+          const byNo = new Set(mapped.map((m) => m.paymentNumber));
+          const localOnly = current.filter((c) => !byNo.has(c.paymentNumber));
+          return [...mapped, ...localOnly];
+        });
+      } catch (err) {
+        toast({
+          title: "Unable to sync payments from Supabase",
+          description: err instanceof Error ? err.message : "Showing local payments cache.",
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Reset form when entering create mode
   useEffect(() => {
     if (isCreateMode) {
@@ -371,20 +418,37 @@ export default function PaymentsMadePage() {
     try {
       if (typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession === "function") {
         void supabase.auth.getSession().then(({ data }) => {
-          if (data?.session?.user?.id && next[0] && next[0].amountPaid > 0) {
+          if (data?.session?.user?.id && next[0] && next[0].amount > 0) {
             const latest = next[0];
+            const firstBillId =
+              latest.allocations?.find((a) => /^[0-9a-f-]{36}$/i.test(a.billId))?.billId ||
+              (latest.billId && /^[0-9a-f-]{36}$/i.test(latest.billId) ? latest.billId : undefined);
+            const matchedVendor = getVendors().find(
+              (v) => v.name.trim().toLowerCase() === latest.vendorName.trim().toLowerCase(),
+            );
+            const vendorId =
+              matchedVendor?.id && /^[0-9a-f-]{36}$/i.test(matchedVendor.id)
+                ? matchedVendor.id
+                : undefined;
             void recordFinancialPaymentInSupabase({
               ledgerType: "payable",
-              paymentMethod: latest.paymentMode || "Bank Transfer",
-              amount: latest.amountPaid,
+              paymentMethod: latest.mode || "Bank Transfer",
+              amount: latest.amount,
               partyName: latest.vendorName,
-              status: "paid",
+              status: latest.status === "DRAFT" ? "draft" : "paid",
               idempotencyKey: `pmt_made_${latest.id}`,
-              vendorId: latest.vendorId,
-              utrReference: latest.reference,
-              paymentDate: latest.paymentDate,
-              notes: latest.notes,
-            }).catch(() => { });
+              vendorId,
+              billId: firstBillId,
+              bankAccount: latest.paidThrough || undefined,
+              utrReference: latest.referenceNumber || undefined,
+              paymentDate: latest.date || undefined,
+              notes: latest.notes || undefined,
+            }).catch((err) => {
+              toast({
+                title: "Failed to record payment in Supabase",
+                description: err instanceof Error ? err.message : "Please retry.",
+              });
+            });
           }
         });
       }

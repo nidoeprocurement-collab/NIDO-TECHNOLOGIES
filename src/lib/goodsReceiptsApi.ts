@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { notifyBusinessEvent } from '@/lib/businessNotifications';
 
 export interface GoodsReceiptItemInput {
   sub_order_id: string;
@@ -116,5 +117,16 @@ export async function processGoodsReceiptInSupabase(params: {
   if (error) {
     throw new Error(error.message || 'Unable to process goods receipt.');
   }
-  return data as DbGoodsReceiptRow;
+  const saved = data as DbGoodsReceiptRow;
+  void notifyBusinessEvent({
+    category: 'procurement_notification',
+    module: 'GRN',
+    title: `Goods Receipt ${saved.status}`,
+    summary: `GRN ${saved.grn_number} processed for Purchase Order ${saved.po_number} (${saved.status}).`,
+    documentNumber: saved.grn_number,
+    clientId: saved.client_id ?? null,
+    actionLink: `/purchase-orders/${saved.po_number}`,
+    dedupeKey: `grn-${saved.grn_number}-${saved.status}`,
+  });
+  return saved;
 }

@@ -303,13 +303,17 @@ export default function CreateSupportTicketPage() {
 
   const removeFile = (idx: number) => setFiles(prev => prev.filter((_, i) => i !== idx));
 
+  const [submitting, setSubmitting] = useState(false);
+
   const handleSubmit = () => {
+    if (submitting) return;
     if (!clientId)       { toast.error("Please select a client"); return; }
     if (!category)       { toast.error("Please select a category"); return; }
     if (!subCategory)    { toast.error("Please select a sub category"); return; }
     if (!subject.trim()) { toast.error("Please enter a subject"); return; }
     const desc = descRef.current?.innerText?.trim() || "";
     if (!desc)           { toast.error("Please enter a description"); return; }
+    setSubmitting(true);
 
     const ticketNumber = generateTicketNumber();
     const now          = new Date();
@@ -669,8 +673,9 @@ export default function CreateSupportTicketPage() {
           </button>
           <button
             type="button"
+            disabled={submitting}
             onClick={handleSubmit}
-            className="px-5 py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors"
+            className="px-5 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors"
           >
             <Send size={15} />
             Create Ticket

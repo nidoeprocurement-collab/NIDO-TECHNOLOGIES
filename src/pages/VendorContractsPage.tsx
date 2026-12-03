@@ -11,6 +11,15 @@ import {
 import { useNavigate } from "react-router-dom";
 import { hasVendorScope, type VendorScope } from "@/lib/vendorScope";
 import { getVendorById, getVendors, type StoredVendor } from "@/lib/vendorDataStore";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
+import {
+  fetchVendorContractsFromSupabase,
+  getVendorContractAttachmentSignedUrl,
+  uploadVendorContractAttachment,
+  upsertVendorContractInSupabase,
+} from "@/lib/stage6hOperationalApi";
+import { toast } from "sonner";
 import VendorContractsList, {
   type VendorContractBasics,
 } from "@/pages/VendorContractsList";
@@ -191,6 +200,57 @@ function AddContractPage({ onCancel, contract, onSave, vendor }: {
   };
 
   // Derived summary
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [attachments, setAttachments] = useState<Array<{ path: string; name: string; size: number; mimeType: string }>>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const handleAttachmentFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadError(null);
+    setUploadingAttachment(true);
+    const contractRef = (contract?.id || `draft-${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+    try {
+      const hasSession = await hasAuthenticatedSupabaseSession();
+      for (const file of Array.from(files)) {
+        if (hasSession) {
+          const uploaded = await uploadVendorContractAttachment(contractRef, file);
+          setAttachments((prev) => [...prev, uploaded]);
+          toast.success(`Uploaded ${file.name} securely.`);
+        } else {
+          if (file.size > 10 * 1024 * 1024) {
+            throw new Error("Contract attachment exceeds the 10 MB size limit.");
+          }
+          setAttachments((prev) => [
+            ...prev,
+            { path: `local/${contractRef}/${file.name}`, name: file.name, size: file.size, mimeType: file.type },
+          ]);
+          toast.info(`Attached ${file.name} locally (sign in to upload to private storage).`);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unable to upload contract attachment.";
+      setUploadError(msg);
+      toast.error(msg);
+    } finally {
+      setUploadingAttachment(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleOpenAttachment = async (att: { path: string; name: string }) => {
+    if (att.path.startsWith("local/")) {
+      toast.info("Save while signed in to download from private Supabase storage.");
+      return;
+    }
+    try {
+      const url = await getVendorContractAttachmentSignedUrl(att.path);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to open signed attachment URL.");
+    }
+  };
+
   const summary = [
     { label: "Contract Type", value: form.contractType || "-" },
     { label: "Start Date", value: form.startDate || "-" },
@@ -404,14 +464,42 @@ function AddContractPage({ onCancel, contract, onSave, vendor }: {
             {/* Documents */}
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
               <h3 className="text-base font-semibold text-gray-800 pb-3 mb-4 border-b border-gray-100">Documents</h3>
-              <div className="border-2 border-dashed border-gray-200 rounded-xl flex flex-col items-center justify-center py-7 gap-2.5 cursor-pointer hover:border-blue-300 hover:bg-blue-50/30 transition-colors">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.docx"
+                multiple
+                className="hidden"
+                onChange={(e) => void handleAttachmentFiles(e.target.files)}
+              />
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleAttachmentFiles(e.dataTransfer.files);
+                }}
+                className="border-2 border-dashed border-gray-200 rounded-xl flex flex-col items-center justify-center py-7 gap-2.5 cursor-pointer hover:border-blue-300 hover:bg-blue-50/30 transition-colors"
+              >
                 <div className="w-11 h-11 bg-gray-100 rounded-xl flex items-center justify-center">
-                  <FileText className="w-5 h-5 text-gray-400" />
+                  <Upload className="w-5 h-5 text-gray-400" />
                 </div>
-                <p className="text-sm font-medium text-gray-600 text-center leading-snug">Drag and drop files here<br /><span className="text-gray-400 font-normal">or click to upload</span></p>
-                <p className="text-xs text-gray-400 text-center leading-snug">PDF, DOC, DOCX, XLS, XLSX · Max 10MB</p>
+                <p className="text-sm font-medium text-gray-600 text-center leading-snug">
+                  {uploadingAttachment ? "Uploading securely..." : "Drag and drop files here"}
+                  <br />
+                  <span className="text-gray-400 font-normal">or click to upload</span>
+                </p>
+                <p className="text-xs text-gray-400 text-center leading-snug">PDF, DOCX, PNG, JPEG · Max 10MB</p>
               </div>
-              <button className="mt-3 w-full flex items-center justify-center gap-1.5 text-sm text-blue-600 font-medium hover:underline py-1.5">
+              {uploadError && (
+                <p className="mt-2 text-xs text-rose-600">{uploadError}</p>
+              )}
+              <button
+                type="button"
+                disabled={uploadingAttachment}
+                onClick={() => fileInputRef.current?.click()}
+                className="mt-3 w-full flex items-center justify-center gap-1.5 text-sm text-blue-600 font-medium hover:underline py-1.5 disabled:opacity-50"
+              >
                 <Plus className="w-4 h-4" /> Add Document
               </button>
             </div>
@@ -429,24 +517,48 @@ function AddContractPage({ onCancel, contract, onSave, vendor }: {
                       <th className="text-left px-2 py-2.5 text-gray-500 font-semibold w-7">#</th>
                       <th className="text-left px-2 py-2.5 text-gray-500 font-semibold">Name</th>
                       <th className="text-left px-2 py-2.5 text-gray-500 font-semibold">Type</th>
-                      <th className="text-left px-2 py-2.5 text-gray-500 font-semibold">Req.</th>
+                      <th className="text-left px-2 py-2.5 text-gray-500 font-semibold">Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td colSpan={4} className="px-3 py-2 text-center">
-                        <div className="flex flex-col items-center gap-2">
-                          <div className="w-10 h-10 bg-gray-50 rounded-xl flex items-center justify-center">
-                            <FileText className="w-5 h-5 text-gray-300" />
+                    {attachments.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-2 text-center">
+                          <div className="flex flex-col items-center gap-2">
+                            <div className="w-10 h-10 bg-gray-50 rounded-xl flex items-center justify-center">
+                              <FileText className="w-5 h-5 text-gray-300" />
+                            </div>
+                            <p className="text-sm text-gray-400 font-medium">No attachments yet</p>
                           </div>
-                          <p className="text-sm text-gray-400 font-medium">No attachments yet</p>
-                        </div>
-                      </td>
-                    </tr>
+                        </td>
+                      </tr>
+                    ) : (
+                      attachments.map((att, idx) => (
+                        <tr key={att.path} className="border-t border-gray-100">
+                          <td className="px-2 py-2 text-xs text-gray-500">{idx + 1}</td>
+                          <td className="px-2 py-2 text-xs font-medium text-gray-800 truncate max-w-[140px]" title={att.name}>{att.name}</td>
+                          <td className="px-2 py-2 text-xs text-gray-500">{att.mimeType.split("/")[1]?.toUpperCase() || "FILE"}</td>
+                          <td className="px-2 py-2 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenAttachment(att)}
+                              className="text-blue-600 hover:underline font-medium"
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
-              <button className="mt-3 flex items-center gap-1.5 text-sm text-blue-600 font-medium hover:underline py-1">
+              <button
+                type="button"
+                disabled={uploadingAttachment}
+                onClick={() => fileInputRef.current?.click()}
+                className="mt-3 flex items-center gap-1.5 text-sm text-blue-600 font-medium hover:underline py-1 disabled:opacity-50"
+              >
                 <Plus className="w-4 h-4" /> Add Attachment
               </button>
             </div>
@@ -1343,6 +1455,32 @@ function persistContracts(scope: VendorScope, contracts: Contract[]) {
   if (!scope.vendorId) return;
   localStorage.setItem(`nido_vendor_contracts_${scope.vendorId}`, JSON.stringify(contracts));
   window.dispatchEvent(new Event("vendorContractsUpdated"));
+  runBackgroundSupabaseSync("vendor contracts", async () => {
+    if (!(await hasAuthenticatedSupabaseSession())) return;
+    await Promise.all(
+      contracts.map((c) =>
+        upsertVendorContractInSupabase({
+          contract_ref: c.id,
+          vendor_id: scope.vendorId ?? null,
+          vendor_name: scope.vendorName || c.contacts?.vendor || "",
+          title: c.name || c.id,
+          contract_type: c.type || "Supply Agreement",
+          start_date: c.startDate || null,
+          end_date: c.endDate || null,
+          contract_value: Number(String(c.value || "0").replace(/[^0-9.]/g, "")) || 0,
+          payment_terms: c.paymentTerms || "",
+          status: c.status === "Expiring Soon" ? "Active" : (c.status || "Active"),
+          auto_renewal: Boolean(c.autoRenewal),
+          renewal_reminder: c.renewalReminder || "",
+          owner_name: c.contacts?.owner || "",
+          contacts: (c.contacts || {}) as unknown as Record<string, unknown>,
+          terms: (c.terms || {}) as unknown as Record<string, unknown>,
+          details: (c.details || {}) as unknown as Record<string, unknown>,
+          archived: c.status === "Archived",
+        }),
+      ),
+    );
+  });
 }
 
 function createBlankVendorContract(): Contract {
@@ -1407,6 +1545,7 @@ export default function VendorContractsPage(scope: VendorScope = {}) {
   const topMenu = useDropdown();
 
   useEffect(() => {
+    let active = true;
     const refresh = () => setContracts(readContracts(scope));
     const scopedContracts = readContracts(scope);
     setContracts(scopedContracts);
@@ -1415,9 +1554,37 @@ export default function VendorContractsPage(scope: VendorScope = {}) {
     setShowScopedContractList(scoped);
     setShowArchived(false);
     setEditOnOpenContractId(null);
+    void hasAuthenticatedSupabaseSession().then(async (authed) => {
+      if (!authed) return;
+      try {
+        const rows = await fetchVendorContractsFromSupabase(scope.vendorId);
+        if (!active || rows.length === 0) return;
+        const mapped: Contract[] = rows.map((r) => ({
+          id: r.contract_ref,
+          name: r.title,
+          type: (r.contract_type || "Supply Agreement") as ContractType,
+          startDate: r.start_date || "",
+          endDate: r.end_date || "",
+          value: `₹${Number(r.contract_value || 0).toLocaleString("en-IN")}`,
+          paymentTerms: r.payment_terms || "",
+          status: (r.archived ? "Archived" : r.status || "Active") as ContractStatus,
+          autoRenewal: Boolean(r.auto_renewal),
+          renewalReminder: r.renewal_reminder || "",
+          expiryIn: null,
+          contacts: (r.contacts || {}) as Contract["contacts"],
+          terms: (r.terms || {}) as Contract["terms"],
+          details: (r.details || {}) as Contract["details"],
+        }));
+        setContracts(mapped);
+        if (!scoped) setSelectedContract(mapped.find((c) => c.status !== "Archived") ?? null);
+      } catch {
+        // fallback stays
+      }
+    });
     window.addEventListener("vendorContractsUpdated", refresh);
     window.addEventListener("storage", refresh);
     return () => {
+      active = false;
       window.removeEventListener("vendorContractsUpdated", refresh);
       window.removeEventListener("storage", refresh);
     };

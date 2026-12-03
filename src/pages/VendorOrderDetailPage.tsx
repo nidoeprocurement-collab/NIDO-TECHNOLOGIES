@@ -17,7 +17,7 @@ import {
 } from "@/lib/digitalFulfillmentStatuses";
 import { getAllVendorProducts, updateVendorProduct, convertReservedToAllocated, releaseVendorReservation, restoreAllocatedPhysicalStock } from "@/lib/vendorStore";
 import { attachPOPdfToPO, downloadPOPdf } from "@/lib/generatePO";
-import { sendEmail } from "@/lib/emailUnavailable";
+import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { derivePOFulfillmentStatus, promoteOrderSubItemsToProcessingForPO } from "@/lib/orderFulfillmentStatus";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
 import { getProductSpecLines } from "@/lib/productConfiguration";
@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { recordDeliveryTrackingUpdateInSupabase } from "@/lib/deliveryTrackingApi";
 import { processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
+import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 
 // ── Mock Data ─────────────────────────────────────────────────────────────────
 const PO_DATA: Record<string, any> = {
@@ -1320,6 +1321,7 @@ export default function VendorOrderDetailPage() {
   const [assignment, setAssignment] = useState(initialData.assignment);
   const [search, setSearch] = useState("");
   const [showCancelPO, setShowCancelPO] = useState(false);
+  const [grnModalOpen, setGrnModalOpen] = useState(false);
   const [showEditAssignment, setShowEditAssignment] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [noteVisibility, setNoteVisibility] = useState("Internal Note");
@@ -1942,25 +1944,21 @@ export default function VendorOrderDetailPage() {
           : order
       ));
     }
-    // 4. Send vendor email notification
+    // 4. Send vendor email notification via server-side Resend Edge Function
     if (po.vendorEmail) {
-      sendEmail({
-        templateKey: "purchase_order_confirmed",
-        to: po.vendorEmail,
-        variables: {
-          vendor_name: po.vendorName,
-          po_number: po.poNumber,
-          order_id: po.orderId,
-          grand_total: po.grandTotal,
-          payment_terms: po.paymentTerms || "—",
-          delivery_address: po.vendorAddress || "—",
-        },
-        triggerModule: "purchase_orders",
-        sentBy: "System",
+      void dispatchPlatformEmail({
+        category: "purchase_order_notification",
+        to: [po.vendorEmail],
+        subject: `Purchase Order Confirmed: ${po.poNumber}`,
+        htmlBody: `<p>Hello ${po.vendorName},</p><p>Purchase Order <strong>${po.poNumber}</strong> (Order ${po.orderId}) has been confirmed.</p><p>Total: ₹${Number(po.grandTotal || 0).toLocaleString("en-IN")} | Payment Terms: ${po.paymentTerms || "—"}</p>`,
+        textBody: `Purchase Order ${po.poNumber} (Order ${po.orderId}) has been confirmed. Total: INR ${po.grandTotal}.`,
         dedupeKey: `po_confirm_${po.poNumber}`,
-      }).catch(() => {
-        // Email service may not be configured yet — log silently, PO is still confirmed
-        console.warn(`[PO Confirm] Email to ${po.vendorEmail} could not be sent — email service not configured.`);
+        referenceType: "purchase_order",
+        referenceId: po.poNumber,
+      }).then((res) => {
+        if (!res.sent && !res.deduplicated) {
+          console.warn(`[PO Confirm] Email to ${po.vendorEmail} was not delivered: ${res.error || "provider error"}`);
+        }
       });
     }
 
@@ -2065,6 +2063,15 @@ export default function VendorOrderDetailPage() {
           </div>
           {!isCancelled && !isAssignmentPending && (
             <div style={{ display: "flex", gap: 10, flexShrink: 0 }}>
+              {!isDraft && (
+                <button
+                  type="button"
+                  onClick={() => setGrnModalOpen(true)}
+                  style={{ padding: "9px 16px", border: "1px solid #bfdbfe", borderRadius: 8, background: "#eff6ff", color: "#1d4ed8", cursor: "pointer", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
+                >
+                  Record GRN / Inspect
+                </button>
+              )}
               {isDraft && (
                 <button
                   onClick={handleConfirmPO}
@@ -2098,6 +2105,25 @@ export default function VendorOrderDetailPage() {
         </div>
 
         {/* Cancellation Reason Banner */}
+        <GrnInspectionModal
+          open={grnModalOpen}
+          onOpenChange={setGrnModalOpen}
+          poNumber={initialData.poNumber}
+          vendorName={initialData.vendorName}
+          receivedBy="Warehouse Team"
+          lines={items.map((it) => ({
+            subOrderId: it.subOrderId || it.id,
+            itemName: it.name,
+            orderedQty: Math.max(1, Number(it.qty) || 1),
+          }))}
+          onSuccess={(grn) => {
+            if (grn.status === "Received") {
+              setOrderStatus("Delivered");
+            } else if (grn.status === "Partially Received") {
+              setOrderStatus("Partially Shipped");
+            }
+          }}
+        />
         {isMasterOrderCancelled && (
           <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 9, padding: "12px 18px", marginTop: 14, marginBottom: 4, display: "flex", alignItems: "flex-start", gap: 10 }}>
             <span style={{ color: "#dc2626", fontSize: 16, flexShrink: 0, marginTop: 1 }}>ℹ</span>

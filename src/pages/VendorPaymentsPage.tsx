@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useConfig } from "@/contexts/ConfigContext";
 import { belongsToVendor, hasVendorScope, type VendorScope } from "@/lib/vendorScope";
 import { getReceipts } from "@/lib/paymentReceiptStore";
+import { hasAuthenticatedSupabaseSession, loadFinancialTransactionsFromSupabase } from "@/lib/financeApi";
 import { POLink } from "@/components/shared/IdLinks";
 import {
   Wallet, CheckCircle, Clock, AlertTriangle, TrendingUp,
@@ -143,25 +144,54 @@ function FilterSelect({ label, value, options, onChange }: {
 export default function VendorPaymentsPage(scope: VendorScope = {}) {
   const { config } = useConfig();
   const invPrefix = config.prefixes.find(p => p.key === "invoice")?.value || "INV-";
-  const poPrefix  = config.prefixes.find(p => p.key === "purchaseOrder")?.value || "PO-";
+  const poPrefix = config.prefixes.find(p => p.key === "purchaseOrder")?.value || "PO-";
   const scoped = hasVendorScope(scope);
   const [livePayments, setLivePayments] = useState<Payment[]>(() => getLivePayments(scope));
 
   useEffect(() => {
+    let active = true;
+    const loadRemote = async () => {
+      if (!(await hasAuthenticatedSupabaseSession())) return;
+      try {
+        const rows = await loadFinancialTransactionsFromSupabase("payable");
+        if (!active) return;
+        const mapped: Payment[] = rows
+          .filter((row) => {
+            if (!scoped) return true;
+            if (scope.vendorId && row.vendor_id) return row.vendor_id === scope.vendorId;
+            return belongsToVendor({ vendorName: row.party_name, vendorId: row.vendor_id ?? undefined }, scope);
+          })
+          .map((row) => ({
+            id: row.transaction_reference || row.id,
+            poRef: row.utr_reference || "—",
+            invoiceDate: row.payment_date || "—",
+            dueDate: row.payment_date || "—",
+            paymentDate: row.payment_date || "—",
+            method: (row.payment_method || "-") as PaymentMethod,
+            amount: Number(row.amount || 0),
+            status: row.status === "paid" || row.status === "completed" ? "Paid" : "Pending",
+          }));
+        setLivePayments(mapped);
+      } catch {
+        // Keep fallback state if Supabase query fails
+      }
+    };
+    void loadRemote();
     const refresh = () => setLivePayments(getLivePayments(scope));
     window.addEventListener("storage", refresh);
     window.addEventListener("nidoPurchasePaymentsUpdated", refresh);
     return () => {
+      active = false;
       window.removeEventListener("storage", refresh);
       window.removeEventListener("nidoPurchasePaymentsUpdated", refresh);
     };
-  }, [scope.vendorId, scope.vendorName]);
+  }, [scope.vendorId, scope.vendorName, scoped]);
 
   // Remap hardcoded prefixes to whatever is configured right now
   const remappedPayments = useMemo(
     () => livePayments.map(p => ({
       ...p,
-      id:    p.id.replace(/^INV-/, invPrefix),
+      id: p.id.replace(/^INV-/, invPrefix),
       poRef: p.poRef.replace(/^PO-/, poPrefix),
     })),
     [invPrefix, poPrefix, livePayments]

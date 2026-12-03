@@ -425,3 +425,35 @@ export async function migrateLocalVendorsToSupabaseIfNeeded(): Promise<{
   localStorage.setItem(LOCAL_VENDORS_MIGRATED_KEY, 'done');
   return { migrated, skipped, invalid, idMap };
 }
+
+const ALLOWED_VENDOR_DOC_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg']);
+const MAX_VENDOR_DOC_BYTES = 5 * 1024 * 1024;
+
+export async function uploadVendorDocumentFile(
+  vendorKey: string,
+  file: File,
+): Promise<{ path: string; name: string; size: number; mimeType: string }> {
+  if (!ALLOWED_VENDOR_DOC_MIMES.has(file.type.toLowerCase())) {
+    throw new Error('Only PDF, PNG, or JPEG vendor documents are allowed.');
+  }
+  if (file.size > MAX_VENDOR_DOC_BYTES) {
+    throw new Error('Vendor document exceeds the 5 MB limit.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const storagePath = `${vendorKey}/${Date.now()}_${safeName}`;
+  const { error } = await supabase.storage
+    .from('vendor-documents')
+    .upload(storagePath, file, { contentType: file.type, upsert: false });
+  if (error) throw new Error(error.message || 'Unable to upload vendor document.');
+  return { path: storagePath, name: file.name, size: file.size, mimeType: file.type };
+}
+
+export async function getVendorDocumentSignedUrl(storagePath: string): Promise<string> {
+  const { data, error } = await supabase.storage
+    .from('vendor-documents')
+    .createSignedUrl(storagePath, 300);
+  if (error || !data?.signedUrl) {
+    throw new Error(error?.message || 'Unable to generate signed URL for vendor document.');
+  }
+  return data.signedUrl;
+}

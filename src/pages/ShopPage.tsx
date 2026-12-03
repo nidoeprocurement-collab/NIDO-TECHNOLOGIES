@@ -6,6 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import FloatingCartButton from "@/components/FloatingCartButton";
 import { getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
 import { loadClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
+import { loadShopVendorOptionsFromSupabase } from "@/lib/cartAndStockApi";
 import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
@@ -2031,14 +2032,47 @@ export default function ShopPage() {
   useEffect(() => {
     loadClientProducts();
     if (selectedClientId && isSupabaseUuid(selectedClientId)) {
-      void Promise.all([
-        loadMasterCatalogueFromSupabase(),
-        loadVendorsFromSupabase(),
-        loadVendorProductsFromSupabase(),
+      const loaders: Array<Promise<unknown>> = [
         loadClientPricingSettingsFromSupabase(selectedClientId),
         loadClientCatalogFromSupabase(selectedClientId),
-      ])
-        .then(() => {
+      ];
+      if (!isClientPortalUser) {
+        loaders.push(
+          loadMasterCatalogueFromSupabase(),
+          loadVendorsFromSupabase(),
+          loadVendorProductsFromSupabase(),
+        );
+      }
+      void Promise.all(loaders)
+        .then(async () => {
+          if (isClientPortalUser) {
+            const entries = getClientCatalog(selectedClientId);
+            const matchMap = new Map<string, VendorMatch>();
+            await Promise.all(
+              entries
+                .filter((e) => e.masterCatalogueItemId && isSupabaseUuid(e.masterCatalogueItemId))
+                .map(async (e) => {
+                  try {
+                    const opts = await loadShopVendorOptionsFromSupabase(selectedClientId, e.masterCatalogueItemId!);
+                    const active = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || e.productType === "Digital License");
+                    const best = active[0] || opts[0];
+                    const totalStock = opts.reduce((s, o) => s + Math.max(0, Number(o.available_stock ?? 0)), 0);
+                    matchMap.set(e.productCode, {
+                      leadTime: best?.lead_time || "",
+                      moq: Number(best?.moq ?? 1),
+                      totalStock,
+                      hasEligibleVendor: opts.length > 0,
+                    });
+                  } catch {
+                    // Keep cached vendor match if RPC unavailable
+                  }
+                }),
+            );
+            if (matchMap.size > 0) {
+              setCatalogProducts(entries.map((e) => entryToProduct(e, matchMap)));
+              return;
+            }
+          }
           loadClientProducts();
         })
         .catch(() => {

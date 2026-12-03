@@ -11,6 +11,7 @@ import {
   getArchivedInvoices,
   getInvoiceReminderAvailability,
   getInvoices,
+  hydrateInvoicesFromSupabase,
   isProformaInvoiceEligible,
   saveInvoice,
   type InvoiceStatus,
@@ -315,6 +316,7 @@ export default function InvoicePage() {
 
   useEffect(() => {
     refresh();
+    void hydrateInvoicesFromSupabase().catch(() => {});
     window.addEventListener('nidoInvoicesUpdated', refresh);
     window.addEventListener('nidoPaymentReceiptsUpdated', refresh);
     return () => {

@@ -17,12 +17,19 @@ export type PlatformEmailCategory =
   | 'support_ticket_update'
   | 'contract_renewal_reminder';
 
+export interface PlatformEmailAttachment {
+  filename: string;
+  content: string;
+  contentType?: string;
+}
+
 export interface PlatformEmailDispatchRequest {
   category: PlatformEmailCategory;
   to: string[];
   subject: string;
   htmlBody: string;
   textBody?: string;
+  attachments?: PlatformEmailAttachment[];
   dedupeKey?: string;
   referenceType?: string;
   referenceId?: string;

@@ -39,6 +39,12 @@ import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore"
 import { getPortalUsers, type PortalUser } from "@/lib/portalUserStore";
 import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
+import {
+  fetchClientRenewalsFromSupabase,
+  upsertClientRenewalInSupabase,
+} from "@/lib/stage6hOperationalApi";
 
 type RenewalStatus = "Overdue" | "Upcoming" | "Due Soon";
 type AutoRenew = "Enabled" | "Disabled";
@@ -2023,7 +2029,70 @@ export default function MyRenewalsPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    void hasAuthenticatedSupabaseSession().then(async (authed) => {
+      if (!authed) return;
+      try {
+        const rows = await fetchClientRenewalsFromSupabase();
+        if (!active || rows.length === 0) return;
+        const mapped: Renewal[] = rows.map((r) => ({
+          id: r.id,
+          product: r.product_name,
+          brand: (r.brand || "other") as Renewal["brand"],
+          client: r.client_name,
+          clientId: r.client_id,
+          licenseType: r.license_type,
+          seats: r.seats,
+          dueDate: r.renewal_date || "",
+          dueIn: "",
+          amount: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
+          renewalStatus: (r.status === "Renewed" || r.status === "Cancelled" ? "Upcoming" : r.status) as RenewalStatus,
+          autoRenew: r.auto_renew,
+          orderId: r.order_id ?? undefined,
+          subOrderId: r.sub_order_id ?? undefined,
+          currentExpiryDate: r.current_expiry_date ?? undefined,
+          renewalStartDate: r.renewal_start_date ?? undefined,
+          renewalTerm: r.renewal_term,
+        }));
+        setRenewals(mapped);
+      } catch {
+        // Keep local fallback
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     window.localStorage.setItem(RENEWALS_STORAGE_KEY, JSON.stringify(renewals));
+    runBackgroundSupabaseSync("client renewals", async () => {
+      if (!(await hasAuthenticatedSupabaseSession())) return;
+      await Promise.all(
+        renewals
+          .filter((r) => r.clientId && isValidUuid(r.clientId))
+          .map((r) =>
+            upsertClientRenewalInSupabase({
+              id: r.id,
+              client_id: r.clientId!,
+              client_name: r.client,
+              order_id: r.orderId ?? null,
+              sub_order_id: r.subOrderId ?? null,
+              product_name: r.product,
+              brand: r.brand,
+              license_type: r.licenseType || "",
+              seats: r.seats || "",
+              renewal_date: r.dueDate || null,
+              current_expiry_date: r.currentExpiryDate || null,
+              renewal_start_date: r.renewalStartDate || null,
+              renewal_term: r.renewalTerm || "",
+              amount: Number(String(r.amount || "0").replace(/[^0-9.]/g, "")) || 0,
+              auto_renew: r.autoRenew,
+              status: r.renewalStatus,
+            }),
+          ),
+      );
+    });
   }, [renewals]);
 
   useEffect(() => {

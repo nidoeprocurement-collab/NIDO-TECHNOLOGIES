@@ -1,0 +1,158 @@
+import {
+  createAdminClient,
+  HttpError,
+  json,
+  mapErrorToHttpResponse,
+  originAllowed,
+  parseJsonBody,
+  preflight,
+  requireString,
+  validateEmail,
+  writeAudit,
+} from '../_shared/core.ts';
+import { sendResendEmail, type PlatformEmailCategory } from '../_shared/email.ts';
+
+const ALLOWED_CATEGORIES = new Set<PlatformEmailCategory>([
+  'user_invitation',
+  'password_recovery',
+  'procurement_notification',
+  'purchase_order_notification',
+  'invoice_notification',
+  'bill_notification',
+  'invoice_bill_notification',
+  'payment_notification',
+  'scheduled_report_delivery',
+  'support_ticket_update',
+  'contract_renewal_reminder',
+]);
+
+Deno.serve(async (req) => {
+  const pre = preflight(req);
+  if (pre) return pre;
+
+  const origin = req.headers.get('origin');
+  if (origin && !originAllowed(origin)) {
+    return json(req, { sent: false, error: 'Origin not allowed.' }, 403);
+  }
+
+  try {
+    const authHeader = req.headers.get('Authorization') || '';
+    const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (!jwt) {
+      throw new HttpError(401, 'Missing authorization token.');
+    }
+
+    const admin = createAdminClient();
+    const {
+      data: { user },
+      error: authErr,
+    } = await admin.auth.getUser(jwt);
+    if (authErr || !user) {
+      throw new HttpError(401, 'Invalid or expired session.');
+    }
+
+    const { data: profile } = await admin
+      .from('app_user_profiles')
+      .select('user_type, status')
+      .eq('auth_user_id', user.id)
+      .maybeSingle();
+
+    if (!profile || profile.user_type !== 'nido_internal' || profile.status !== 'Active') {
+      throw new HttpError(403, 'Only active internal NIDO users can dispatch platform emails.');
+    }
+
+    const body = await parseJsonBody<Record<string, unknown>>(req);
+    const category = requireString(body.category, 'category') as PlatformEmailCategory;
+    if (!ALLOWED_CATEGORIES.has(category)) {
+      throw new HttpError(400, 'Unsupported email category.');
+    }
+
+    const rawTo = Array.isArray(body.to) ? body.to : [];
+    const recipients = rawTo
+      .map((item) => String(item || '').trim().toLowerCase())
+      .filter(Boolean);
+    if (recipients.length === 0 || recipients.length > 20) {
+      throw new HttpError(400, 'Provide between 1 and 20 valid email recipients.');
+    }
+    for (const email of recipients) {
+      validateEmail(email);
+    }
+
+    const subject = requireString(body.subject, 'subject').slice(0, 200);
+    const htmlBody = requireString(body.htmlBody, 'htmlBody');
+    const textBody = typeof body.textBody === 'string' ? body.textBody : undefined;
+    const rawAttachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const attachments = rawAttachments.slice(0, 3).flatMap((item) => {
+      if (!item || typeof item !== 'object') return [];
+      const rec = item as Record<string, unknown>;
+      const filename = typeof rec.filename === 'string' ? rec.filename.trim().slice(0, 180) : '';
+      const content = typeof rec.content === 'string' ? rec.content.trim() : '';
+      const contentType = typeof rec.contentType === 'string' ? rec.contentType.trim().slice(0, 120) : undefined;
+      if (!filename || !content || content.length > 7_000_000) return [];
+      return [{ filename, content, contentType }];
+    });
+    const dedupeKey = typeof body.dedupeKey === 'string' && body.dedupeKey.trim()
+      ? body.dedupeKey.trim().slice(0, 120)
+      : null;
+
+    // Rate-limit: max 20 email dispatches per minute per internal actor
+    const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const { count: recentCount } = await admin
+      .from('nido_provisioning_audit')
+      .select('id', { count: 'exact', head: true })
+      .eq('actor_auth_user_id', user.id)
+      .like('event_type', 'email_dispatch_%')
+      .gte('created_at', oneMinuteAgo);
+    if ((recentCount ?? 0) >= 20) {
+      throw new HttpError(429, 'Email dispatch rate limit exceeded. Please wait a minute.');
+    }
+
+    // Duplicate-send protection within a 15-minute window
+    if (dedupeKey) {
+      const fifteenMinutesAgo = new Date(Date.now() - 15 * 60_000).toISOString();
+      const { data: dupRow } = await admin
+        .from('nido_provisioning_audit')
+        .select('id')
+        .eq('event_type', `email_dispatch_${category}`)
+        .eq('outcome', 'success')
+        .contains('details', { dedupe_key: dedupeKey })
+        .gte('created_at', fifteenMinutesAgo)
+        .limit(1)
+        .maybeSingle();
+      if (dupRow) {
+        return json(req, {
+          sent: false,
+          deduplicated: true,
+          error: 'Duplicate email request suppressed within 15-minute window.',
+        }, 200);
+      }
+    }
+
+    const result = await sendResendEmail({
+      category,
+      to: recipients,
+      subject,
+      html: htmlBody,
+      text: textBody,
+      attachments: attachments.length > 0 ? attachments : undefined,
+    });
+
+    await writeAudit(admin, {
+      event_type: `email_dispatch_${category}`,
+      outcome: result.sent ? 'success' : 'failure',
+      actor_auth_user_id: user.id,
+      target_scope: 'nido_internal',
+      details: {
+        category,
+        recipient_count: recipients.length,
+        dedupe_key: dedupeKey,
+        provider_id: result.providerId ?? null,
+        error: result.error ?? null,
+      },
+    });
+
+    return json(req, result, result.sent ? 200 : 503);
+  } catch (err) {
+    return mapErrorToHttpResponse(req, err);
+  }
+});

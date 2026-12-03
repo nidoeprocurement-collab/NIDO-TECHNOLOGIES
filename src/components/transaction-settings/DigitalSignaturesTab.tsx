@@ -11,6 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { hasAuthenticatedSupabaseSession } from '@/lib/financeApi';
+import {
+  getOrganizationSignatureSignedUrl,
+  uploadOrganizationSignatureFile,
+} from '@/lib/stage6iTransactionAndReportApi';
 import { readImageAsDataUrl, validateImageUpload } from '@/lib/transactionSettings/service';
 import type {
   DigitalSignatureSetting,
@@ -31,6 +36,7 @@ interface SignatureFormState {
   authorizedPerson: string;
   designation: string;
   description: string;
+  storagePath?: string;
   signatureImageDataUrl?: string;
   isActive: boolean;
   isDefault: boolean;
@@ -42,6 +48,7 @@ function emptySignatureForm(): SignatureFormState {
     authorizedPerson: '',
     designation: 'Authorized Signatory',
     description: '',
+    storagePath: undefined,
     signatureImageDataUrl: undefined,
     isActive: true,
     isDefault: false,
@@ -60,6 +67,7 @@ export function DigitalSignaturesTab({
   const [form, setForm] = useState<SignatureFormState>(emptySignatureForm);
   const [previewSig, setPreviewSig] = useState<DigitalSignatureSetting | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DigitalSignatureSetting | null>(null);
+  const [uploadingSig, setUploadingSig] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const openAdd = () => {
@@ -75,6 +83,7 @@ export function DigitalSignaturesTab({
       authorizedPerson: sig.authorizedPerson,
       designation: sig.designation,
       description: sig.description,
+      storagePath: sig.storagePath,
       signatureImageDataUrl: sig.signatureImageDataUrl,
       isActive: sig.isActive,
       isDefault: sig.isDefault,
@@ -89,12 +98,24 @@ export function DigitalSignaturesTab({
       toast.error(check.error || 'Unsupported signature image.');
       return;
     }
+    setUploadingSig(true);
     try {
+      if (await hasAuthenticatedSupabaseSession()) {
+        const targetId = editingId || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `sig-${Date.now()}`);
+        if (!editingId) setEditingId(targetId);
+        const storagePath = await uploadOrganizationSignatureFile(targetId, file);
+        const signedUrl = await getOrganizationSignatureSignedUrl(storagePath);
+        setForm((p) => ({ ...p, storagePath, signatureImageDataUrl: signedUrl }));
+        toast.success('Signature uploaded securely to private storage.');
+        return;
+      }
       const dataUrl = await readImageAsDataUrl(file);
       setForm((p) => ({ ...p, signatureImageDataUrl: dataUrl }));
       toast.success('Signature image loaded for preview.');
-    } catch {
-      toast.error('Failed to load signature image.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to upload signature image.');
+    } finally {
+      setUploadingSig(false);
     }
   };
 
@@ -107,11 +128,12 @@ export function DigitalSignaturesTab({
 
     const now = new Date().toISOString();
     const record: DigitalSignatureSetting = {
-      id: editingId || `sig-${Date.now()}`,
+      id: editingId || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `sig-${Date.now()}`),
       signatureName: form.signatureName.trim(),
       authorizedPerson: form.authorizedPerson.trim(),
       designation: form.designation.trim(),
       description: form.description.trim(),
+      storagePath: form.storagePath,
       signatureImageDataUrl: form.signatureImageDataUrl,
       isActive: form.isActive,
       isDefault: form.isDefault,

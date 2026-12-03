@@ -1,5 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  hasAuthenticatedSupabaseSession,
+  loadCreditNotesFromSupabase,
+  loadDebitNotesFromSupabase,
+  saveCreditNoteAtomicInSupabase,
+  saveDebitNoteAtomicInSupabase,
+  toUiCreditNoteStatus,
+} from "@/lib/financeApi";
 import {
   Archive,
   Calendar,
@@ -101,8 +109,8 @@ const toNumber = (value: unknown, fallback = 0) => {
 };
 
 const numberToWordsLocal = (value: number) => {
-  const units = ["Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten","Eleven","Twelve","Thirteen","Fourteen","Fifteen","Sixteen","Seventeen","Eighteen","Nineteen"];
-  const tens = ["","","Twenty","Thirty","Forty","Fifty","Sixty","Seventy","Eighty","Ninety"];
+  const units = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
   const convert = (num: number): string => {
     if (num < 20) return units[num];
     if (num < 100) return `${tens[Math.floor(num / 10)]}${num % 10 ? ` ${units[num % 10]}` : ""}`;
@@ -115,9 +123,11 @@ const numberToWordsLocal = (value: number) => {
 
 const computeTotals = (item: CreditItem, shippingCharges: number, adjustment: number) => {
   const base = Math.max(0, item.quantity * item.rate - item.discount);
-  const total = Math.round((base + shippingCharges + adjustment) * 100) / 100;
+  const taxAmt = Math.round((base * (Number(item.taxRate) || 0) / 100) * 100) / 100;
+  const total = Math.round((base + taxAmt + shippingCharges + adjustment) * 100) / 100;
   return {
     subtotal: Math.round(base * 100) / 100,
+    taxAmount: taxAmt,
     total,
     creditsRemaining: total,
     totalInWords: numberToWordsLocal(total),
@@ -502,11 +512,10 @@ function CreditNotePreviewDrawer({
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`px-4 py-1.5 text-xs font-semibold rounded-md transition-colors capitalize ${
-                  tab === t
+                className={`px-4 py-1.5 text-xs font-semibold rounded-md transition-colors capitalize ${tab === t
                     ? "bg-white text-blue-700 shadow-sm border border-gray-200"
                     : "text-gray-500 hover:text-gray-700"
-                }`}
+                  }`}
               >
                 {t === "document" ? "Document Preview" : "Details"}
               </button>
@@ -728,10 +737,120 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
     localStorage.setItem(storageKey, JSON.stringify(next));
   };
 
-  const convertToOpen = (note: CreditNoteEntry) => {
-    const updated = notes.map((e) => e.id === note.id ? { ...e, status: "open" as CreditStatus } : e);
-    persist(updated);
-    // update preview note too so the "What's Next" banner disappears
+  useEffect(() => {
+    let active = true;
+    const loadRemote = async () => {
+      if (!(await hasAuthenticatedSupabaseSession())) return;
+      try {
+        const rows = isDebit
+          ? await loadDebitNotesFromSupabase()
+          : await loadCreditNotesFromSupabase();
+        if (!active) return;
+        const clientRows = rows.filter((r) => r.party_type === "client");
+        const mapped: CreditNoteEntry[] = clientRows.map((r) => {
+          const items = (isDebit ? r.debit_note_items : r.credit_note_items) ?? [];
+          const first = items[0];
+          const grossTotal = Number(r.gross_total ?? r.total_amount ?? 0);
+          return normalize({
+            id: r.id,
+            creditNoteNumber: (isDebit ? r.debit_note_number : r.credit_note_number) || r.id,
+            referenceNumber: r.source_document_number || "",
+            customerName: r.party_name,
+            customerAddress: "",
+            customerGstin: "",
+            invoiceNumber: r.source_document_number || "",
+            invoiceDate: r.note_date,
+            issueDate: r.note_date,
+            reason: (r.reason as Reason) || "Others",
+            placeOfSupply: "",
+            status: toUiCreditNoteStatus(r.status),
+            item: first
+              ? {
+                itemName: first.description,
+                account: "Sales",
+                description: first.description,
+                hsnSac: first.hsn_sac || "",
+                quantity: Number(first.quantity) || 1,
+                rate: Number(first.unit_price) || 0,
+                discount: Number(first.discount ?? 0),
+                taxRate: Number(first.gst_rate) || 0,
+              }
+              : {
+                itemName: r.reason || "Adjustment",
+                account: "Sales",
+                description: r.remarks || "",
+                hsnSac: "",
+                quantity: 1,
+                rate: Number(r.taxable_value) || 0,
+                discount: 0,
+                taxRate: 0,
+              },
+            shippingCharges: Number(r.shipping_charges ?? 0),
+            adjustment: Number(r.adjustment ?? 0),
+            subtotal: Number(r.taxable_value) || 0,
+            total: grossTotal,
+            creditsRemaining: Number(r.net_settlement_amount ?? grossTotal),
+            totalInWords: "",
+            notes: r.remarks || "",
+            terms: "",
+            taxMode: r.tax_mode === "tcs" ? "tcs" : "tds",
+          });
+        });
+        setNotes(mapped);
+      } catch (err) {
+        if (active) {
+          toast.error(err instanceof Error ? err.message : "Unable to load notes from Supabase.");
+        }
+      }
+    };
+    void loadRemote();
+    return () => {
+      active = false;
+    };
+  }, [isDebit]);
+
+  const convertToOpen = async (note: CreditNoteEntry) => {
+    const authed = await hasAuthenticatedSupabaseSession();
+    if (authed) {
+      try {
+        const payload = {
+          noteNumber: note.creditNoteNumber,
+          partyType: "client" as const,
+          partyName: note.customerName,
+          sourceDocumentNumber: note.invoiceNumber || note.referenceNumber || null,
+          noteDate: note.issueDate,
+          reason: note.reason,
+          shippingCharges: note.shippingCharges,
+          adjustment: note.adjustment,
+          taxMode: note.taxMode,
+          transactionClassification: isDebit ? "client_debit_note" : "client_credit_note",
+          status: "Issued",
+          remarks: note.notes || null,
+          items: [
+            {
+              description: note.item.itemName || note.item.description || note.reason,
+              hsn_sac: note.item.hsnSac || null,
+              quantity: note.item.quantity || 1,
+              unit_price: note.item.rate || 0,
+              discount: note.item.discount || 0,
+              gst_rate: note.item.taxRate || 0,
+            },
+          ],
+        };
+        if (isDebit) {
+          await saveDebitNoteAtomicInSupabase(payload);
+        } else {
+          await saveCreditNoteAtomicInSupabase(payload);
+        }
+        setNotes((prev) => prev.map((e) => (e.id === note.id ? { ...e, status: "open" as CreditStatus } : e)));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Unable to update note status in Supabase.");
+        return;
+      }
+    } else {
+      const updated = notes.map((e) => (e.id === note.id ? { ...e, status: "open" as CreditStatus } : e));
+      persist(updated);
+    }
     if (previewNote?.id === note.id) {
       setPreviewNote((prev) => prev ? { ...prev, status: "open" } : prev);
     }
@@ -854,11 +973,10 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
               <button
                 key={s}
                 onClick={() => setStatusFilter(s)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors capitalize ${
-                  statusFilter === s
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors capitalize ${statusFilter === s
                     ? "bg-white text-blue-700 shadow-sm border border-gray-200"
                     : "text-gray-500 hover:text-gray-700"
-                }`}
+                  }`}
               >
                 {s === "all" ? "All" : s.charAt(0).toUpperCase() + s.slice(1)}
                 {s !== "all" && (
@@ -881,9 +999,8 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
                 {["Date", isDebit ? "Debit Note #" : "Credit Note #", "Reference #", "Customer", "Invoice #", "Status", "Amount", ""].map((h, i) => (
                   <th
                     key={h + i}
-                    className={`px-4 py-3 text-[11px] font-semibold uppercase tracking-widest text-gray-500 ${
-                      i === 6 ? "text-right" : i === 7 ? "text-center" : "text-left"
-                    }`}
+                    className={`px-4 py-3 text-[11px] font-semibold uppercase tracking-widest text-gray-500 ${i === 6 ? "text-right" : i === 7 ? "text-center" : "text-left"
+                      }`}
                   >
                     {h}
                   </th>
@@ -911,9 +1028,8 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
                     <tr
                       key={note.id}
                       onClick={() => setPreviewNote(isActive ? null : note)}
-                      className={`border-b border-gray-100 last:border-0 cursor-pointer transition-colors ${
-                        isActive ? "bg-blue-50/60" : "hover:bg-gray-50/60"
-                      }`}
+                      className={`border-b border-gray-100 last:border-0 cursor-pointer transition-colors ${isActive ? "bg-blue-50/60" : "hover:bg-gray-50/60"
+                        }`}
                     >
                       <td className="px-4 py-3 text-gray-600">{fmtDate(note.issueDate)}</td>
                       <td className="px-4 py-3 font-medium text-blue-600">{note.creditNoteNumber}</td>

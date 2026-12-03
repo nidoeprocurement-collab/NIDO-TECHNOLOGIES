@@ -6,7 +6,7 @@ import { getClients, type StoredClient } from '@/lib/clientStore';
 import { getCatalogProducts, type CatalogProduct } from '@/lib/catalogStore';
 import { getProductCategoryTaxMap } from '@/lib/taxEngine';
 import {
-  saveOrder, getOrderById, generateOrderNumber,
+  saveOrder, getOrderById, allocateSalesOrderNumber,
   type StoredSalesOrder, type OrderLineItem, type OrderGstSlab,
 } from '@/lib/salesOrderStore';
 import { getProductCommercialTerms, getAvailabilityLabel } from '@/lib/productCommercialTerms';
@@ -54,13 +54,30 @@ export default function SalesOrderFormPage() {
   const taxMap = useMemo(() => getProductCategoryTaxMap(), []);
 
   // ── Order Information ──────────────────────────────────────────────────────
-  const [orderNumber] = useState<string>(() => {
+  const [orderNumber, setOrderNumber] = useState<string>(() => {
     if (isEdit && id) {
       const existing = getOrderById(id);
       return existing?.orderNumber || id;
     }
-    return generateOrderNumber();
+    return '';
   });
+  useEffect(() => {
+    if (isEdit && id) return;
+    let active = true;
+    void allocateSalesOrderNumber()
+      .then((num) => {
+        if (active) setOrderNumber(num);
+      })
+      .catch((err) => {
+        if (active) {
+          setOrderNumber('');
+          showToast(err instanceof Error ? err.message : 'Unable to allocate sales order number.', 'error');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEdit, id]);
   const [orderDate, setOrderDate] = useState<string>(todayISO());
   const [deliveryDate, setDeliveryDate] = useState<string>(() => addDays(todayISO(), 7));
   const prevOrderDate = useRef(orderDate);
@@ -195,20 +212,20 @@ export default function SalesOrderFormPage() {
     const hsnSac = taxEntry?.defaultHsnCode ?? '';
     setLineItems(prev => prev.map(item =>
       item.id === itemId
-         ? {
-             ...item,
-             productId: product.id,
-             name: product.productName,
-             description: product.description || '',
-             hsnSac,
-             rate: product.price || 0,
-             taxPercent,
-             productType: product.physicalType || product.productType,
-             commercialTerms: getProductCommercialTerms(product.physicalType || product.productType, {
-               moq: product.moq,
-               leadTime: product.leadTime,
-             }),
-           }
+        ? {
+          ...item,
+          productId: product.id,
+          name: product.productName,
+          description: product.description || '',
+          hsnSac,
+          rate: product.price || 0,
+          taxPercent,
+          productType: product.physicalType || product.productType,
+          commercialTerms: getProductCommercialTerms(product.physicalType || product.productType, {
+            moq: product.moq,
+            leadTime: product.leadTime,
+          }),
+        }
         : item
     ));
     setProductSearch(prev => ({ ...prev, [itemId]: product.productName }));
@@ -254,9 +271,7 @@ export default function SalesOrderFormPage() {
       .sort((a, b) => a.rate - b.rate);
   }, [lineItems]);
   const totalGst = gstSlabs.reduce((s, sl) => s + sl.cgst + sl.sgst, 0);
-  const shippingGstRate = 18;
-  const shippingGst = shippingCharges * shippingGstRate / 100;
-  const grandTotal = totalTaxableValue + totalGst + shippingCharges + shippingGst + adjustment;
+  const grandTotal = totalTaxableValue + totalGst + shippingCharges + adjustment;
 
   // ── Build order object ─────────────────────────────────────────────────────
   const buildOrder = (status: StoredSalesOrder['status']): StoredSalesOrder => {
@@ -356,10 +371,9 @@ export default function SalesOrderFormPage() {
     <div className="space-y-6" onClick={() => setShowClientDropdown(false)}>
       {/* Toast */}
       {toast && (
-        <div className={`fixed top-4 right-4 z-50 px-5 py-3 rounded-lg shadow-lg text-sm font-medium transition-all ${
-          toast.type === 'success' ? 'bg-green-600 text-white' :
-          toast.type === 'warn' ? 'bg-yellow-500 text-white' : 'bg-red-600 text-white'
-        }`}>
+        <div className={`fixed top-4 right-4 z-50 px-5 py-3 rounded-lg shadow-lg text-sm font-medium transition-all ${toast.type === 'success' ? 'bg-green-600 text-white' :
+            toast.type === 'warn' ? 'bg-yellow-500 text-white' : 'bg-red-600 text-white'
+          }`}>
           {toast.msg}
         </div>
       )}
@@ -668,7 +682,7 @@ export default function SalesOrderFormPage() {
       {/* ── Portal: Client dropdown ──────────────────────────────────────── */}
       {showClientDropdown && clientRect && createPortal(
         <div
-           style={getDropdownPosition(clientRect, clientRect.width, 260)}
+          style={getDropdownPosition(clientRect, clientRect.width, 260)}
           className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg max-h-52 overflow-y-auto"
           onMouseDown={e => e.stopPropagation()}
         >
@@ -690,7 +704,7 @@ export default function SalesOrderFormPage() {
           const filteredProds = getFilteredProducts(openProductId);
           return (
             <div
-               style={getDropdownPosition(productRect, 288, 300)}
+              style={getDropdownPosition(productRect, 288, 300)}
               className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-xl max-h-60 overflow-y-auto"
               onMouseDown={e => e.stopPropagation()}
             >

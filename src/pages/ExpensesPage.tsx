@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
@@ -23,15 +23,26 @@ import { safeReadJson } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import { generateExpensePdf } from "@/lib/expensePdf";
 import {
+  AlertCircle,
   Download,
   Ellipsis,
   FileText,
+  Loader2,
   Plus,
+  RefreshCw,
 } from "lucide-react";
 import { usePageMeta } from "@/contexts/PageMetaContext";
 import type { ReceiptFile } from "./NewExpensePage";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
+import {
+  deleteExpenseInSupabase,
+  fetchExpensesFromSupabase,
+  hasActiveSupabaseSession,
+  isValidUuid,
+  runBackgroundSupabaseSync,
+  upsertExpenseInSupabase,
+} from "@/lib/stage6bModulesApi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type BillableStatus = "BILLABLE" | "NON-BILLABLE";
@@ -184,10 +195,62 @@ export default function ExpensesPage() {
   );
   const [activeTab, setActiveTab] = useState<"all" | "receipts">("all");
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [loadingExpenses, setLoadingExpenses] = useState(false);
+  const [expensesError, setExpensesError] = useState<string | null>(null);
 
   useEffect(() => {
     if (params.id) setSelectedId(params.id);
   }, [params.id]);
+
+  const loadExpenses = useCallback(async () => {
+    const active = await hasActiveSupabaseSession();
+    if (!active) return;
+    setLoadingExpenses(true);
+    setExpensesError(null);
+    try {
+      const rows = await fetchExpensesFromSupabase();
+      const mapped: ExpenseEntry[] = rows.map((r) => ({
+        id: r.id,
+        date: r.expense_date,
+        expenseAccount: r.expense_account,
+        referenceNumber: r.reference_number || r.expense_number,
+        vendorName: r.vendor_name,
+        paidThrough: r.paid_through,
+        customerName: r.customer_name,
+        status: r.status,
+        amount: Number(r.amount),
+        expenseType: r.expense_type,
+        sac: r.sac,
+        gstTreatment: r.gst_treatment,
+        sourceOfSupply: r.source_of_supply,
+        destinationOfSupply: r.destination_of_supply,
+        reverseCharge: r.reverse_charge,
+        taxLabel: r.tax_label,
+        taxPercent: Number(r.tax_percent),
+        taxAmount: Number(r.tax_amount),
+        amountIs: r.amount_is,
+        invoiceNumber: r.invoice_number,
+        notes: r.notes,
+        reportingTags: r.reporting_tags,
+        receipts: r.receipts as (ReceiptFile | string)[],
+      }));
+      setExpenses(mapped);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not load expenses from Supabase.";
+      setExpensesError(message);
+      toast({
+        variant: "destructive",
+        title: "Failed to load expenses",
+        description: message,
+      });
+    } finally {
+      setLoadingExpenses(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadExpenses();
+  }, [loadExpenses]);
 
   const selected = useMemo(
     () => expenses.find((e) => e.id === selectedId) || expenses[0] || null,
@@ -197,6 +260,40 @@ export default function ExpensesPage() {
   const persist = (next: ExpenseEntry[]) => {
     setExpenses(next);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  };
+
+  const syncExpense = (entry: ExpenseEntry) => {
+    runBackgroundSupabaseSync("expense", () =>
+      upsertExpenseInSupabase({
+        id: isValidUuid(entry.id) ? entry.id : crypto.randomUUID(),
+        expense_number: entry.referenceNumber || entry.id,
+        client_id: null,
+        expense_date: entry.date || new Date().toISOString().slice(0, 10),
+        expense_account: entry.expenseAccount || "General Expense",
+        reference_number: entry.referenceNumber || "",
+        vendor_name: entry.vendorName || "",
+        paid_through: entry.paidThrough || "",
+        customer_name: entry.customerName || "",
+        status: entry.status || "NON-BILLABLE",
+        approval_status: "Pending",
+        amount: entry.amount || 0,
+        expense_type: entry.expenseType || "Services",
+        sac: entry.sac || "",
+        gst_treatment: entry.gstTreatment || "",
+        source_of_supply: entry.sourceOfSupply || "",
+        destination_of_supply: entry.destinationOfSupply || "",
+        reverse_charge: Boolean(entry.reverseCharge),
+        tax_label: entry.taxLabel || "",
+        tax_percent: entry.taxPercent || 0,
+        tax_amount: entry.taxAmount || 0,
+        amount_is: entry.amountIs || "Tax Exclusive",
+        invoice_number: entry.invoiceNumber || "",
+        notes: entry.notes || "",
+        reporting_tags: entry.reportingTags || [],
+        receipts: entry.receipts || [],
+        audit_history: [],
+      }),
+    );
   };
 
   const handleDownloadPdf = async () => {
@@ -216,6 +313,11 @@ export default function ExpensesPage() {
     if (!selected) return;
     const next = expenses.filter((e) => e.id !== selected.id);
     persist(next);
+    if (isValidUuid(selected.id)) {
+      runBackgroundSupabaseSync("expense deletion", () =>
+        deleteExpenseInSupabase(selected.id),
+      );
+    }
     setSelectedId(next[0]?.id || "");
     toast({ title: "Expense deleted" });
   };
@@ -228,6 +330,7 @@ export default function ExpensesPage() {
       referenceNumber: `${selected.referenceNumber}-COPY`,
     };
     persist([clone, ...expenses]);
+    syncExpense(clone);
     setSelectedId(clone.id);
     toast({ title: "Expense duplicated" });
   };
@@ -300,6 +403,30 @@ export default function ExpensesPage() {
             </div>
           </CardContent>
         </Card>
+
+        {loadingExpenses && (
+          <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-800">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Syncing expenses from server…</span>
+          </div>
+        )}
+
+        {expensesError && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>{expensesError}</span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 border-red-200 bg-white text-red-700 hover:bg-red-100"
+              onClick={() => void loadExpenses()}
+            >
+              <RefreshCw className="mr-1.5 h-3 w-3" /> Retry
+            </Button>
+          </div>
+        )}
 
         {/* ── All Expenses table ── */}
         {activeTab === "all" ? (

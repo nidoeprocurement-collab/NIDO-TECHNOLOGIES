@@ -9,7 +9,7 @@ import {
   saveReceipt,
   getReceiptById,
   getActiveReceipts,
-  getNextReceiptNumber,
+  allocatePaymentReceiptNumber,
   downloadReceiptAttachment,
   formatAttachmentSize,
   sendThankYouNoteEmail,
@@ -58,8 +58,8 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
       type="button"
       onClick={onClick}
       className={`px-5 py-2 text-sm font-semibold rounded-lg transition-colors ${active
-          ? "bg-blue-600 text-white shadow-sm"
-          : "text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+        ? "bg-blue-600 text-white shadow-sm"
+        : "text-gray-500 hover:text-gray-800 hover:bg-gray-100"
         }`}
     >
       {children}
@@ -123,10 +123,29 @@ export default function NewPaymentReceiptPage() {
       amountReceived: String(locationState.amount ?? ""),
       invoiceNumber: locationState.invoiceNumber || "",
       recipients: [locationState.email || ""].filter(Boolean),
-      // Generate serial number only for new receipts; edit mode overwrites via useEffect
-      paymentNumber: isEditMode ? "" : getNextReceiptNumber(),
+      // Allocated via Supabase (or offline fallback) in useEffect for new receipts
+      paymentNumber: "",
     })
   );
+
+  useEffect(() => {
+    if (isEditMode) return;
+    let active = true;
+    void allocatePaymentReceiptNumber()
+      .then((num) => {
+        if (active) {
+          setForm((prev) => (prev.paymentNumber ? prev : { ...prev, paymentNumber: num }));
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          toast.error(err instanceof Error ? err.message : "Unable to allocate payment receipt number.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEditMode]);
 
   // Load existing receipt when in edit mode
   useEffect(() => {

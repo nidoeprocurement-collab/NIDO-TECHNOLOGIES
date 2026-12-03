@@ -24,6 +24,12 @@ import { safeReadJson } from "@/lib/utils";
 import { getVendors } from "@/lib/vendorDataStore";
 import { getClients } from "@/lib/clientStore";
 import { generateRecurringExpensePdf } from "@/lib/expensePdf";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { runBackgroundSupabaseSync, upsertExpenseInSupabase } from "@/lib/stage6bModulesApi";
+import {
+  fetchRecurringExpensesFromSupabase,
+  upsertRecurringExpenseInSupabase,
+} from "@/lib/stage6hOperationalApi";
 import {
   ArrowLeft,
   BadgePercent,
@@ -322,9 +328,96 @@ export default function RecurringExpensesPage() {
     return expenses.filter((e) => byId.has(e.id));
   }, [selected, profiles]);
 
+  useEffect(() => {
+    let active = true;
+    void hasAuthenticatedSupabaseSession().then(async (authed) => {
+      if (!authed) return;
+      try {
+        const rows = await fetchRecurringExpensesFromSupabase();
+        if (!active) return;
+        const mapped: RecurringExpenseProfile[] = rows.map((r) => ({
+          id: r.id,
+          profileName: r.profile_name,
+          expenseAccount: r.expense_account,
+          vendorName: r.vendor_name,
+          frequency: r.frequency,
+          lastExpenseDate: r.last_expense_date || r.start_date,
+          nextExpenseDate: r.next_expense_date,
+          status: r.status,
+          amount: Number(r.amount) || 0,
+          paidThrough: r.paid_through,
+          startDate: r.start_date,
+          endDate: r.end_date || "",
+          neverExpires: Boolean(r.never_expires),
+          taxLabel: r.tax_label,
+          amountIs: r.amount_is,
+          notes: r.notes,
+          customerName: r.customer_name,
+          billable: Boolean(r.billable),
+          projects: r.projects,
+          gstTreatment: r.gst_treatment,
+          reportingTags: Array.isArray(r.reporting_tags) ? r.reporting_tags : [],
+          createdExpenseIds: Array.isArray(r.created_expense_ids) ? r.created_expense_ids : [],
+          history: Array.isArray(r.history) ? (r.history as RecurringHistory[]) : [],
+        }));
+        setProfiles(mapped);
+        if (mapped[0]?.id && !params.id) setSelectedId(mapped[0].id);
+      } catch (err) {
+        if (active) {
+          toast({
+            title: "Unable to load recurring expenses",
+            description: err instanceof Error ? err.message : "Supabase error",
+            variant: "destructive",
+          });
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const persist = (next: RecurringExpenseProfile[]) => {
     setProfiles(next);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    runBackgroundSupabaseSync("recurring expenses", async () => {
+      if (!(await hasAuthenticatedSupabaseSession())) return;
+      const allVendors = getVendors();
+      const allClients = getClients();
+      await Promise.all(
+        next.map((p) => {
+          const v = allVendors.find((item) => item.name.trim().toLowerCase() === p.vendorName.trim().toLowerCase());
+          const c = allClients.find((item) => item.name.trim().toLowerCase() === p.customerName.trim().toLowerCase());
+          return upsertRecurringExpenseInSupabase({
+            id: p.id,
+            profile_name: p.profileName,
+            expense_account: p.expenseAccount,
+            vendor_id: v?.id ?? null,
+            vendor_name: p.vendorName,
+            client_id: c?.id ?? null,
+            customer_name: p.customerName,
+            frequency: p.frequency,
+            start_date: p.startDate,
+            end_date: p.endDate || null,
+            never_expires: p.neverExpires,
+            next_expense_date: p.nextExpenseDate,
+            last_expense_date: p.lastExpenseDate || null,
+            status: p.status,
+            amount: p.amount,
+            paid_through: p.paidThrough,
+            tax_label: p.taxLabel,
+            amount_is: p.amountIs,
+            gst_treatment: p.gstTreatment,
+            billable: p.billable,
+            projects: p.projects,
+            notes: p.notes,
+            reporting_tags: p.reportingTags,
+            created_expense_ids: p.createdExpenseIds,
+            history: p.history,
+          });
+        }),
+      );
+    });
   };
 
   const setF = <K extends keyof FormState>(key: K, value: FormState[K]) =>
@@ -425,6 +518,23 @@ export default function RecurringExpensesPage() {
 
     const all = safeReadJson<ExpenseEntryLite[]>(EXPENSES_STORAGE_KEY, []);
     localStorage.setItem(EXPENSES_STORAGE_KEY, JSON.stringify([expense, ...all]));
+    runBackgroundSupabaseSync("generated recurring expense", async () => {
+      if (await hasAuthenticatedSupabaseSession()) {
+        await upsertExpenseInSupabase({
+          id: expense.id,
+          expense_date: expense.date,
+          expense_account: expense.expenseAccount,
+          reference_number: expense.referenceNumber,
+          vendor_name: expense.vendorName,
+          paid_through: expense.paidThrough,
+          customer_name: expense.customerName,
+          status: expense.status,
+          amount: expense.amount,
+          tax_amount: expense.taxAmount,
+          notes: expense.notes,
+        });
+      }
+    });
 
     persist(
       profiles.map((p) =>

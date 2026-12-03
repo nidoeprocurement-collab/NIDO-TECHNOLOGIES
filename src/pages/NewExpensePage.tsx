@@ -17,6 +17,12 @@ import { safeReadJson } from "@/lib/utils";
 import { getVendors } from "@/lib/vendorDataStore";
 import { getClients } from "@/lib/clientStore";
 import { useAuth } from "@/contexts/AuthContext";
+import {
+  hasActiveSupabaseSession,
+  isValidUuid,
+  upsertExpenseInSupabase,
+} from "@/lib/stage6bModulesApi";
+import { allocateDocumentNumberInSupabase } from "@/lib/financeApi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type ExpenseType = "Goods" | "Services";
@@ -212,7 +218,8 @@ export default function NewExpensePage() {
     e.target.value = "";
   };
 
-  const handleSave = (andNew = false) => {
+  const handleSave = async (andNew = false) => {
+    if (saving) return;
     if (
       !validateRequiredDocumentFields(
         [
@@ -229,12 +236,17 @@ export default function NewExpensePage() {
 
     setSaving(true);
     try {
+      const entryId = crypto.randomUUID();
+      const activeSession = await hasActiveSupabaseSession();
+      const refNum = form.referenceNumber
+        || (activeSession
+          ? await allocateDocumentNumberInSupabase("EXP", isValidUuid(user?.clientId) ? user!.clientId! : null)
+          : `R${Date.now().toString().slice(-5)}`);
       const entry: ExpenseEntry = {
-        id: `ex-${Date.now()}`,
+        id: entryId,
         date: form.date,
         expenseAccount: form.expenseAccount,
-        referenceNumber:
-          form.referenceNumber || `R${Date.now().toString().slice(-5)}`,
+        referenceNumber: refNum,
         vendorName: form.vendorName || "-",
         paidThrough: form.paidThrough,
         customerName: form.customerName || "-",
@@ -259,6 +271,39 @@ export default function NewExpensePage() {
         createdByEmail: user?.email || "",
       };
 
+      if (activeSession) {
+        const saved = await upsertExpenseInSupabase({
+          id: entryId,
+          expense_number: refNum,
+          client_id: isValidUuid(user?.clientId) ? user!.clientId! : null,
+          expense_date: entry.date,
+          expense_account: entry.expenseAccount,
+          reference_number: refNum,
+          vendor_name: entry.vendorName,
+          paid_through: entry.paidThrough,
+          customer_name: entry.customerName,
+          status: entry.status,
+          approval_status: "Pending",
+          amount: entry.amount,
+          expense_type: entry.expenseType,
+          sac: entry.sac,
+          gst_treatment: entry.gstTreatment,
+          source_of_supply: entry.sourceOfSupply,
+          destination_of_supply: entry.destinationOfSupply,
+          reverse_charge: entry.reverseCharge,
+          tax_label: entry.taxLabel,
+          tax_percent: entry.taxPercent,
+          tax_amount: entry.taxAmount,
+          amount_is: entry.amountIs,
+          invoice_number: entry.invoiceNumber,
+          notes: entry.notes,
+          reporting_tags: entry.reportingTags,
+          receipts: entry.receipts,
+          audit_history: [],
+        });
+        entry.id = saved.id;
+      }
+
       const existing = safeReadJson<ExpenseEntry[]>(STORAGE_KEY, []);
       localStorage.setItem(
         STORAGE_KEY,
@@ -282,6 +327,12 @@ export default function NewExpensePage() {
           replace: true,
         });
       }
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Failed to save expense",
+        description: err instanceof Error ? err.message : "Database write failed",
+      });
     } finally {
       setSaving(false);
     }
@@ -341,8 +392,8 @@ export default function NewExpensePage() {
             type="button"
             onClick={() => setExpenseTab("expense")}
             className={`px-5 py-2 text-sm font-semibold rounded-lg transition-colors ${expenseTab === "expense"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "text-gray-500 hover:text-gray-800 hover:bg-gray-100"
               }`}
           >
             Record Expense
@@ -354,8 +405,8 @@ export default function NewExpensePage() {
               toast({ title: "Record Mileage coming soon" });
             }}
             className={`px-5 py-2 text-sm font-semibold rounded-lg transition-colors ${expenseTab === "mileage"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "text-gray-500 hover:text-gray-800 hover:bg-gray-100"
               }`}
           >
             Record Mileage

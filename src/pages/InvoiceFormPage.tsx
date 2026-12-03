@@ -3,8 +3,7 @@ import { validateRequiredDocumentFields } from '@/lib/documentValidation';
 import { ArrowLeft, ClipboardList, Plus, Save, Trash2, X } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  generateInvoiceNumber,
-  generateProformaInvoiceNumber,
+  allocateInvoiceNumber,
   getInvoiceById,
   saveInvoice,
   type InvoiceLineItem,
@@ -155,9 +154,7 @@ export default function InvoiceFormPage() {
   const didAutoImport = useRef(false);
 
   // ── Header fields ────────────────────────────────────────────────────────
-  const [invoiceNumber, setInvoiceNumber] = useState(
-    existing?.invoiceNumber || (isOrderProformaFlow ? generateProformaInvoiceNumber() : generateInvoiceNumber()),
-  );
+  const [invoiceNumber, setInvoiceNumber] = useState(existing?.invoiceNumber || '');
   const [invoiceDate,   setInvoiceDate]   = useState(existing?.invoiceDate   || today());
   const [dueDate,       setDueDate]       = useState(existing?.dueDate       || today());
   const [poReference,   setPoReference]   = useState(existing?.poReference   || '');
@@ -167,14 +164,23 @@ export default function InvoiceFormPage() {
   );
 
   useEffect(() => {
-    // Existing documents retain their original number. New documents switch
-    // number formats when the user changes between invoice and proforma.
+    // Existing documents retain their original number. New documents allocate
+    // from Supabase (or offline fallback when unauthenticated) for their type.
     if (existing) return;
-    setInvoiceNumber(
-      status === 'Proforma Invoice'
-        ? generateProformaInvoiceNumber()
-        : generateInvoiceNumber(),
-    );
+    let active = true;
+    void allocateInvoiceNumber(status === 'Proforma Invoice')
+      .then((num) => {
+        if (active) setInvoiceNumber(num);
+      })
+      .catch((err) => {
+        if (active) {
+          setInvoiceNumber('');
+          toast.error(err instanceof Error ? err.message : 'Unable to allocate invoice number.');
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, [existing, status]);
 
   // ── Client fields ────────────────────────────────────────────────────────

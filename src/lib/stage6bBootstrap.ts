@@ -11,6 +11,7 @@ import { hydrateTaxEngineFromSupabase } from './taxEngine';
 import { hydrateVendorPriceEngineSettingsFromSupabase } from './priceEngineStore';
 import { hydrateTransactionSettingsFromSupabase } from './transactionSettings/service';
 import { hydrateReportCenterFromSupabase } from './reportCenterStore';
+import { hydrateInvoicesFromSupabase } from './invoiceStore';
 
 let hydratedSessionUserId: string | null = null;
 
@@ -31,5 +32,6 @@ export async function hydrateStage6bModulesForUser(userId: string): Promise<void
     hydrateVendorPriceEngineSettingsFromSupabase(),
     hydrateTransactionSettingsFromSupabase(),
     hydrateReportCenterFromSupabase(),
+    hydrateInvoicesFromSupabase(),
   ]);
 }

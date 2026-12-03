@@ -9,6 +9,15 @@ import { getVendors } from "@/lib/vendorDataStore";
 import { getVendorProducts } from "@/lib/vendorStore";
 import { getEffectiveVendorTaxPct, getHsnCodes, getProductCategoryTaxMap } from "@/lib/taxEngine";
 import { generateVendorCreditPdf } from "@/lib/vendorCreditPdf";
+import {
+  applyVendorCreditAtomicInSupabase,
+  hasAuthenticatedSupabaseSession,
+  loadCreditNotesFromSupabase,
+  loadDebitNotesFromSupabase,
+  saveCreditNoteAtomicInSupabase,
+  saveDebitNoteAtomicInSupabase,
+  toUiVendorCreditStatus,
+} from "@/lib/financeApi";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -435,6 +444,61 @@ export default function VendorCreditsPage({ noteKind = "credit" }: { noteKind?: 
     localStorage.setItem(creditsKey, JSON.stringify(next));
   };
 
+  useEffect(() => {
+    let active = true;
+    const loadRemote = async () => {
+      if (!(await hasAuthenticatedSupabaseSession())) return;
+      try {
+        const rows = isDebit
+          ? await loadDebitNotesFromSupabase()
+          : await loadCreditNotesFromSupabase();
+        if (!active) return;
+        const vendorRows = rows.filter((r) => r.party_type === "vendor");
+        const mapped: VendorCreditEntry[] = vendorRows.map((r) => {
+          const items = (isDebit ? r.debit_note_items : r.credit_note_items) ?? [];
+          return {
+            id: r.id,
+            creditNoteNumber: (isDebit ? r.debit_note_number : r.credit_note_number) || r.id,
+            referenceNumber: r.source_document_number || "",
+            vendorName: r.party_name,
+            vendorAddress: "",
+            creditDate: toIndianDate(r.note_date),
+            status: toUiVendorCreditStatus(r.status),
+            notes: r.remarks || "",
+            items: items.length
+              ? items.map((it) => ({
+                  id: it.id,
+                  itemDetails: it.description,
+                  account: "Purchases",
+                  hsnSac: it.hsn_sac || "",
+                  quantity: Number(it.quantity) || 1,
+                  rate: Number(it.unit_price) || 0,
+                  discount: Number(it.discount ?? 0),
+                  taxPercent: Number(it.gst_rate) || 0,
+                }))
+              : [newItem("db-1")],
+            adjustment: Number(r.adjustment ?? 0),
+            associatedBillId: r.bill_id ?? undefined,
+            associatedBillNumber: r.source_document_number ?? undefined,
+          };
+        });
+        setCredits(mapped);
+      } catch (err) {
+        if (active) {
+          toast({
+            title: "Unable to load vendor credits",
+            description: err instanceof Error ? err.message : "Supabase error",
+            variant: "destructive",
+          });
+        }
+      }
+    };
+    void loadRemote();
+    return () => {
+      active = false;
+    };
+  }, [isDebit]);
+
   const persistPref = (next: CreditNumberPref) => {
     setPref(next);
     localStorage.setItem(prefKey, JSON.stringify(next));
@@ -459,7 +523,7 @@ export default function VendorCreditsPage({ noteKind = "credit" }: { noteKind?: 
     setF("items", next.length ? next : [newItem(`tmp-${Date.now()}`)]);
   };
 
-  const saveCredit = (status: CreditStatus) => {
+  const saveCredit = async (status: CreditStatus) => {
     if (
       !validateRequiredDocumentFields(
         [
@@ -476,6 +540,40 @@ export default function VendorCreditsPage({ noteKind = "credit" }: { noteKind?: 
     setSaving(true);
     try {
       const assocBill = bills.find((b) => b.id === form.associatedBillId);
+      const matchedVendor = vendors.find((v) => v.name.trim().toLowerCase() === form.vendorName.trim().toLowerCase());
+      const authed = await hasAuthenticatedSupabaseSession();
+
+      if (authed) {
+        const rpcPayload = {
+          noteNumber: form.creditNoteNumber,
+          partyType: "vendor" as const,
+          vendorId: matchedVendor?.id ?? null,
+          partyName: form.vendorName.trim(),
+          billId: assocBill?.id ?? null,
+          sourceDocumentNumber: assocBill?.billNumber || form.referenceNumber || null,
+          noteDate: toIsoDate(form.creditDate),
+          reason: docLabel,
+          adjustment: form.adjustment,
+          transactionClassification: isDebit ? "vendor_debit_note" : "vendor_credit_note",
+          status: status === "APPLIED" ? "Applied" : status === "OPEN" ? "Issued" : "Draft",
+          remarks: form.notes || null,
+          items: form.items.map((it) => ({
+            description: it.itemDetails,
+            hsn_sac: it.hsnSac || null,
+            quantity: it.quantity || 1,
+            unit_price: it.rate || 0,
+            discount: it.discount || 0,
+            gst_rate: it.taxPercent || 0,
+          })),
+        };
+        const saved = isDebit
+          ? await saveDebitNoteAtomicInSupabase(rpcPayload)
+          : await saveCreditNoteAtomicInSupabase(rpcPayload);
+        toast({ title: editingId ? `${docLabel} updated` : `${docLabel} saved` });
+        navigate(`${basePath}/${saved.id}`, { replace: true });
+        return;
+      }
+
       if (editingId) {
         const updated = credits.map((c) =>
           c.id === editingId
@@ -521,18 +619,63 @@ export default function VendorCreditsPage({ noteKind = "credit" }: { noteKind?: 
         toast({ title: status === "DRAFT" ? `${docLabel} saved as draft` : `${docLabel} created as open` });
         navigate(`${basePath}/${id}`, { replace: true });
       }
+    } catch (err) {
+      toast({
+        title: `Failed to save ${docLabel}`,
+        description: err instanceof Error ? err.message : "Supabase error",
+        variant: "destructive",
+      });
     } finally {
       setSaving(false);
     }
   };
 
-  const convertToOpen = () => {
+  const convertToOpen = async () => {
     if (!selectedCredit) return;
+    if (await hasAuthenticatedSupabaseSession()) {
+      try {
+        const rpcPayload = {
+          noteNumber: selectedCredit.creditNoteNumber,
+          partyType: "vendor" as const,
+          partyName: selectedCredit.vendorName,
+          billId: selectedCredit.associatedBillId ?? null,
+          sourceDocumentNumber: selectedCredit.associatedBillNumber || selectedCredit.referenceNumber || null,
+          noteDate: toIsoDate(selectedCredit.creditDate),
+          reason: docLabel,
+          adjustment: selectedCredit.adjustment,
+          transactionClassification: isDebit ? "vendor_debit_note" : "vendor_credit_note",
+          status: "Issued",
+          remarks: selectedCredit.notes || null,
+          items: selectedCredit.items.map((it) => ({
+            description: it.itemDetails,
+            hsn_sac: it.hsnSac || null,
+            quantity: it.quantity || 1,
+            unit_price: it.rate || 0,
+            discount: it.discount || 0,
+            gst_rate: it.taxPercent || 0,
+          })),
+        };
+        if (isDebit) {
+          await saveDebitNoteAtomicInSupabase(rpcPayload);
+        } else {
+          await saveCreditNoteAtomicInSupabase(rpcPayload);
+        }
+        setCredits((prev) => prev.map((c) => (c.id === selectedCredit.id ? { ...c, status: "OPEN" } : c)));
+        toast({ title: "Vendor credit converted to open" });
+      } catch (err) {
+        toast({
+          title: "Failed to update vendor credit status",
+          description: err instanceof Error ? err.message : "Supabase error",
+          variant: "destructive",
+        });
+      }
+      return;
+    }
     persist(credits.map((c) => c.id === selectedCredit.id ? { ...c, status: "OPEN" } : c));
     toast({ title: "Vendor credit converted to open" });
   };
 
-  const applyToBill = () => {
+  const applyToBill = async () => {
     if (!selectedCredit) return;
     if (selectedCredit.status === "APPLIED") {
       toast({ title: "This credit has already been applied", description: "It cannot be applied again." });
@@ -545,12 +688,33 @@ export default function VendorCreditsPage({ noteKind = "credit" }: { noteKind?: 
       });
       return;
     }
-    const storedBills = safeReadJson<Record<string, unknown>[]>(BILLS_KEY, []);
     const creditTotals = getCreditTotals(selectedCredit);
+    if (await hasAuthenticatedSupabaseSession()) {
+      const requestKey = `vc-apply:${selectedCredit.id}:${selectedCredit.associatedBillId}:${crypto.randomUUID()}`;
+      try {
+        await applyVendorCreditAtomicInSupabase({
+          creditNoteId: selectedCredit.id,
+          billId: selectedCredit.associatedBillId,
+          idempotencyKey: requestKey,
+        });
+        setCredits((prev) => prev.map((c) => (c.id === selectedCredit.id ? { ...c, status: "APPLIED" as CreditStatus } : c)));
+        toast({
+          title: "Vendor credit applied to bill",
+          description: `₹${creditTotals.total.toFixed(2)} credited against Bill #${selectedCredit.associatedBillNumber}`,
+        });
+      } catch (err) {
+        toast({
+          title: "Unable to apply vendor credit",
+          description: err instanceof Error ? err.message : "Supabase error",
+          variant: "destructive",
+        });
+      }
+      return;
+    }
+    const storedBills = safeReadJson<Record<string, unknown>[]>(BILLS_KEY, []);
     const updatedBills = storedBills.map((bill) => {
       if (String(bill.id) !== selectedCredit.associatedBillId) return bill;
       const newPaymentMade = toNumber(bill.paymentMade) + creditTotals.total;
-      // Compute bill's own total by summing its items
       const billItems: { quantity?: unknown; rate?: unknown; taxPercent?: unknown }[] =
         Array.isArray(bill.items) ? (bill.items as []) : [];
       const billGross = billItems.reduce((sum, it) => {
@@ -568,7 +732,6 @@ export default function VendorCreditsPage({ noteKind = "credit" }: { noteKind?: 
       };
     });
     localStorage.setItem(BILLS_KEY, JSON.stringify(updatedBills));
-    // Mark the credit as APPLIED
     persist(credits.map((c) => c.id === selectedCredit.id ? { ...c, status: "APPLIED" as CreditStatus } : c));
     toast({ title: "Vendor credit applied to bill", description: `₹${creditTotals.total.toFixed(2)} credited against Bill #${selectedCredit.associatedBillNumber}` });
   };

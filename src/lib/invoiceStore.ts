@@ -3,6 +3,8 @@ import type { ProductCommercialTerms } from './productCommercialTerms';
 import { isPhysicalOrHybridProduct } from './productTypeRules';
 import { supabase } from './supabase';
 import {
+  hasAuthenticatedSupabaseSession,
+  loadClientInvoicesFromSupabase,
   resolveAuthoritativeDocumentNumber,
   saveClientInvoiceAtomicInSupabase,
 } from './financeApi';
@@ -490,4 +492,16 @@ export function getInvoiceReminderAvailability(
     remainingDays,
     reason: `Reminder activates ${windowLabel} (available in ${remainingDays} day${remainingDays === 1 ? '' : 's'} on ${availableAt.toLocaleDateString('en-IN')}).`,
   };
+}
+
+export async function hydrateInvoicesFromSupabase(): Promise<StoredInvoice[]> {
+  if (!(await hasAuthenticatedSupabaseSession())) return [];
+  const rows = await loadClientInvoicesFromSupabase();
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(rows));
+    window.dispatchEvent(new Event('nidoInvoicesUpdated'));
+  } catch {
+    // ignore storage errors
+  }
+  return rows;
 }

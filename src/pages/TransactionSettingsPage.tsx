@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/contexts/PermissionsContext';
 import { BankDetailsTab } from '@/components/transaction-settings/BankDetailsTab';
 import { DigitalSignaturesTab } from '@/components/transaction-settings/DigitalSignaturesTab';
 import { EmailTemplatesTab } from '@/components/transaction-settings/EmailTemplatesTab';
@@ -18,13 +20,10 @@ import { TermsConditionsTab } from '@/components/transaction-settings/TermsCondi
 import { TransactionPdfPreviewModal } from '@/components/transaction-settings/TransactionPdfPreviewModal';
 import { createInitialTransactionSettingsState } from '@/lib/transactionSettings/mockData';
 import {
+  hydrateTransactionSettingsFromSupabase,
   loadTransactionSettings,
   saveTransactionSettings,
 } from '@/lib/transactionSettings/service';
-import {
-  loadPlatformSettingsFromSupabase,
-  savePlatformSettingToSupabase,
-} from '@/lib/settingsApi';
 import type { TransactionSettingsStoreState } from '@/lib/transactionSettings/types';
 
 type TabKey = 'terms' | 'bank' | 'signatures' | 'email';
@@ -37,23 +36,36 @@ const TABS: Array<{ id: TabKey; label: string; icon: typeof FileText }> = [
 ];
 
 export default function TransactionSettingsPage() {
-  const [activeTab, setActiveTab] = useState<TabKey>('terms');
+  const { authContext } = useAuth();
+  const { hasPermission, isSuperAdmin } = usePermissions();
+  const isSystemOwner = isSuperAdmin || Boolean(authContext?.role?.is_system_owner);
+  const canViewFinance = Boolean(isSystemOwner || hasPermission('finance', 'view'));
+  const canViewConfig = Boolean(isSystemOwner || hasPermission('configuration', 'view'));
+  const visibleTabs = TABS.filter((t) =>
+    t.id === 'bank' || t.id === 'signatures' ? canViewFinance : canViewConfig,
+  );
+  const defaultTab: TabKey = visibleTabs[0]?.id ?? 'terms';
+  const [activeTab, setActiveTab] = useState<TabKey>(defaultTab);
   const [store, setStore] = useState<TransactionSettingsStoreState>(() =>
     loadTransactionSettings(),
   );
 
   useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === activeTab) && visibleTabs[0]) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [activeTab, visibleTabs]);
+
+  useEffect(() => {
     let mounted = true;
     void (async () => {
       try {
-        const remote = await loadPlatformSettingsFromSupabase('transaction');
-        const saved = remote.transaction_settings_v1 as TransactionSettingsStoreState | undefined;
-        if (mounted && saved && typeof saved === 'object') {
-          saveTransactionSettings(saved);
-          setStore(saved);
+        await hydrateTransactionSettingsFromSupabase();
+        if (mounted) {
+          setStore(loadTransactionSettings());
         }
       } catch {
-        // Keep local cache fallback when Supabase platform_settings is unavailable.
+        // Keep local cache fallback when Supabase is unavailable.
       }
     })();
     return () => {
@@ -78,16 +90,6 @@ export default function TransactionSettingsPage() {
     setStore((prev) => {
       const next = updater(prev);
       saveTransactionSettings(next);
-      void savePlatformSettingToSupabase(
-        'transaction_settings_v1',
-        'transaction',
-        next,
-        'NIDO transaction templates, bank details, and signatures',
-      ).catch((err) => {
-        toast.error('Failed to sync transaction settings to Supabase', {
-          description: err instanceof Error ? err.message : 'Saved locally only.',
-        });
-      });
       return next;
     });
   };
@@ -148,9 +150,9 @@ export default function TransactionSettingsPage() {
           </div>
         </div>
 
-        {/* 4 Main Tabs */}
+        {/* Visible Permission-Scoped Tabs */}
         <div className="bg-white border border-slate-200 rounded-xl p-1.5 flex flex-wrap gap-1">
-          {TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
@@ -158,11 +160,10 @@ export default function TransactionSettingsPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex-1 min-w-[170px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${
-                  active
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
+                className={`flex-1 min-w-[170px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors ${active
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100'
+                  }`}
               >
                 <Icon size={16} />
                 {tab.label}
@@ -172,7 +173,7 @@ export default function TransactionSettingsPage() {
         </div>
 
         {/* Active Tab Content */}
-        {activeTab === 'terms' && (
+        {activeTab === 'terms' && canViewConfig && (
           <TermsConditionsTab
             defaultTermsHtml={store.defaultTermsHtml}
             documentTerms={store.documentTerms}
@@ -201,7 +202,7 @@ export default function TransactionSettingsPage() {
           />
         )}
 
-        {activeTab === 'bank' && (
+        {activeTab === 'bank' && canViewFinance && (
           <BankDetailsTab
             bankAccounts={store.bankAccounts}
             onSaveAccounts={(next) =>
@@ -220,7 +221,7 @@ export default function TransactionSettingsPage() {
           />
         )}
 
-        {activeTab === 'signatures' && (
+        {activeTab === 'signatures' && canViewFinance && (
           <DigitalSignaturesTab
             signatures={store.signatures}
             assignments={store.signatureAssignments}
@@ -245,7 +246,7 @@ export default function TransactionSettingsPage() {
           />
         )}
 
-        {activeTab === 'email' && (
+        {activeTab === 'email' && canViewConfig && (
           <EmailTemplatesTab
             templates={store.emailTemplates}
             branding={store.emailBranding}

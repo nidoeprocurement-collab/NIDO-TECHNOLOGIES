@@ -1141,6 +1141,7 @@ function AppRoutes() {
               <Route path="recurring-expenses" element={<RecurringExpensesPage />} />
               <Route path="purchase-orders" element={<PurchaseOrdersPage />} />
               <Route path="bills" element={<BillsPage />} />
+              <Route path="recurring-bills" element={<RecurringBillsPage />} />
               <Route path="payments-made" element={<PaymentsMadePage />} />
               <Route path="vendor-credits" element={<VendorCreditsPage key="vendor-credit" noteKind="credit" />} />
               <Route path="vendor-debit-notes" element={<VendorCreditsPage key="vendor-debit" noteKind="debit" />} />

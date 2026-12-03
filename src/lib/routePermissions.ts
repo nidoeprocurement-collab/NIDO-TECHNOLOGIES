@@ -61,6 +61,9 @@ export const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleKey: string }> = [
 
   { prefix: '/clients/:id/contracts', moduleKey: 'contracts' },
   { prefix: '/contracts', moduleKey: 'contracts' },
+  { prefix: '/integrations', moduleKey: 'configuration' },
+  { prefix: '/organizations', moduleKey: 'configuration' },
+  { prefix: '/archive', moduleKey: 'configuration' },
 
   { prefix: '/configuration/master-catalogue', moduleKey: 'master_catalogue' },
   { prefix: '/configuration/nido-users', moduleKey: 'users' },
@@ -85,6 +88,9 @@ export const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleKey: string }> = [
  * profile pages) — those are accessible to any authenticated NIDO user.
  */
 export function getModuleKeyForPath(pathname: string): string | null {
+  if (/^\/clients\/[^/]+\/contracts(\/|$)/.test(pathname)) {
+    return 'contracts';
+  }
   let best: { prefix: string; moduleKey: string } | null = null;
   for (const entry of ROUTE_MODULE_MAP) {
     if (pathname === entry.prefix || pathname.startsWith(entry.prefix + '/')) {

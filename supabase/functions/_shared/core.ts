@@ -409,14 +409,19 @@ export async function cleanupAuthUser(
 export async function writeAudit(
   admin: SupabaseClient,
   row: Record<string, unknown>,
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   try {
     const { error } = await admin.from('nido_provisioning_audit').insert(row);
     if (error) {
-      console.error('Provisioning audit write failed:', safeLogMessage(error));
+      const msg = safeLogMessage(error);
+      console.error('Provisioning audit write failed:', msg);
+      return { ok: false, error: msg };
     }
+    return { ok: true };
   } catch (auditErr) {
-    console.error('Provisioning audit write threw:', safeLogMessage(auditErr));
+    const msg = safeLogMessage(auditErr);
+    console.error('Provisioning audit write threw:', msg);
+    return { ok: false, error: msg };
   }
 }
 

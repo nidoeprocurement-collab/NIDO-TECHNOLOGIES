@@ -5,6 +5,8 @@ import { useMyOrders } from "@/contexts/MyOrdersContext";
 import { getPortalUsersByClient, type PortalUser } from "@/lib/portalUserStore";
 import { getClientCatalog } from "@/lib/clientCatalogStore";
 import { getServiceRequests } from "@/lib/serviceRequestsStore";
+import { loadClientInventoryFromSupabase } from "@/lib/inventoryTransactionsApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { isDigitalOnlyType } from "@/lib/productTypeRules";
 import {
   type ActivityCategory,
@@ -209,6 +211,20 @@ export default function ClientInventoryPage({ client }: Props) {
       setData(synced);
     };
     runSync();
+    if (isSupabaseUuid(client.id)) {
+      void loadClientInventoryFromSupabase(client.id)
+        .then((remoteItems) => {
+          if (remoteItems.length > 0) {
+            setData((prev) => ({
+              ...prev,
+              items: prev.items.length > 0 ? prev.items : (remoteItems as unknown as InventoryItemRecord[]),
+            }));
+          }
+        })
+        .catch(() => {
+          // Keep local synced inventory if offline/unavailable
+        });
+    }
     window.addEventListener("serviceRequestsUpdated", runSync);
     window.addEventListener("ordersUpdated", runSync);
     window.addEventListener("storage", runSync);

@@ -4,7 +4,7 @@ import { Plus, ArrowLeft, Trash2, Save, Paperclip, X, Loader2 } from 'lucide-rea
 import { getClients, type StoredClient } from '@/lib/clientStore';
 import { getCatalogProducts, type CatalogProduct } from '@/lib/catalogStore';
 import { getProductCategoryTaxMap } from '@/lib/taxEngine';
-import { saveQuote, getQuoteById, generateQuoteNumber, type StoredQuote, type QuoteLineItem, type SupportingDoc } from '@/lib/quoteStore';
+import { saveQuote, getQuoteById, allocateQuoteNumber, type StoredQuote, type QuoteLineItem, type SupportingDoc } from '@/lib/quoteStore';
 import { validateRequiredDocumentFields } from '@/lib/documentValidation';
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
@@ -53,13 +53,30 @@ export default function SalesQuoteFormPage() {
   const taxMap = useMemo(() => getProductCategoryTaxMap(), []);
 
   // ── Quote Information ────────────────────────────────────────────────────────
-  const [quoteNumber] = useState<string>(() => {
+  const [quoteNumber, setQuoteNumber] = useState<string>(() => {
     if (isEdit && id) {
       const existing = getQuoteById(id);
       return existing?.quoteNumber || id;
     }
-    return generateQuoteNumber();
+    return '';
   });
+  useEffect(() => {
+    if (isEdit && id) return;
+    let active = true;
+    void allocateQuoteNumber()
+      .then((num) => {
+        if (active) setQuoteNumber(num);
+      })
+      .catch((err) => {
+        if (active) {
+          setQuoteNumber('');
+          showToast(err instanceof Error ? err.message : 'Unable to allocate quote number.', 'error');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEdit, id]);
   const [quoteDate, setQuoteDate] = useState<string>(todayISO());
   const [validTill, setValidTill] = useState<string>(() => addDays(todayISO(), 7));
   const prevQuoteDate = useRef(quoteDate);

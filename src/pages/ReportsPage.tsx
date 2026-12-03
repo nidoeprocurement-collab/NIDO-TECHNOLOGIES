@@ -39,7 +39,7 @@ import {
   type StoredReportCenterSchedule,
 } from "@/lib/reportCenterStore";
 import { createReportExportAttachment, downloadReportExport } from "@/lib/reportExport";
-import { sendEmail } from "@/lib/emailUnavailable";
+import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { loadConfig } from "@/lib/configService";
 import { toast } from "@/hooks/use-toast";
 import { reportCenterDisplayColumn } from "@/lib/reportHeaderUtils";
@@ -487,24 +487,25 @@ export default function ReportsPage() {
         if (invalidAddress) throw new Error(`Invalid email address: ${invalidAddress}`);
         const attachment = await createReportExportAttachment(reportDraft.format, title, exportColumns, rows, { headerContext });
         const runKey = `reports-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const results = await Promise.allSettled(recipients.map((to) => sendEmail({
-          templateKey: "general_notification",
-          to,
-          variables: {
-            user_name: "there",
-            message: `The ${title} is attached. It includes ${rows.length} records for ${periodFor(reportDraft)}.`,
-          },
-          attachments: [attachment],
-          triggerModule: "reports",
-          sentBy: "reports",
-          dedupeKey: `${runKey}-${to.toLowerCase()}`,
-        })));
-        const failures = results.flatMap((result, index) => result.status === "rejected"
-          ? [`${recipients[index]}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`]
-          : []);
-        if (failures.length) {
-          const sentCount = recipients.length - failures.length;
-          throw new Error(`${sentCount} of ${recipients.length} emails sent. ${failures.join("; ")}`);
+        const summaryText = `The ${title} is ready. It includes ${rows.length} records for ${periodFor(reportDraft)}.`;
+        const dispatchResult = await dispatchPlatformEmail({
+          category: "scheduled_report_delivery",
+          to: recipients,
+          subject: `NIDO Report: ${title}`,
+          htmlBody: `<p>${summaryText}</p>`,
+          textBody: summaryText,
+          attachments: [
+            {
+              filename: attachment.filename,
+              content: attachment.content,
+              contentType: attachment.mimeType,
+            },
+          ],
+          dedupeKey: runKey,
+          referenceType: "report",
+        });
+        if (!dispatchResult.sent) {
+          throw new Error(dispatchResult.error || "Report email delivery was not accepted by the email provider.");
         }
       }
       status = "completed";

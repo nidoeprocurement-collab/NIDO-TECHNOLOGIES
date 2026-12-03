@@ -7,6 +7,8 @@ import {
   Clock, CheckCircle, Paperclip, Eye,
 } from "lucide-react";
 import { useOrderStatusConfig } from "@/lib/orderStatusStore";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { hydrateSupportTicketsFromSupabase } from "@/lib/supportTicketStore";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -393,19 +395,35 @@ export default function SupportTicketsPage() {
 
   // Real tickets from localStorage (prepended, newest first)
   const [realTickets, setRealTickets] = useState<Ticket[]>(() => loadRealTickets());
+  const [isSupabaseLive, setIsSupabaseLive] = useState(false);
 
   // Combined: real tickets first, then mock (deduplicated by id)
   const allTickets = useMemo(() => {
     const realIds = new Set(realTickets.map(t => t.id));
-    return [...realTickets, ...MOCK_TICKETS.filter(t => !realIds.has(t.id))];
-  }, [realTickets]);
+    return isSupabaseLive
+      ? realTickets
+      : [...realTickets, ...MOCK_TICKETS.filter(t => !realIds.has(t.id))];
+  }, [realTickets, isSupabaseLive]);
 
   // Reload whenever a ticket or child ticket is saved from another page
   useEffect(() => {
+    let active = true;
     const handler = () => setRealTickets(loadRealTickets());
+    void (async () => {
+      try {
+        if (await hasAuthenticatedSupabaseSession()) {
+          if (active) setIsSupabaseLive(true);
+          await hydrateSupportTicketsFromSupabase();
+          if (active) setRealTickets(loadRealTickets());
+        }
+      } catch {
+        // Keep local cache if offline
+      }
+    })();
     window.addEventListener("supportTicketsUpdated", handler);
     window.addEventListener("childTicketsUpdated", handler);
     return () => {
+      active = false;
       window.removeEventListener("supportTicketsUpdated", handler);
       window.removeEventListener("childTicketsUpdated", handler);
     };

@@ -25,7 +25,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { getAllPOs, getPODisplayStatus, type StoredPO, type POStatus } from "@/lib/purchaseOrderStore";
-import { loadPurchaseOrdersFromSupabase, migrateLocalPOsToSupabaseIfNeeded } from "@/lib/purchaseOrdersApi";
+import { loadPurchaseOrdersFromSupabase, migrateLocalPOsToSupabaseIfNeeded, savePOToSupabase } from "@/lib/purchaseOrdersApi";
+import { hasAuthenticatedSupabaseSession, resolveAuthoritativeDocumentNumber, saveVendorBillInSupabase } from "@/lib/financeApi";
+import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 import { getVendors } from "@/lib/vendorDataStore";
 import { getVendorProducts, type VendorProduct } from "@/lib/vendorStore";
 import { loadConfig } from "@/lib/configService";
@@ -326,6 +328,7 @@ export default function PurchaseOrdersPage() {
   const [showPdfView, setShowPdfView] = useState(true);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmConvert, setConfirmConvert] = useState(false);
+  const [grnModalOpen, setGrnModalOpen] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -468,6 +471,60 @@ export default function PurchaseOrdersPage() {
     }
     setSaving(true);
     try {
+      const syncManualPoToSupabase = async (order: PurchaseOrderEntry) => {
+        try {
+          if (!(await hasAuthenticatedSupabaseSession())) return;
+          const matchedVendor = vendors.find(
+            (v) => v.name.trim().toLowerCase() === order.vendorName.trim().toLowerCase(),
+          );
+          if (!matchedVendor?.id || !/^[0-9a-f-]{36}$/i.test(matchedVendor.id)) return;
+          const totals = getTotals(order);
+          const mappedStatus: POStatus =
+            order.status === "CANCELLED"
+              ? "Cancelled"
+              : order.status === "ISSUED"
+                ? "Confirmed"
+                : "Draft";
+          await savePOToSupabase({
+            poNumber: order.poNumber,
+            orderId: order.referenceNumber || order.poNumber,
+            vendorId: matchedVendor.id,
+            vendorName: order.vendorName,
+            vendorAddress: order.vendorAddress,
+            subOrderId: `${order.poNumber}-1`,
+            subOrderIds: order.items.map((_, idx) => `${order.poNumber}-${idx + 1}`),
+            item: order.items[0]?.itemName || "Manual PO Item",
+            qty: order.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0),
+            unitPrice: order.items[0]?.rate || 0,
+            subtotal: totals.subtotal,
+            sgstPct: order.includeInterStateGst ? 0 : 9,
+            cgstPct: order.includeInterStateGst ? 0 : 9,
+            sgstAmt: order.includeInterStateGst ? 0 : totals.tax / 2,
+            cgstAmt: order.includeInterStateGst ? 0 : totals.tax / 2,
+            grandTotal: totals.total,
+            paymentTerms: order.paymentTerms,
+            status: mappedStatus,
+            createdOn: order.date,
+            createdOnDisplay: order.date,
+            requestedDelivery: order.deliveryDate,
+            items: order.items.map((it, idx) => ({
+              subOrderId: `${order.poNumber}-${idx + 1}`,
+              item: it.itemName,
+              qty: Math.max(1, Number(it.quantity) || 1),
+              unitPrice: Math.max(0, Number(it.rate) || 0),
+              gstPct: Number(it.taxPercent) || 0,
+              hsnCode: it.hsnSac || undefined,
+              status: mappedStatus === "Cancelled" ? "Cancelled" : "Pending",
+            })),
+          } as StoredPO);
+        } catch (err) {
+          toast({
+            title: "PO saved locally, Supabase sync warning",
+            description: err instanceof Error ? err.message : "Unable to sync manual PO to Supabase.",
+          });
+        }
+      };
+
       if (editingId) {
         const updated = manualOrders.map((o) => {
           if (o.id !== editingId) return o;
@@ -502,13 +559,15 @@ export default function PurchaseOrdersPage() {
           }
         }
         persist(updated);
+        if (updatedOrder) await syncManualPoToSupabase(updatedOrder);
         toast({ title: send ? (updatedOrder?.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order updated and issued") : "Purchase order updated" });
         navigate(`/transactions/purchase/purchase-orders/${editingId}`, { replace: true });
       } else {
         const id = `po-${Date.now()}`;
+        const poNumber = await resolveAuthoritativeDocumentNumber("PO", nextPoNumber(manualOrders));
         const created: PurchaseOrderEntry = {
           id,
-          poNumber: nextPoNumber(manualOrders),
+          poNumber,
           referenceNumber: form.referenceNumber,
           vendorName: form.vendorName,
           vendorAddress: form.vendorAddress,
@@ -538,6 +597,7 @@ export default function PurchaseOrdersPage() {
           }
         }
         persist([created, ...manualOrders]);
+        await syncManualPoToSupabase(created);
         toast({ title: send ? (created.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order issued") : "Draft saved" });
         navigate(`/transactions/purchase/purchase-orders/${id}`, { replace: true });
       }
@@ -548,7 +608,7 @@ export default function PurchaseOrdersPage() {
     }
   };
 
-  const convertToBill = () => {
+  const convertToBill = async () => {
     if (!selectedManual) return;
     if (selectedManual.status === "CANCELLED") {
       toast({ title: "Cannot convert", description: "Cancelled POs cannot be converted to bills." });
@@ -566,23 +626,19 @@ export default function PurchaseOrdersPage() {
       navigate(`/transactions/purchase/bills/${already.id}`);
       return;
     }
-    const created = {
-      id: `bill-${Date.now()}`,
-      billNumber: nextBillNumber(existingBills),
-      orderNumber: selectedManual.poNumber,
-      sourcePurchaseOrderId: selectedManual.id,
-      referenceNumber: selectedManual.referenceNumber,
-      vendorName: selectedManual.vendorName,
-      vendorAddress: selectedManual.vendorAddress,
-      billDate: selectedManual.date,
-      dueDate: selectedManual.deliveryDate || selectedManual.date,
-      paymentTerms: selectedManual.paymentTerms,
-      reverseCharge: false,
-      status: "OPEN",
-      notes: selectedManual.notes,
-      attachmentType: selectedManual.attachmentType,
-      paymentMade: 0,
-      items: selectedManual.items.map((item) => ({
+
+    const toIso = (d?: string) => {
+      if (!d) return new Date().toISOString().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}/.test(d)) return d.slice(0, 10);
+      const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      return m ? `${m[3]}-${m[2]}-${m[1]}` : new Date().toISOString().slice(0, 10);
+    };
+
+    setSaving(true);
+    try {
+      const authenticated = await hasAuthenticatedSupabaseSession();
+      const billNo = await resolveAuthoritativeDocumentNumber("BILL", () => nextBillNumber(existingBills));
+      const billItems = selectedManual.items.map((item) => ({
         id: `bill-item-${item.id}`,
         itemDetails: `${item.itemName}${item.description ? `\n${item.description}` : ""}`,
         account: item.account,
@@ -591,14 +647,97 @@ export default function PurchaseOrdersPage() {
         discount: selectedManual.discountPercent,
         taxPercent: item.taxPercent / 2,
         customerName: "",
-      })),
-      tdsType: "TDS",
-      adjustment: selectedManual.adjustment,
-    };
-    localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify([created, ...existingBills]));
-    persist(manualOrders.map((o) => o.id === selectedManual.id ? { ...o, billedStatus: "BILLED" as const } : o));
-    toast({ title: "Converted to bill" });
-    navigate(`/transactions/purchase/bills/${created.id}`);
+      }));
+
+      const subtotal = selectedManual.items.reduce(
+        (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.rate) || 0),
+        0,
+      );
+      const totalDiscount = (subtotal * (Number(selectedManual.discountPercent) || 0)) / 100;
+      const taxableAmount = Math.max(0, subtotal - totalDiscount);
+      const totalTax = selectedManual.items.reduce((sum, item) => {
+        const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
+        const lineAfterDisc = lineSub * (1 - (Number(selectedManual.discountPercent) || 0) / 100);
+        return sum + (lineAfterDisc * (Number(item.taxPercent) || 0)) / 100;
+      }, 0);
+      const grandTotal = Math.round((taxableAmount + totalTax + (Number(selectedManual.adjustment) || 0)) * 100) / 100;
+
+      let billId = `bill-${Date.now()}`;
+      if (authenticated) {
+        const saved = await saveVendorBillInSupabase(
+          {
+            bill_number: billNo,
+            vendor_id: selectedManual.vendorId,
+            vendor_name: selectedManual.vendorName,
+            vendor_invoice_number: selectedManual.referenceNumber || undefined,
+            po_number: selectedManual.poNumber,
+            purchase_order_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedManual.id)
+              ? selectedManual.id
+              : undefined,
+            bill_date: toIso(selectedManual.date),
+            due_date: toIso(selectedManual.deliveryDate || selectedManual.date),
+            payment_terms: selectedManual.paymentTerms,
+            notes: selectedManual.notes,
+            status: "Pending Approval",
+            subtotal: Math.round(subtotal * 100) / 100,
+            total_discount: Math.round(totalDiscount * 100) / 100,
+            taxable_amount: Math.round(taxableAmount * 100) / 100,
+            total_tax: Math.round(totalTax * 100) / 100,
+            additional_charges: Number(selectedManual.adjustment) || 0,
+            grand_total: grandTotal,
+          },
+          selectedManual.items.map((item) => {
+            const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
+            const lineDisc = (lineSub * (Number(selectedManual.discountPercent) || 0)) / 100;
+            const lineTax = ((lineSub - lineDisc) * (Number(item.taxPercent) || 0)) / 100;
+            return {
+              description: `${item.itemName}${item.description ? ` — ${item.description}` : ""}`,
+              hsn_sac: item.hsnSac || null,
+              quantity: Number(item.quantity) || 0,
+              unit_price: Number(item.rate) || 0,
+              discount: Math.round(lineDisc * 100) / 100,
+              gst_rate: Number(item.taxPercent) || 0,
+              tax_amount: Math.round(lineTax * 100) / 100,
+              total_amount: Math.round((lineSub - lineDisc + lineTax) * 100) / 100,
+            };
+          }),
+        );
+        billId = saved.id;
+      }
+
+      const created = {
+        id: billId,
+        billNumber: billNo,
+        orderNumber: selectedManual.poNumber,
+        sourcePurchaseOrderId: selectedManual.id,
+        referenceNumber: selectedManual.referenceNumber,
+        vendorName: selectedManual.vendorName,
+        vendorAddress: selectedManual.vendorAddress,
+        billDate: selectedManual.date,
+        dueDate: selectedManual.deliveryDate || selectedManual.date,
+        paymentTerms: selectedManual.paymentTerms,
+        reverseCharge: false,
+        status: "OPEN",
+        notes: selectedManual.notes,
+        attachmentType: selectedManual.attachmentType,
+        paymentMade: 0,
+        items: billItems,
+        tdsType: "TDS",
+        adjustment: selectedManual.adjustment,
+      };
+      localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify([created, ...existingBills]));
+      persist(manualOrders.map((o) => o.id === selectedManual.id ? { ...o, billedStatus: "BILLED" as const } : o));
+      toast({ title: "Converted to bill", description: `Bill ${billNo} created with status Pending Approval.` });
+      navigate(`/transactions/purchase/bills/${created.id}`);
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to convert to bill",
+        description: error?.message || "Could not create vendor bill.",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const cancelOrder = () => {
@@ -977,6 +1116,16 @@ export default function PurchaseOrdersPage() {
                   <button onClick={backToList} className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 transition-colors mr-1">
                     <ArrowLeft size={15} /> Back
                   </button>
+                  {!["CANCELLED", "DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(selectedManual.status) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      onClick={() => setGrnModalOpen(true)}
+                    >
+                      Record GRN / Inspect
+                    </Button>
+                  )}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="outline" size="icon" className="h-8 w-8"><Ellipsis className="h-4 w-4" /></Button>
@@ -1000,6 +1149,26 @@ export default function PurchaseOrdersPage() {
           </Card>
 
           {/* "What's next" prompt */}
+          <GrnInspectionModal
+            open={grnModalOpen}
+            onOpenChange={setGrnModalOpen}
+            poNumber={selectedManual.poNumber}
+            vendorName={selectedManual.vendorName}
+            receivedBy={user?.name || user?.email || "Warehouse Team"}
+            lines={selectedManual.items.map((it, idx) => ({
+              subOrderId: `${selectedManual.poNumber}-${idx + 1}`,
+              itemName: it.itemName || `Item ${idx + 1}`,
+              orderedQty: Math.max(1, Number(it.quantity) || 1),
+            }))}
+            onSuccess={(grn) => {
+              const nextReceive = grn.status === "Received" ? "RECEIVED" : "PARTIALLY RECEIVED";
+              persist(
+                manualOrders.map((o) =>
+                  o.id === selectedManual.id ? { ...o, receiveStatus: nextReceive as PurchaseOrderEntry["receiveStatus"] } : o,
+                ),
+              );
+            }}
+          />
           {!["CANCELLED", "PENDING_APPROVAL", "REJECTED"].includes(selectedManual.status) && selectedManual.billedStatus === "YET TO BE BILLED" && (
             <div className="flex items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3.5">
               <p className="text-sm font-medium text-emerald-800">WHAT'S NEXT? Convert this to a bill to complete your purchase.</p>

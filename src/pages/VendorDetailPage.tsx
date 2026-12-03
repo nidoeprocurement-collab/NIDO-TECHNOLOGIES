@@ -164,12 +164,12 @@ function getRecentActivities(vendor: StoredVendor, purchaseOrders: StoredPO[], c
   if (activities.length) return activities;
   return vendor.onboardedDate
     ? [{
-        icon: <CheckCircle2 className="w-4 h-4 text-emerald-500" />,
-        text: "Vendor onboarded",
-        time: formatRelativeTime(vendor.onboardedDate),
-        color: "bg-emerald-50",
-        sortDate: parseDate(vendor.onboardedDate)?.getTime() || 0,
-      }]
+      icon: <CheckCircle2 className="w-4 h-4 text-emerald-500" />,
+      text: "Vendor onboarded",
+      time: formatRelativeTime(vendor.onboardedDate),
+      color: "bg-emerald-50",
+      sortDate: parseDate(vendor.onboardedDate)?.getTime() || 0,
+    }]
     : [];
 }
 
@@ -807,11 +807,10 @@ export default function VendorDetailPage() {
               <button
                 key={tab.key}
                 onClick={() => setActiveTab(tab.key)}
-                className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors flex-shrink-0 ${
-                  activeTab === tab.key
+                className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors flex-shrink-0 ${activeTab === tab.key
                     ? "border-blue-600 text-blue-600"
                     : "border-transparent text-gray-500 hover:text-gray-800 hover:border-gray-200"
-                }`}
+                  }`}
               >
                 <span className={activeTab === tab.key ? "text-blue-600" : "text-gray-400"}>{tab.icon}</span>
                 {tab.label}

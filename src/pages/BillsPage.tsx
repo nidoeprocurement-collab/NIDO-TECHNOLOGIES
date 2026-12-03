@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePageMeta } from "@/contexts/PageMetaContext";
 import { toast } from "@/hooks/use-toast";
@@ -39,13 +39,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  AlertCircle,
   ArrowLeft,
   Download,
   Ellipsis,
   FileText,
+  Loader2,
   Mail,
   Pencil,
   Plus,
+  RefreshCw,
   Save,
   Search,
   X,
@@ -527,78 +530,91 @@ export default function BillsPage() {
   const [search, setSearch] = useState("");
   const [pdfLoading, setPdfLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadingBills, setLoadingBills] = useState(false);
+  const [billsLoadError, setBillsLoadError] = useState<string | null>(null);
+
+  const loadBills = useCallback(async () => {
+    try {
+      if (!(await hasAuthenticatedSupabaseSession())) return;
+      setLoadingBills(true);
+      setBillsLoadError(null);
+      const rows = await loadVendorBillsFromSupabase();
+      const mapped: BillEntry[] = rows.map((row) => {
+        const rawStatus = String(row.status || "").toUpperCase();
+        const status: BillStatus =
+          rawStatus === "PAID"
+            ? "PAID"
+            : rawStatus === "DRAFT"
+              ? "DRAFT"
+              : "OPEN";
+        const rawMeta =
+          row.metadata && typeof row.metadata === "object"
+            ? (row.metadata as Record<string, unknown>)
+            : {};
+        const storedMatch =
+          rawMeta.three_way_match && typeof rawMeta.three_way_match === "object"
+            ? (rawMeta.three_way_match as ThreeWayMatchResult)
+            : null;
+        const dbItems = Array.isArray(row.vendor_bill_items) ? row.vendor_bill_items : [];
+        return {
+          id: row.id,
+          billNumber: row.bill_number,
+          orderNumber: row.po_number || "",
+          sourcePurchaseOrderId: row.purchase_order_id || row.po_number || undefined,
+          referenceNumber: row.vendor_invoice_number || row.internal_reference || "",
+          vendorName: row.vendor_name,
+          vendorAddress: "",
+          billDate: toIndianDate(row.bill_date),
+          dueDate: toIndianDate(row.due_date || row.bill_date),
+          paymentTerms: row.payment_terms || "Due on Receipt",
+          reverseCharge: false,
+          status,
+          notes: row.notes || "",
+          attachmentType: "Upload File",
+          paymentMade: Number(row.amount_paid) || 0,
+          items: dbItems.length
+            ? dbItems.map((it, idx) => ({
+                id: String(it.id ?? `${row.id}-item-${idx}`),
+                itemDetails: String(it.description ?? ""),
+                account: "",
+                hsnSac: String(it.hsn_sac ?? ""),
+                quantity: Number(it.quantity) || 0,
+                rate: Number(it.unit_price) || 0,
+                discount: Number(it.discount) || 0,
+                taxPercent: Number(it.gst_rate) || 0,
+                customerName: "",
+              }))
+            : [newItem(`item-${row.id}`)],
+          tdsType: "TDS",
+          adjustment: 0,
+          threeWayMatch: storedMatch,
+        };
+      });
+      setBills((current) => {
+        if (!mapped.length) {
+          const seedIds = new Set(defaultBills.map((d) => d.id));
+          return current.filter((c) => !seedIds.has(c.id));
+        }
+        const byBillNo = new Map(mapped.map((m) => [m.billNumber, m]));
+        const localOnly = current.filter((c) => !byBillNo.has(c.billNumber));
+        return [...mapped, ...localOnly];
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not load vendor bills from Supabase.";
+      setBillsLoadError(message);
+      toast({
+        variant: "destructive",
+        title: "Failed to load bills",
+        description: message,
+      });
+    } finally {
+      setLoadingBills(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        if (!(await hasAuthenticatedSupabaseSession())) return;
-        const rows = await loadVendorBillsFromSupabase();
-        if (!active || !rows.length) return;
-        const mapped: BillEntry[] = rows.map((row) => {
-          const rawStatus = String(row.status || "").toUpperCase();
-          const status: BillStatus =
-            rawStatus === "PAID"
-              ? "PAID"
-              : rawStatus === "DRAFT"
-                ? "DRAFT"
-                : "OPEN";
-          const rawMeta =
-            row.metadata && typeof row.metadata === "object"
-              ? (row.metadata as Record<string, unknown>)
-              : {};
-          const storedMatch =
-            rawMeta.three_way_match && typeof rawMeta.three_way_match === "object"
-              ? (rawMeta.three_way_match as ThreeWayMatchResult)
-              : null;
-          const dbItems = Array.isArray(row.vendor_bill_items) ? row.vendor_bill_items : [];
-          return {
-            id: row.id,
-            billNumber: row.bill_number,
-            orderNumber: row.po_number || "",
-            sourcePurchaseOrderId: row.purchase_order_id || row.po_number || undefined,
-            referenceNumber: row.vendor_invoice_number || row.internal_reference || "",
-            vendorName: row.vendor_name,
-            vendorAddress: "",
-            billDate: toIndianDate(row.bill_date),
-            dueDate: toIndianDate(row.due_date || row.bill_date),
-            paymentTerms: row.payment_terms || "Due on Receipt",
-            reverseCharge: false,
-            status,
-            notes: row.notes || "",
-            attachmentType: "Upload File",
-            paymentMade: Number(row.amount_paid) || 0,
-            items: dbItems.length
-              ? dbItems.map((it, idx) => ({
-                  id: String(it.id ?? `${row.id}-item-${idx}`),
-                  itemDetails: String(it.description ?? ""),
-                  account: "",
-                  hsnSac: String(it.hsn_sac ?? ""),
-                  quantity: Number(it.quantity) || 0,
-                  rate: Number(it.unit_price) || 0,
-                  discount: Number(it.discount) || 0,
-                  taxPercent: Number(it.gst_rate) || 0,
-                  customerName: "",
-                }))
-              : [newItem(`item-${row.id}`)],
-            tdsType: "TDS",
-            adjustment: 0,
-            threeWayMatch: storedMatch,
-          };
-        });
-        setBills((current) => {
-          const byBillNo = new Map(mapped.map((m) => [m.billNumber, m]));
-          const localOnly = current.filter((c) => !byBillNo.has(c.billNumber));
-          return [...mapped, ...localOnly];
-        });
-      } catch {
-        // Keep local bills fallback when offline or unauthenticated
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
+    void loadBills();
+  }, [loadBills]);
 
   const handleMatchUpdated = (billId: string, result: ThreeWayMatchResult) => {
     setBills((current) => {
@@ -1572,6 +1588,30 @@ export default function BillsPage() {
             </div>
           </CardContent>
         </Card>
+
+        {loadingBills && (
+          <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-800">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Syncing vendor bills from server…</span>
+          </div>
+        )}
+
+        {billsLoadError && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>{billsLoadError}</span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 border-red-200 bg-white text-red-700 hover:bg-red-100"
+              onClick={() => void loadBills()}
+            >
+              <RefreshCw className="mr-1.5 h-3 w-3" /> Retry
+            </Button>
+          </div>
+        )}
 
         {/* Table */}
         <Card className="border-gray-200 shadow-sm">

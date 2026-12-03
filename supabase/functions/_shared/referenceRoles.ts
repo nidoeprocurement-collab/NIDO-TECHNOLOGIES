@@ -1704,7 +1704,19 @@ export const REFERENCE_ROLES: ReferenceRoleDefinition[] = [
     "name": "Support Analyst",
     "department": "Support",
     "description": "Handles customer/application support tickets",
-    "permissions": {}
+    "permissions": {
+      "dashboard": {
+        "view": true
+      },
+      "support": {
+        "view": true,
+        "create": true,
+        "edit": true
+      },
+      "clients": {
+        "view": true
+      }
+    }
   },
   {
     "name": "Finance Head",

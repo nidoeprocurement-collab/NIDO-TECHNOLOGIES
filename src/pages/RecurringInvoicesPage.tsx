@@ -28,7 +28,7 @@ import {
 import {
   getInvoices,
   saveInvoice,
-  generateInvoiceNumber,
+  allocateInvoiceNumber,
   type StoredInvoice,
 } from "@/lib/invoiceStore";
 import { getClients, type StoredClient } from "@/lib/clientStore";
@@ -628,7 +628,7 @@ export default function RecurringInvoicesPage() {
     navigate(`/sales/recurring-invoices/${selected.id}/edit`);
   };
 
-  const handleCreateChildInvoice = () => {
+  const handleCreateChildInvoice = async () => {
     if (!selected) return;
 
     const activeItems = (selected.items && selected.items.length > 0) ? selected.items : [{ ...selected.item, id: "tmp" }];
@@ -636,7 +636,13 @@ export default function RecurringInvoicesPage() {
     const grandTotal = Math.round(ct.total * 100) / 100;
 
     const now = new Date().toISOString();
-    const invNumber = generateInvoiceNumber();
+    let invNumber: string;
+    try {
+      invNumber = await allocateInvoiceNumber(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to allocate invoice number.");
+      return;
+    }
     const invId = `rinv-${Date.now()}`;
 
     const newInvoice: StoredInvoice = {

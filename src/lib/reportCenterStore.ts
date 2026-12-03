@@ -170,6 +170,22 @@ export function saveReportCenterSchedule(
     updatedAt: now,
   };
   writeList(SCHEDULES_KEY, [saved, ...current.filter((record) => record.id !== saved.id)]);
+  syncScheduleToSupabase(saved, existing?.updatedAt);
+  return saved;
+}
+
+export function toIsoNextRunAt(value?: string | null): string | null {
+  if (!value || !value.trim()) return null;
+  const trimmed = value.trim();
+  const istMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?\s*IST$/i);
+  if (istMatch) {
+    return `${istMatch[1]}T${istMatch[2]}:${istMatch[3] ?? "00"}+05:30`;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+}
+
+function syncScheduleToSupabase(saved: StoredReportCenterSchedule, expectedUpdatedAt?: string): void {
   runBackgroundSupabaseSync("saved report schedule", async () => {
     const { data } = await supabase.auth.getSession();
     const uid = data?.session?.user?.id;
@@ -186,13 +202,12 @@ export function saveReportCenterSchedule(
       filters: { dateRange: saved.dateRange, entityIds: saved.entityIds, allEntities: saved.allEntities },
       is_scheduled: true,
       frequency: (saved.frequency === "Daily" || saved.frequency === "Weekly" || saved.frequency === "Monthly") ? saved.frequency : "Weekly",
-      schedule_status: saved.status === "Paused" ? "Paused" : "Active",
-      next_run_at: saved.nextRun || null,
+      schedule_status: String(saved.status).toLowerCase() === "paused" ? "Paused" : "Active",
+      next_run_at: toIsoNextRunAt(saved.nextRun),
       recipients: saved.recipients,
-      expected_updated_at: existing?.updatedAt,
+      expected_updated_at: expectedUpdatedAt,
     });
   });
-  return saved;
 }
 
 export function updateReportCenterSchedule(
@@ -204,6 +219,7 @@ export function updateReportCenterSchedule(
   if (!existing) return undefined;
   const updated = { ...existing, ...updates, updatedAt: new Date().toISOString() };
   writeList(SCHEDULES_KEY, current.map((record) => record.id === id ? updated : record));
+  syncScheduleToSupabase(updated, existing.updatedAt);
   return updated;
 }
 

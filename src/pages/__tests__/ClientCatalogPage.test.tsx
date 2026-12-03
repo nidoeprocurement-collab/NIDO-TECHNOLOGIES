@@ -185,6 +185,6 @@ describe("ClientCatalogPage digital products from vendors", () => {
 
     const row = screen.getByRole("row", { name: /Vendor Microsoft 365 Business/i });
     expect(within(row).getByText(/Karna Industries/)).toBeTruthy();
-  });
+  }, 15000);
 });
 

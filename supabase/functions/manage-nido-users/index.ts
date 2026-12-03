@@ -15,6 +15,35 @@ import {
   safeLogMessage,
   writeAudit,
 } from '../_shared/core.ts';
+import {
+  checkSelfRoleChangeGuard,
+  checkSuspendUsersCapability,
+} from './authGuards.ts';
+import {
+  executeAtomicNidoUserMutation,
+  type AtomicNidoUserOperation,
+  type AtomicRpcClient,
+} from './atomicUserMutation.ts';
+
+async function runAtomicUserMutation(
+  admin: ReturnType<typeof createAdminClient>,
+  params: {
+    operation: AtomicNidoUserOperation;
+    userId: string;
+    actorAuthUserId: string;
+    payload?: Record<string, unknown>;
+    requestId: string | null;
+  },
+): Promise<{ user: Record<string, unknown>; auditId: string }> {
+  const res = await executeAtomicNidoUserMutation(
+    admin as unknown as AtomicRpcClient,
+    params,
+  );
+  if (!res.ok || !res.user || !res.auditId) {
+    throw new HttpError(res.status, res.message, res.reason);
+  }
+  return { user: res.user, auditId: res.auditId };
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -39,6 +68,7 @@ Deno.serve(async (req) => {
   let actorId: string | null = null;
   let actionName = 'unknown';
   let targetAuthUserId: string | null = null;
+  let targetEmail: string | null = null;
   const requestId = req.headers.get('x-request-id');
 
   try {
@@ -115,6 +145,7 @@ Deno.serve(async (req) => {
     }
 
     targetAuthUserId = targetUser.auth_user_id ?? null;
+    targetEmail = targetUser.email ?? null;
     const targetRoleObj = Array.isArray(targetUser.nido_roles)
       ? targetUser.nido_roles[0]
       : targetUser.nido_roles;
@@ -137,6 +168,15 @@ Deno.serve(async (req) => {
       const roleId = body.role_id ? assertUuid(body.role_id, 'role_id') : targetUser.role_id;
 
       if (roleId !== targetUser.role_id) {
+        const selfRoleGuard = checkSelfRoleChangeGuard(
+          actorId,
+          targetUser.auth_user_id,
+          targetUser.role_id,
+          roleId,
+        );
+        if (!selfRoleGuard.allowed) {
+          throw new HttpError(selfRoleGuard.status, selfRoleGuard.message, selfRoleGuard.reason);
+        }
         requireInternalPermission(context, 'users', 'manage');
         const { data: nextRole, error: roleErr } = await admin
           .from('nido_roles')
@@ -154,49 +194,34 @@ Deno.serve(async (req) => {
         }
       }
 
-      const { data: updated, error: updateErr } = await admin
-        .from('nido_users')
-        .update({
+      const atomic = await runAtomicUserMutation(admin, {
+        operation: 'update_user',
+        userId,
+        actorAuthUserId: actorId,
+        payload: {
           name,
           department,
           designation,
           job_title: jobTitle,
           phone,
           role_id: roleId,
-          updated_by: actorId,
-        })
-        .eq('id', userId)
-        .select('id,auth_user_id,employee_id,name,email,phone,role_id,department,designation,job_title,status,last_login_at,updated_at')
-        .single();
-
-      if (updateErr) {
-        throw new HttpError(
-          500,
-          'Unable to update internal user',
-          'user_update_failed',
-          updateErr.message,
-        );
-      }
-
-      await writeAudit(admin, {
-        actorAuthUserId: actorId,
-        targetAuthUserId,
-        targetEmail: targetUser.email,
-        action: 'nido_users.update',
-        targetTable: 'nido_users',
-        targetId: userId,
-        metadata: {
-          previous_role_id: targetUser.role_id,
-          next_role_id: roleId,
         },
         requestId,
       });
 
-      return json(req, { success: true, action: actionName, user: updated });
+      return json(req, {
+        success: true,
+        action: actionName,
+        user: atomic.user,
+        audit_id: atomic.auditId,
+      });
     }
 
     if (actionName === 'set_status') {
-      requireInternalPermission(context, 'users', 'manage');
+      const capGuard = await checkSuspendUsersCapability(admin, context);
+      if (!capGuard.allowed) {
+        throw new HttpError(capGuard.status, capGuard.message, capGuard.reason);
+      }
       const nextStatus = requireString(body.status, 'status', 32);
       if (!ALLOWED_STATUSES.has(nextStatus)) {
         throw new HttpError(
@@ -213,78 +238,46 @@ Deno.serve(async (req) => {
         );
       }
 
-      const { data: updated, error: statusErr } = await admin
-        .from('nido_users')
-        .update({
-          status: nextStatus,
-          deactivated_at: nextStatus === 'Inactive' ? new Date().toISOString() : null,
-          updated_by: actorId,
-        })
-        .eq('id', userId)
-        .select('id,status,deactivated_at,updated_at')
-        .single();
-
-      if (statusErr) {
-        throw new HttpError(
-          500,
-          'Unable to update user status',
-          'user_status_update_failed',
-          statusErr.message,
-        );
-      }
-
-      await writeAudit(admin, {
+      const atomic = await runAtomicUserMutation(admin, {
+        operation: 'set_status',
+        userId,
         actorAuthUserId: actorId,
-        targetAuthUserId,
-        targetEmail: targetUser.email,
-        action: 'nido_users.set_status',
-        targetTable: 'nido_users',
-        targetId: userId,
-        metadata: { previous_status: targetUser.status, next_status: nextStatus },
+        payload: { status: nextStatus },
         requestId,
       });
 
-      return json(req, { success: true, action: actionName, user: updated });
+      return json(req, {
+        success: true,
+        action: actionName,
+        user: atomic.user,
+        audit_id: atomic.auditId,
+      });
     }
 
     if (actionName === 'unlock_user') {
       requireInternalPermission(context, 'users', 'manage');
 
-      const { data: updated, error: unlockErr } = await admin
-        .from('nido_users')
-        .update({
-          status: 'Active',
-          updated_by: actorId,
-        })
-        .eq('id', userId)
-        .select('id,status,updated_at')
-        .single();
-
-      if (unlockErr) {
-        throw new HttpError(
-          500,
-          'Unable to unlock user',
-          'user_unlock_failed',
-          unlockErr.message,
-        );
-      }
-
-      await writeAudit(admin, {
+      const atomic = await runAtomicUserMutation(admin, {
+        operation: 'unlock_user',
+        userId,
         actorAuthUserId: actorId,
-        targetAuthUserId,
-        targetEmail: targetUser.email,
-        action: 'nido_users.unlock',
-        targetTable: 'nido_users',
-        targetId: userId,
-        metadata: { previous_status: targetUser.status },
+        payload: {},
         requestId,
       });
 
-      return json(req, { success: true, action: actionName, user: updated });
+      return json(req, {
+        success: true,
+        action: actionName,
+        user: atomic.user,
+        audit_id: atomic.auditId,
+      });
     }
 
     if (actionName === 'deactivate_user') {
-      requireInternalPermission(context, 'users', 'delete');
+      const capGuard = await checkSuspendUsersCapability(admin, context);
+      if (!capGuard.allowed) {
+        throw new HttpError(capGuard.status, capGuard.message, capGuard.reason);
+      }
       if (targetUser.auth_user_id === actorId) {
         throw new HttpError(
           409,
@@ -293,39 +286,21 @@ Deno.serve(async (req) => {
         );
       }
 
-      // Safe deactivation preserves audit and foreign-key integrity
-      const { data: updated, error: deactErr } = await admin
-        .from('nido_users')
-        .update({
-          status: 'Inactive',
-          deactivated_at: new Date().toISOString(),
-          updated_by: actorId,
-        })
-        .eq('id', userId)
-        .select('id,status,deactivated_at')
-        .single();
-
-      if (deactErr) {
-        throw new HttpError(
-          500,
-          'Unable to deactivate user',
-          'user_deactivate_failed',
-          deactErr.message,
-        );
-      }
-
-      await writeAudit(admin, {
+      // Safe deactivation preserves audit and foreign-key integrity atomically
+      const atomic = await runAtomicUserMutation(admin, {
+        operation: 'deactivate_user',
+        userId,
         actorAuthUserId: actorId,
-        targetAuthUserId,
-        targetEmail: targetUser.email,
-        action: 'nido_users.deactivate',
-        targetTable: 'nido_users',
-        targetId: userId,
-        metadata: { previous_status: targetUser.status },
+        payload: {},
         requestId,
       });
 
-      return json(req, { success: true, action: actionName, user: updated });
+      return json(req, {
+        success: true,
+        action: actionName,
+        user: atomic.user,
+        audit_id: atomic.auditId,
+      });
     }
 
     throw new HttpError(400, `Unsupported action: ${actionName}`, 'unsupported_action');
@@ -335,6 +310,7 @@ Deno.serve(async (req) => {
       await writeAudit(admin, {
         actor_auth_user_id: actorId,
         target_auth_user_id: targetAuthUserId,
+        target_email: targetEmail,
         target_scope: 'nido_internal',
         event_type: `nido_users.${actionName}.failed`,
         outcome: 'failure',

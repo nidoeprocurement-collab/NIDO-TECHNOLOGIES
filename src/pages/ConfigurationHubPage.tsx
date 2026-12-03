@@ -15,6 +15,8 @@ import {
   UserCheck,
   Receipt,
   ShieldCheck,
+  Building2,
+  MapPin,
 } from "lucide-react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 
@@ -115,6 +117,24 @@ const menuItems = [
     description: "Provisioning Security — OTP delivery, validity & verification preferences",
     icon: ShieldCheck,
     href: "/configuration/security-settings",
+  },
+  {
+    title: "Organizations",
+    description: "Manage NIDO operating entities and client organization separation",
+    icon: Building2,
+    href: "/organizations",
+  },
+  {
+    title: "Locations",
+    description: "Manage organization-scoped offices and branches",
+    icon: MapPin,
+    href: "/configuration/locations",
+  },
+  {
+    title: "Departments",
+    description: "Manage departments, location mappings, and department heads",
+    icon: Users,
+    href: "/departments",
   },
 ];
 

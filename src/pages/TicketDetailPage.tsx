@@ -9,6 +9,14 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { WorkflowCheckpoint } from "@/components/workflow/WorkflowCheckpoint";
 import { getTicketAllowedTransitions, getTicketNextAction } from "@/lib/ticketWorkflow";
+import { getUsers } from "@/lib/nidoUsersStore";
+import { toast } from "sonner";
+import {
+  fetchTicketByNumberOrIdFromSupabase,
+  fetchTicketMessagesFromSupabase,
+  postTicketMessageToSupabase,
+  updateTicketMetadataInSupabase,
+} from "@/lib/stage6sTicketApi";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -59,9 +67,9 @@ interface TicketData {
 
 function priorityToSLA(priority: string): { response: number; resolution: number } {
   const p = priority.toLowerCase();
-  if (p === "high" || p === "critical") return { response: 4,  resolution: 12 };
-  if (p === "medium")                   return { response: 8,  resolution: 24 };
-  return                                       { response: 24, resolution: 48 };
+  if (p === "high" || p === "critical") return { response: 4, resolution: 12 };
+  if (p === "medium") return { response: 8, resolution: 24 };
+  return { response: 24, resolution: 48 };
 }
 
 function fmtDate(iso: string): string {
@@ -87,42 +95,56 @@ function saveStoredTickets(tickets: StoredTicketRaw[]) {
   try {
     localStorage.setItem("nido_support_tickets_v1", JSON.stringify(tickets));
     window.dispatchEvent(new CustomEvent("supportTicketsUpdated"));
-  } catch {}
+  } catch { }
 }
 
 // ─── Mock Conversations per ticket ──────────────────────────────────────────
 
 const MOCK_CONVERSATIONS: Record<string, ConversationEntry[]> = {
   "TKT-2026-00077": [
-    { id: "c1", kind: "message", author: "Vikram Sharma", role: "Client",
+    {
+      id: "c1", kind: "message", author: "Vikram Sharma", role: "Client",
       time: "31 Jul 2026, 03:45 PM",
       text: "We need more 20L water cans for our Bangalore office pantry. Current stock will last only for 2 days.",
-      attachment: { name: "water-can-request.xlsx", size: "24 KB" } },
-    { id: "c2", kind: "message", author: "Arjun Kumar", role: "Account Manager",
+      attachment: { name: "water-can-request.xlsx", size: "24 KB" }
+    },
+    {
+      id: "c2", kind: "message", author: "Arjun Kumar", role: "Account Manager",
       time: "31 Jul 2026, 04:10 PM",
       text: "Hi Vikram,\n\nThanks for reaching out. We will arrange the required water cans for your Bangalore office.\nCreating a request with the account management team to process this.\n\nRegards,\nArjun Kumar",
-      note: "Client needs 20L Water Cans. Creating child ticket for Account Management team to process the request.\n– Arjun Kumar" },
-    { id: "c3", kind: "system", author: "System", role: "system",
+      note: "Client needs 20L Water Cans. Creating child ticket for Account Management team to process the request.\n– Arjun Kumar"
+    },
+    {
+      id: "c3", kind: "system", author: "System", role: "system",
       time: "31 Jul 2026, 04:12 PM",
-      text: "Child Ticket TKT-2026-00077-1 has been created and assigned to Account Management team." },
+      text: "Child Ticket TKT-2026-00077-1 has been created and assigned to Account Management team."
+    },
   ],
   "TKT-2026-00078": [
-    { id: "c1", kind: "message", author: "Priya Nair", role: "Client",
+    {
+      id: "c1", kind: "message", author: "Priya Nair", role: "Client",
       time: "01 Aug 2026, 09:12 AM",
-      text: "The printer on Office Floor 2 has stopped working since morning. Multiple employees are affected and we need it fixed urgently." },
+      text: "The printer on Office Floor 2 has stopped working since morning. Multiple employees are affected and we need it fixed urgently."
+    },
   ],
   "TKT-2026-00076": [
-    { id: "c1", kind: "message", author: "Ravi Menon", role: "Client",
+    {
+      id: "c1", kind: "message", author: "Ravi Menon", role: "Client",
       time: "31 Jul 2026, 11:05 AM",
-      text: "Our monthly pantry items for August have not been delivered yet. The order was placed 10 days ago. Please check and arrange for immediate delivery." },
+      text: "Our monthly pantry items for August have not been delivered yet. The order was placed 10 days ago. Please check and arrange for immediate delivery."
+    },
   ],
   "TKT-2026-00075": [
-    { id: "c1", kind: "message", author: "Meena Pillai", role: "Client",
+    {
+      id: "c1", kind: "message", author: "Meena Pillai", role: "Client",
       time: "31 Jul 2026, 09:30 AM",
-      text: "We have 5 new employees joining next week and need ID cards ready by Monday. Please process this at the earliest." },
-    { id: "c2", kind: "message", author: "Admin", role: "Account Manager",
+      text: "We have 5 new employees joining next week and need ID cards ready by Monday. Please process this at the earliest."
+    },
+    {
+      id: "c2", kind: "message", author: "Admin", role: "Account Manager",
       time: "31 Jul 2026, 10:15 AM",
-      text: "Hi Meena, we have received your request. The ID card issuance requires sign-off from HR. We are awaiting their confirmation before proceeding." },
+      text: "Hi Meena, we have received your request. The ID card issuance requires sign-off from HR. We are awaiting their confirmation before proceeding."
+    },
   ],
 };
 
@@ -183,11 +205,11 @@ const MOCK_TICKET_MAP: Record<string, Partial<TicketData>> = {
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
-    "Open":        "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
+    "Open": "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
     "In Progress": "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400",
-    "On Hold":     "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400",
-    "Resolved":    "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-    "Closed":      "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
+    "On Hold": "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400",
+    "Resolved": "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
+    "Closed": "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
   };
   return (
     <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-semibold ${map[status] ?? "bg-muted text-muted-foreground"}`}>
@@ -198,9 +220,9 @@ function StatusBadge({ status }: { status: string }) {
 
 function PriorityBadge({ priority }: { priority: string }) {
   const map: Record<string, string> = {
-    High:     "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-    Medium:   "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400",
-    Low:      "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
+    High: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
+    Medium: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400",
+    Low: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
     Critical: "bg-red-200 text-red-800",
   };
   const p = priority.charAt(0).toUpperCase() + priority.slice(1).toLowerCase();
@@ -239,7 +261,7 @@ function SLABar({ elapsedMins, targetHrs, label }: { elapsedMins: number; target
   const pct = Math.min(100, Math.round((elapsedMins / targetMins) * 100));
   const remaining = Math.max(0, targetMins - elapsedMins);
   const days = Math.floor(remaining / (24 * 60));
-  const hrs  = Math.floor((remaining % (24 * 60)) / 60);
+  const hrs = Math.floor((remaining % (24 * 60)) / 60);
   const mins = remaining % 60;
   let timeStr = "";
   if (days > 0) timeStr += `${days}d `;
@@ -271,18 +293,28 @@ function SLABar({ elapsedMins, targetHrs, label }: { elapsedMins: number; target
 
 // ─── CC Users component ───────────────────────────────────────────────────────
 
-const SAMPLE_USERS = [
-  "Neha Singh", "Rohit Mehta", "Priya Nair", "Arjun Kumar",
-  "Meena Pillai", "Ravi Menon", "Sanjay Gupta", "Anita Reddy",
-];
-
-function CCUsers() {
-  const [query, setQuery]   = useState("");
-  const [added, setAdded]   = useState<string[]>(["Neha Singh", "Rohit Mehta"]);
+function CCUsers({
+  value,
+  onChange,
+  disabled = false,
+}: {
+  value: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+}) {
+  const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
 
+  const availableUsers = useMemo(() => {
+    const internal = getUsers()
+      .filter((u) => u.status !== "Inactive")
+      .map((u) => u.name)
+      .filter(Boolean);
+    return Array.from(new Set(internal));
+  }, []);
+
   const suggestions = query.length > 0
-    ? SAMPLE_USERS.filter(u => u.toLowerCase().includes(query.toLowerCase()) && !added.includes(u))
+    ? availableUsers.filter((u) => u.toLowerCase().includes(query.toLowerCase()) && !value.includes(u))
     : [];
 
   return (
@@ -296,18 +328,19 @@ function CCUsers() {
           <Search size={13} className="text-muted-foreground flex-shrink-0" />
           <input
             type="text"
-            placeholder="Search users..."
+            placeholder={disabled ? "Internal staff only" : "Search authorized users..."}
+            disabled={disabled}
             value={query}
             onChange={e => setQuery(e.target.value)}
             onFocus={() => setFocused(true)}
             onBlur={() => setTimeout(() => setFocused(false), 150)}
-            className="flex-1 text-xs bg-transparent outline-none text-foreground placeholder:text-muted-foreground"
+            className="flex-1 text-xs bg-transparent outline-none text-foreground placeholder:text-muted-foreground disabled:opacity-50"
           />
         </div>
-        {focused && suggestions.length > 0 && (
+        {!disabled && focused && suggestions.length > 0 && (
           <div className="absolute top-full left-0 right-0 mt-1 bg-card border border-border rounded-lg shadow-lg z-10 py-1">
             {suggestions.map(u => (
-              <button key={u} onMouseDown={() => { setAdded(a => [...a, u]); setQuery(""); }}
+              <button key={u} onMouseDown={() => { onChange([...value, u]); setQuery(""); }}
                 className="w-full text-left px-3 py-2 text-xs hover:bg-muted/60 text-foreground">
                 {u}
               </button>
@@ -315,14 +348,16 @@ function CCUsers() {
           </div>
         )}
       </div>
-      {added.length > 0 && (
+      {value.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2">
-          {added.map(u => (
+          {value.map(u => (
             <span key={u} className="flex items-center gap-1 px-2 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 rounded-full text-xs font-medium">
               {u}
-              <button onClick={() => setAdded(a => a.filter(x => x !== u))} className="hover:text-red-500 transition-colors">
-                <X size={10} />
-              </button>
+              {!disabled && (
+                <button onClick={() => onChange(value.filter(x => x !== u))} className="hover:text-red-500 transition-colors">
+                  <X size={10} />
+                </button>
+              )}
             </span>
           ))}
         </div>
@@ -416,8 +451,8 @@ function ConvMessage({ entry }: { entry: ConversationEntry }) {
 
 export default function TicketDetailPage() {
   const { ticketId } = useParams<{ ticketId: string }>();
-  const navigate     = useNavigate();
-  const { user }     = useAuth();
+  const navigate = useNavigate();
+  const { user } = useAuth();
 
   // ── Load ticket data ──
   const ticketData = useMemo<TicketData | null>(() => {
@@ -427,7 +462,7 @@ export default function TicketDetailPage() {
     const stored = loadStoredTickets().find(t => t.number === ticketId || t.id === ticketId);
     if (stored) {
       const sla = priorityToSLA(stored.priority);
-      const ts  = new Date(stored.created).getTime();
+      const ts = new Date(stored.created).getTime();
       const statusMap: Record<string, string> = {
         open: "Open", in_progress: "In Progress", on_hold: "On Hold",
         resolved: "Resolved", closed: "Closed",
@@ -454,25 +489,25 @@ export default function TicketDetailPage() {
       };
 
       return {
-        number:       stored.number,
-        subject:      stored.subject,
-        type:         "Parent Ticket",
-        status:       statusMap[stored.status] ?? "Open",
-        priority:     priMap[stored.priority]  ?? "Medium",
-        client:       stored.clientName || "—",
-        department:   stored.department || "Customer Relationship Manager",
-        createdBy:    stored.createdBy  || "System",
+        number: stored.number,
+        subject: stored.subject,
+        type: "Parent Ticket",
+        status: statusMap[stored.status] ?? "Open",
+        priority: priMap[stored.priority] ?? "Medium",
+        client: stored.clientName || "—",
+        department: stored.department || "Customer Relationship Manager",
+        createdBy: stored.createdBy || "System",
         createdByEmail: "",
         createdOn,
-        lastUpdated:  createdOn,
-        assignedTo:   "CRM",
+        lastUpdated: createdOn,
+        assignedTo: "CRM",
         assignedRole: "Customer Relationship Manager",
-        description:  stored.description || stored.subject,
-        category:     stored.category    || "General",
-        subCategory:  stored.subCategory || "—",
-        childCount:   0,
+        description: stored.description || stored.subject,
+        category: stored.category || "General",
+        subCategory: stored.subCategory || "—",
+        childCount: 0,
         attachmentCount: 0,
-        slaResponseHrs:   sla.response,
+        slaResponseHrs: sla.response,
         slaResolutionHrs: sla.resolution,
         createdTimestamp: ts,
         conversation: [initialMsg],
@@ -485,39 +520,43 @@ export default function TicketDetailPage() {
 
     const sla = priorityToSLA(mock.priority || "medium");
     return {
-      number:           ticketId!,
-      subject:          mock.subject          || "",
-      type:             mock.type             || "Parent Ticket",
-      status:           mock.status           || "Open",
-      priority:         mock.priority         || "Medium",
-      client:           mock.client           || "—",
-      department:       mock.department       || "—",
-      createdBy:        mock.createdBy        || "—",
-      createdByEmail:   mock.createdByEmail   || "",
-      createdOn:        mock.createdOn        || "—",
-      lastUpdated:      mock.lastUpdated      || "—",
-      assignedTo:       mock.assignedTo       || "Support Team",
-      assignedRole:     mock.assignedRole     || "Customer Relationship Manager",
-      description:      mock.description      || "",
-      category:         mock.category         || "—",
-      subCategory:      mock.subCategory      || "—",
-      childCount:       mock.childCount        ?? 0,
-      attachmentCount:  mock.attachmentCount   ?? 0,
-      slaResponseHrs:   sla.response,
+      number: ticketId!,
+      subject: mock.subject || "",
+      type: mock.type || "Parent Ticket",
+      status: mock.status || "Open",
+      priority: mock.priority || "Medium",
+      client: mock.client || "—",
+      department: mock.department || "—",
+      createdBy: mock.createdBy || "—",
+      createdByEmail: mock.createdByEmail || "",
+      createdOn: mock.createdOn || "—",
+      lastUpdated: mock.lastUpdated || "—",
+      assignedTo: mock.assignedTo || "Support Team",
+      assignedRole: mock.assignedRole || "Customer Relationship Manager",
+      description: mock.description || "",
+      category: mock.category || "—",
+      subCategory: mock.subCategory || "—",
+      childCount: mock.childCount ?? 0,
+      attachmentCount: mock.attachmentCount ?? 0,
+      slaResponseHrs: sla.response,
       slaResolutionHrs: sla.resolution,
-      createdTimestamp: mock.createdTimestamp  ?? Date.now() - 3600000,
+      createdTimestamp: mock.createdTimestamp ?? Date.now() - 3600000,
       conversation: MOCK_CONVERSATIONS[ticketId!] ?? [],
     };
   }, [ticketId, user]);
 
   // ── Local state ──
-  const [activeTab,     setActiveTab]     = useState<"conversation"|"details"|"children"|"attachments"|"activity">("conversation");
-  const [replyText,     setReplyText]     = useState("");
-  const [conversation,  setConversation]  = useState<ConversationEntry[]>(ticketData?.conversation ?? []);
-  const [statusLocal,   setStatusLocal]   = useState(ticketData?.status   ?? "Open");
+  const [activeTab, setActiveTab] = useState<"conversation" | "details" | "children" | "attachments" | "activity">("conversation");
+  const [replyText, setReplyText] = useState("");
+  const [conversation, setConversation] = useState<ConversationEntry[]>(ticketData?.conversation ?? []);
+  const [statusLocal, setStatusLocal] = useState(ticketData?.status ?? "Open");
   const [priorityLocal, setPriorityLocal] = useState(ticketData?.priority ?? "Medium");
-  const [showMoreMenu,  setShowMoreMenu]  = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showStatusSub, setShowStatusSub] = useState(false);
+  const [ccUsers, setCcUsers] = useState<string[]>([]);
+  const [supabaseTicketId, setSupabaseTicketId] = useState<string | null>(null);
+  const [supabaseClientId, setSupabaseClientId] = useState<string | null>(null);
+  const [sendingReply, setSendingReply] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
 
   // Keep conversation in sync if ticketData changes (e.g. navigation)
@@ -528,6 +567,47 @@ export default function TicketDetailPage() {
       setPriorityLocal(ticketData.priority);
     }
   }, [ticketData]);
+
+  // Hydrate ticket metadata, CC users, and persisted conversation from Supabase
+  useEffect(() => {
+    if (!ticketId) return;
+    let active = true;
+    void (async () => {
+      try {
+        const dbTicket = await fetchTicketByNumberOrIdFromSupabase(ticketId);
+        if (!active || !dbTicket) return;
+        setSupabaseTicketId(dbTicket.id);
+        setSupabaseClientId(dbTicket.client_id);
+        if (Array.isArray(dbTicket.cc_users)) {
+          setCcUsers(dbTicket.cc_users.map((u) => String(u)));
+        }
+        if (dbTicket.priority) {
+          const cap = dbTicket.priority.charAt(0).toUpperCase() + dbTicket.priority.slice(1).toLowerCase();
+          setPriorityLocal(cap);
+        }
+        const dbMessages = await fetchTicketMessagesFromSupabase(dbTicket.id);
+        if (!active) return;
+        if (dbMessages.length > 0) {
+          setConversation(
+            dbMessages.map((m) => ({
+              id: m.id,
+              kind: m.message_type,
+              author: m.sender_name,
+              role: m.sender_role,
+              time: new Date(m.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+                + ", " + new Date(m.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }),
+              text: m.body,
+            })),
+          );
+        }
+      } catch {
+        // Keep local view when offline or unauthenticated
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [ticketId]);
 
   // ── SLA ──
   const elapsedMins = ticketData
@@ -550,29 +630,50 @@ export default function TicketDetailPage() {
   }
 
   // ── Send reply ──
-  function handleSendReply() {
+  async function handleSendReply() {
     const text = replyText.trim();
-    if (!text) return;
+    if (!text || sendingReply) return;
+    setSendingReply(true);
     const now = new Date();
     const time = now.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
       + ", " + now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const replyKey = `tkt_reply_${supabaseTicketId ?? ticketId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const entry: ConversationEntry = {
-      id: `reply_${Date.now()}`,
+      id: replyKey,
       kind: "message",
       author: user?.name || "You",
-      role: "Customer Relationship Manager",
+      role: user?.role || "Customer Relationship Manager",
       time,
       text,
     };
-    setConversation(prev => [...prev, entry]);
-    setReplyText("");
+    try {
+      if (supabaseTicketId) {
+        const saved = await postTicketMessageToSupabase({
+          ticketId: supabaseTicketId,
+          ticketNumber: ticketData?.number || ticketId || "",
+          clientId: supabaseClientId,
+          senderName: entry.author,
+          senderRole: entry.role,
+          body: text,
+          messageType: "message",
+          idempotencyKey: replyKey,
+        });
+        entry.id = saved.id;
+      }
+      setConversation(prev => [...prev, entry]);
+      setReplyText("");
 
-    // Persist last-updated in localStorage if it's a real ticket
-    const all = loadStoredTickets();
-    const idx = all.findIndex(t => t.number === ticketId || t.id === ticketId);
-    if (idx !== -1) {
-      all[idx] = { ...all[idx], status: statusLocal.toLowerCase().replace(" ", "_") };
-      saveStoredTickets(all);
+      // Persist last-updated in localStorage if it's a real ticket
+      const all = loadStoredTickets();
+      const idx = all.findIndex(t => t.number === ticketId || t.id === ticketId);
+      if (idx !== -1) {
+        all[idx] = { ...all[idx], status: statusLocal.toLowerCase().replace(" ", "_") };
+        saveStoredTickets(all);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save ticket reply.");
+    } finally {
+      setSendingReply(false);
     }
   }
 
@@ -586,6 +687,53 @@ export default function TicketDetailPage() {
       all[idx] = { ...all[idx], status: s.toLowerCase().replace(/ /g, "_") };
       saveStoredTickets(all);
     }
+    if (supabaseTicketId) {
+      void updateTicketMetadataInSupabase({
+        ticketId: supabaseTicketId,
+        ticketNumber: ticketData?.number || ticketId || "",
+        status: s,
+        auditSummary: `Status changed to ${s}`,
+        actorName: user?.name || "Support User",
+      }).catch((err) => {
+        toast.error(err instanceof Error ? err.message : "Unable to update ticket status.");
+      });
+    }
+  }
+
+  function changePriority(p: string) {
+    setPriorityLocal(p);
+    const all = loadStoredTickets();
+    const idx = all.findIndex(t => t.number === ticketId || t.id === ticketId);
+    if (idx !== -1) {
+      all[idx] = { ...all[idx], priority: p.toLowerCase() };
+      saveStoredTickets(all);
+    }
+    if (supabaseTicketId) {
+      void updateTicketMetadataInSupabase({
+        ticketId: supabaseTicketId,
+        ticketNumber: ticketData?.number || ticketId || "",
+        priority: p,
+        auditSummary: `Priority changed to ${p}`,
+        actorName: user?.name || "Support User",
+      }).catch((err) => {
+        toast.error(err instanceof Error ? err.message : "Unable to update ticket priority.");
+      });
+    }
+  }
+
+  function handleCcUsersChange(nextCc: string[]) {
+    setCcUsers(nextCc);
+    if (supabaseTicketId) {
+      void updateTicketMetadataInSupabase({
+        ticketId: supabaseTicketId,
+        ticketNumber: ticketData?.number || ticketId || "",
+        ccUsers: nextCc,
+        auditSummary: `Updated CC users (${nextCc.length})`,
+        actorName: user?.name || "Support User",
+      }).catch((err) => {
+        toast.error(err instanceof Error ? err.message : "Unable to update CC users.");
+      });
+    }
   }
 
   // ── execFormat for reply toolbar ──
@@ -593,8 +741,8 @@ export default function TicketDetailPage() {
     const ta = replyRef.current;
     if (!ta) return;
     const start = ta.selectionStart;
-    const end   = ta.selectionEnd;
-    const sel   = replyText.slice(start, end);
+    const end = ta.selectionEnd;
+    const sel = replyText.slice(start, end);
     const wrapMap: Record<string, [string, string]> = {
       bold: ["**", "**"], italic: ["_", "_"],
     };
@@ -763,20 +911,19 @@ export default function TicketDetailPage() {
           <div className="px-4 md:px-6 border-b border-border bg-background">
             <div className="flex gap-0">
               {([
-                { id: "conversation", label: "Conversation",       icon: <MessageSquare size={13} /> },
-                { id: "details",      label: "Details",            icon: <Info size={13} /> },
-                { id: "children",     label: `Child Tickets${ticketData.childCount > 0 ? ` (${ticketData.childCount})` : ""}`, icon: <Paperclip size={13} /> },
-                { id: "attachments",  label: `Attachments${ticketData.attachmentCount > 0 ? ` (${ticketData.attachmentCount})` : ""}`, icon: <FileText size={13} /> },
-                { id: "activity",     label: "Activity Log",       icon: <Activity size={13} /> },
+                { id: "conversation", label: "Conversation", icon: <MessageSquare size={13} /> },
+                { id: "details", label: "Details", icon: <Info size={13} /> },
+                { id: "children", label: `Child Tickets${ticketData.childCount > 0 ? ` (${ticketData.childCount})` : ""}`, icon: <Paperclip size={13} /> },
+                { id: "attachments", label: `Attachments${ticketData.attachmentCount > 0 ? ` (${ticketData.attachmentCount})` : ""}`, icon: <FileText size={13} /> },
+                { id: "activity", label: "Activity Log", icon: <Activity size={13} /> },
               ] as const).map(tab => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                  className={`flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-                    activeTab === tab.id
+                  className={`flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${activeTab === tab.id
                       ? "border-primary text-primary"
                       : "border-transparent text-muted-foreground hover:text-foreground"
-                  }`}
+                    }`}
                 >
                   {tab.icon}
                   {tab.label}
@@ -805,12 +952,12 @@ export default function TicketDetailPage() {
             {activeTab === "details" && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
                 {[
-                  { label: "Category",    value: ticketData.category    },
-                  { label: "Sub Category",value: ticketData.subCategory },
-                  { label: "Department",  value: ticketData.department  },
-                  { label: "Client",      value: ticketData.client      },
-                  { label: "Created By",  value: ticketData.createdBy   },
-                  { label: "Assigned To", value: ticketData.assignedTo  },
+                  { label: "Category", value: ticketData.category },
+                  { label: "Sub Category", value: ticketData.subCategory },
+                  { label: "Department", value: ticketData.department },
+                  { label: "Client", value: ticketData.client },
+                  { label: "Created By", value: ticketData.createdBy },
+                  { label: "Assigned To", value: ticketData.assignedTo },
                 ].map(item => (
                   <div key={item.label} className="p-3 rounded-lg border border-border bg-card">
                     <p className="text-xs text-muted-foreground mb-0.5">{item.label}</p>
@@ -863,9 +1010,9 @@ export default function TicketDetailPage() {
             {activeTab === "activity" && (
               <div className="space-y-3">
                 {[
-                  { time: ticketData.createdOn,    text: `Ticket ${ticketData.number} created by ${ticketData.createdBy}`, icon: <CheckCircle size={13} className="text-green-500" /> },
-                  { time: ticketData.lastUpdated,  text: `Status set to ${statusLocal}`,                                    icon: <Activity size={13} className="text-blue-500" /> },
-                  { time: ticketData.createdOn,    text: `Priority set to ${priorityLocal}`,                                icon: <AlertCircle size={13} className="text-orange-500" /> },
+                  { time: ticketData.createdOn, text: `Ticket ${ticketData.number} created by ${ticketData.createdBy}`, icon: <CheckCircle size={13} className="text-green-500" /> },
+                  { time: ticketData.lastUpdated, text: `Status set to ${statusLocal}`, icon: <Activity size={13} className="text-blue-500" /> },
+                  { time: ticketData.createdOn, text: `Priority set to ${priorityLocal}`, icon: <AlertCircle size={13} className="text-orange-500" /> },
                 ].map((item, i) => (
                   <div key={i} className="flex items-start gap-3 py-2 border-b border-border last:border-0">
                     <div className="mt-0.5">{item.icon}</div>
@@ -897,22 +1044,21 @@ export default function TicketDetailPage() {
                 onChange={e => setReplyText(e.target.value)}
                 placeholder="Type your message..."
                 rows={3}
-                className={`w-full px-3 py-2.5 text-sm border border-border rounded-lg bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-none mb-3 ${
-                  ""
-                }`}
+                className={`w-full px-3 py-2.5 text-sm border border-border rounded-lg bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-none mb-3 ${""
+                  }`}
               />
 
               {/* Toolbar + send */}
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1">
                   {[
-                    { icon: <Paperclip size={15} />, action: () => {} },
-                    { icon: <Smile size={15} />,     action: () => {} },
-                    { icon: <Bold size={15} />,       action: () => execFormat("bold") },
-                    { icon: <Italic size={15} />,     action: () => execFormat("italic") },
-                    { icon: <List size={15} />,       action: () => {} },
-                    { icon: <ListOrdered size={15} />,action: () => {} },
-                    { icon: <Link2 size={15} />,      action: () => {} },
+                    { icon: <Paperclip size={15} />, action: () => { } },
+                    { icon: <Smile size={15} />, action: () => { } },
+                    { icon: <Bold size={15} />, action: () => execFormat("bold") },
+                    { icon: <Italic size={15} />, action: () => execFormat("italic") },
+                    { icon: <List size={15} />, action: () => { } },
+                    { icon: <ListOrdered size={15} />, action: () => { } },
+                    { icon: <Link2 size={15} />, action: () => { } },
                   ].map((btn, i) => (
                     <button key={i} type="button" onClick={btn.action}
                       className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
@@ -923,12 +1069,12 @@ export default function TicketDetailPage() {
 
                 <div className="flex items-center gap-0">
                   <button
-                    onClick={handleSendReply}
-                    disabled={!replyText.trim()}
+                    onClick={() => void handleSendReply()}
+                    disabled={!replyText.trim() || sendingReply}
                     className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-l-lg text-sm font-semibold disabled:opacity-50 transition-colors"
                   >
                     <Send size={14} />
-                    Send Reply
+                    {sendingReply ? "Sending..." : "Send Reply"}
                   </button>
                   <button className="px-2 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-r-lg border-l border-primary-foreground/20 transition-colors">
                     <ChevronDown size={14} />
@@ -947,11 +1093,10 @@ export default function TicketDetailPage() {
             <div className="rounded-xl border border-border bg-background p-4">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-sm font-bold text-foreground">SLA Progress</span>
-                <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                  elapsedMins < ticketData.slaResolutionHrs * 60 * 0.8
+                <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${elapsedMins < ticketData.slaResolutionHrs * 60 * 0.8
                     ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
                     : "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
-                }`}>
+                  }`}>
                   {elapsedMins < ticketData.slaResolutionHrs * 60 * 0.8 ? "On Track" : "At Risk"}
                 </span>
               </div>
@@ -962,7 +1107,7 @@ export default function TicketDetailPage() {
                 <p className="text-xs text-foreground line-clamp-2">"{ticketData.description}"</p>
               </div>
 
-              <SLABar elapsedMins={elapsedMins} targetHrs={ticketData.slaResponseHrs}   label="Response Time"   />
+              <SLABar elapsedMins={elapsedMins} targetHrs={ticketData.slaResponseHrs} label="Response Time" />
               <SLABar elapsedMins={elapsedMins} targetHrs={ticketData.slaResolutionHrs} label="Resolution Time" />
 
               <div className="flex items-center justify-between mt-1">
@@ -975,7 +1120,11 @@ export default function TicketDetailPage() {
 
             {/* CC (Internal) */}
             <div className="rounded-xl border border-border bg-background p-4">
-              <CCUsers />
+              <CCUsers
+                value={ccUsers}
+                onChange={handleCcUsersChange}
+                disabled={user?.userType !== "nido_admin"}
+              />
             </div>
 
             {/* Ticket Information */}
@@ -983,19 +1132,37 @@ export default function TicketDetailPage() {
               <h3 className="text-sm font-bold text-foreground mb-4">Ticket Information</h3>
               <div className="space-y-3">
                 {[
-                  { label: "Ticket ID",   value: <span className="text-sm text-foreground font-medium">{ticketData.number}</span> },
-                  { label: "Type",        value: <span className="inline-flex px-2.5 py-0.5 rounded text-xs font-semibold border border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20">{ticketData.type}</span> },
-                  { label: "Status",      value: <StatusBadge status={statusLocal} /> },
-                  { label: "Priority",    value: <PriorityBadge priority={priorityLocal} /> },
-                  { label: "Client",      value: <span className="text-sm text-primary font-semibold">{ticketData.client}</span> },
-                  { label: "Department",  value: <span className="text-sm text-foreground">{ticketData.department}</span> },
-                  { label: "Created By",  value: (
+                  { label: "Ticket ID", value: <span className="text-sm text-foreground font-medium">{ticketData.number}</span> },
+                  { label: "Type", value: <span className="inline-flex px-2.5 py-0.5 rounded text-xs font-semibold border border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20">{ticketData.type}</span> },
+                  { label: "Status", value: <StatusBadge status={statusLocal} /> },
+                  {
+                    label: "Priority",
+                    value: user?.userType === "nido_admin" ? (
+                      <select
+                        aria-label="Ticket priority"
+                        value={priorityLocal}
+                        onChange={(e) => changePriority(e.target.value)}
+                        className="text-xs font-medium border border-border rounded px-2 py-1 bg-background text-foreground"
+                      >
+                        {PRIORITIES.map((p) => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <PriorityBadge priority={priorityLocal} />
+                    ),
+                  },
+                  { label: "Client", value: <span className="text-sm text-primary font-semibold">{ticketData.client}</span> },
+                  { label: "Department", value: <span className="text-sm text-foreground">{ticketData.department}</span> },
+                  {
+                    label: "Created By", value: (
                       <div>
                         <p className="text-sm text-foreground font-medium">{ticketData.createdBy}</p>
                         {ticketData.createdByEmail && <p className="text-xs text-muted-foreground">{ticketData.createdByEmail}</p>}
                       </div>
-                    )},
-                  { label: "Created On",   value: <span className="text-sm text-foreground">{ticketData.createdOn}</span> },
+                    )
+                  },
+                  { label: "Created On", value: <span className="text-sm text-foreground">{ticketData.createdOn}</span> },
                   { label: "Last Updated", value: <span className="text-sm text-foreground">{ticketData.lastUpdated}</span> },
                 ].map(row => (
                   <div key={row.label} className="flex items-start justify-between gap-3">

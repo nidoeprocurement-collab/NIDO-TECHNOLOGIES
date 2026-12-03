@@ -1,6 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Truck, Users, Wrench, Tag, Hash, Layers, ClipboardList, Calculator } from 'lucide-react';
+import { ArrowLeft, Truck, Users, Wrench, Tag, Hash, Layers, ClipboardList, Calculator, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import VendorTaxTab from '@/components/configuration/tax/VendorTaxTab';
 import ClientTaxTab from '@/components/configuration/tax/ClientTaxTab';
@@ -9,6 +9,7 @@ import TaxCategoriesTab from '@/components/configuration/tax/TaxCategoriesTab';
 import HsnSacTab from '@/components/configuration/tax/HsnSacTab';
 import ProductCategoryTaxTab from '@/components/configuration/tax/ProductCategoryTaxTab';
 import TaxAuditTab from '@/components/configuration/tax/TaxAuditTab';
+import WithholdingRulesTab from '@/components/configuration/tax/WithholdingRulesTab';
 
 const TABS = [
   { value: 'vendor',    label: 'Vendor Tax',       Icon: Truck,         shortLabel: 'Vendor'   },
@@ -17,6 +18,7 @@ const TABS = [
   { value: 'categories',label: 'Tax Categories',    Icon: Tag,           shortLabel: 'Categories'},
   { value: 'hsnsac',    label: 'HSN / SAC Codes',   Icon: Hash,          shortLabel: 'HSN/SAC'  },
   { value: 'mapping',   label: 'Category Mapping',  Icon: Layers,        shortLabel: 'Mapping'  },
+  { value: 'withholding',label: 'TDS / TCS Rules',  Icon: ShieldCheck,   shortLabel: 'TDS/TCS'  },
   { value: 'audit',     label: 'Audit Log',         Icon: ClipboardList, shortLabel: 'Audit'    },
 ];
 
@@ -82,8 +84,9 @@ export default function TaxSettingsPage() {
           <TabsContent value="service">  <ServiceTaxTab /></TabsContent>
           <TabsContent value="categories"><TaxCategoriesTab /></TabsContent>
           <TabsContent value="hsnsac">   <HsnSacTab /></TabsContent>
-          <TabsContent value="mapping">  <ProductCategoryTaxTab /></TabsContent>
-          <TabsContent value="audit">    <TaxAuditTab /></TabsContent>
+          <TabsContent value="mapping">     <ProductCategoryTaxTab /></TabsContent>
+          <TabsContent value="withholding"> <WithholdingRulesTab /></TabsContent>
+          <TabsContent value="audit">       <TaxAuditTab /></TabsContent>
         </Tabs>
       </div>
     </div>

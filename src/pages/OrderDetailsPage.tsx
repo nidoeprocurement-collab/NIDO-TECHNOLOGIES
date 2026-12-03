@@ -9,7 +9,7 @@ import { getClientForPortal, getClients } from "@/lib/clientStore";
 import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
-import { sendEmail } from "@/lib/emailUnavailable";
+import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { getVendorById } from "@/lib/vendorDataStore";
 import {
   canCancelOrderByPurchaseOrders,
@@ -2140,26 +2140,22 @@ function DocumentsNotesTab({
         const base64Content = typeof doc.dataUrl === "string" && doc.dataUrl.includes(",")
           ? doc.dataUrl.slice(doc.dataUrl.indexOf(",") + 1)
           : "";
-        const result = await sendEmail({
-          templateKey: "protected_document_password",
-          to: protectedDetails.recipientEmail,
-          variables: {
-            client_name: currentOrder?.client || "Client",
-            document_name: doc.name || "protected document",
-            document_type: doc.type || "Document",
-            document_password: protectedDetails.password,
-            order_number: orderId,
-          },
+        const result = await dispatchPlatformEmail({
+          category: "procurement_notification",
+          to: [protectedDetails.recipientEmail],
+          subject: `Protected Document for Order ${orderId}: ${doc.name || "Document"}`,
+          htmlBody: `<p>Hello ${currentOrder?.client || "Client"},</p><p>The protected document <strong>${doc.name || "protected document"}</strong> (${doc.type || "Document"}) for order <strong>${orderId}</strong> is attached.</p><p>Access Password: <code>${protectedDetails.password}</code></p>`,
+          textBody: `Protected document ${doc.name || "protected document"} for order ${orderId}. Password: ${protectedDetails.password}`,
           attachments: base64Content
             ? [{ filename: doc.name || "protected-document", content: base64Content }]
             : [],
-          triggerModule: "order_details_document_protection",
-          sentBy: user?.email || user?.name || "System Owner",
+          referenceType: "order",
+          referenceId: orderId,
         });
-        if (!result.success || !result.data?.success) {
+        if (!result.sent) {
           setDocFeedback({
             type: "error",
-            message: `Document saved, but the password email could not be sent: ${result.error || result.data?.error || "Email service unavailable."}`,
+            message: `Document saved, but the password email could not be sent: ${result.error || "Email service unavailable."}`,
           });
         } else {
           setDocFeedback({ type: "success", message: `Protected document saved and emailed to ${protectedDetails.recipientEmail}.` });
@@ -4327,24 +4323,25 @@ export default function MyOrderPage() {
     const base64Content = typeof doc?.dataUrl === "string" && doc.dataUrl.includes(",")
       ? doc.dataUrl.slice(doc.dataUrl.indexOf(",") + 1)
       : "";
-    const emailResult = recipients.length > 0
-      ? await sendEmail({
-          templateKey: "digital_license_delivery",
-          to: recipients.join(", "),
-          variables: {
-            client_name: order?.client || "Client",
-            order_number: orderId,
-            item_name: target.itemName,
-            document_name: doc?.name || "",
-            notes: payload.notes || "—",
-          },
+    const dispatchRes = recipients.length > 0
+      ? await dispatchPlatformEmail({
+          category: "procurement_notification",
+          to: recipients,
+          subject: `Digital License Delivery — Order ${orderId} (${target.itemName})`,
+          htmlBody: `<p>Hello ${order?.client || "Client"},</p><p>Your digital item <strong>${target.itemName}</strong> for order <strong>${orderId}</strong> has been provisioned.</p><p>Notes: ${payload.notes || "—"}</p>`,
+          textBody: `Digital item ${target.itemName} for order ${orderId} has been provisioned. Notes: ${payload.notes || "—"}`,
           attachments: base64Content && doc?.name
             ? [{ filename: doc.name, content: base64Content }]
             : [],
-          triggerModule: "order_details_digital_provisioned",
-          sentBy: user?.email || user?.name || "System Owner",
+          referenceType: "order",
+          referenceId: orderId,
         })
-      : { success: false as const };
+      : { sent: false as const, error: undefined };
+    const emailResult = {
+      success: dispatchRes.sent,
+      data: { success: dispatchRes.sent, error: dispatchRes.error },
+      error: dispatchRes.error,
+    };
 
     const deliveryDetails = {
       deliveryMode: "Email" as const,

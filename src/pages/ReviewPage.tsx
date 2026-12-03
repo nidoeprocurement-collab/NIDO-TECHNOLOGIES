@@ -458,13 +458,15 @@ import ProductConfigurationSummary from "@/components/shared/ProductConfiguratio
         })), paymentTermsLabel);
       }
 
-      // Reserve stock immediately so the shop shows reduced available qty.
-      // physicalStock stays unchanged; only reservedStock increases.
-      for (const item of itemsSnapshot) {
-        if (!item.productCode) continue;
-        for (const alloc of (item.vendorAllocations || [])) {
-          if (alloc.vendorId && alloc.allocated > 0) {
-            reserveVendorStock(alloc.vendorId, item.productCode, alloc.allocated);
+      if (!useSupabaseCheckout) {
+        // Reserve stock locally only in offline/non-Supabase fallback mode;
+        // Supabase checkout transitions reservations already created at add-to-cart.
+        for (const item of itemsSnapshot) {
+          if (!item.productCode) continue;
+          for (const alloc of (item.vendorAllocations || [])) {
+            if (alloc.vendorId && alloc.allocated > 0) {
+              reserveVendorStock(alloc.vendorId, item.productCode, alloc.allocated);
+            }
           }
         }
       }
