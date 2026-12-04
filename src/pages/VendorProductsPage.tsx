@@ -63,15 +63,6 @@ import {
 } from "@/lib/vendorProductCatalogTransfer";
 import { useI18n } from "@/i18n/I18nProvider";
 
-const STATS = [
-  { icon: <Package className="w-5 h-5 text-blue-500" />, label: "Total Products", value: "128", sub: "All Products", bg: "bg-blue-50" },
-  { icon: <CheckSquare className="w-5 h-5 text-green-500" />, label: "Active Products", value: "120", sub: "93.75% of total", bg: "bg-green-50" },
-  { icon: <AlertTriangle className="w-5 h-5 text-orange-400" />, label: "Out of Stock", value: "5", sub: "3.91% of total", bg: "bg-orange-50" },
-  { icon: <Tag className="w-5 h-5 text-cyan-500" />, label: "Price Updates", value: "23", sub: "This Month", bg: "bg-cyan-50" },
-  { icon: <Clock className="w-5 h-5 text-blue-400" />, label: "Avg. Lead Time", value: "4 Days", sub: "Across all products", bg: "bg-blue-50" },
-  { icon: <Star className="w-5 h-5 text-red-400" />, label: "Preferred Products", value: "84", sub: "65.63% of total", bg: "bg-red-50" },
-];
-
 type PriceChange = "up" | "down" | "neutral";
 type StockStatus = "In Stock" | "Low Stock" | "Out of Stock";
 
@@ -1085,6 +1076,43 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
   });
   const isDigitalTab = productTab === "digital";
 
+  const liveStats = (() => {
+    const total = vendorProducts.length;
+    const pct = (n: number) => (total > 0 ? `${((n / total) * 100).toFixed(1)}% of total` : "0% of total");
+    const activeCount = vendorProducts.filter((p) => (p.status || "Active") === "Active").length;
+    const outOfStockCount = vendorProducts.filter((p) => {
+      const type = getProductType(p.physicalType);
+      if (isDigitalOnlyType(type)) {
+        const avail = String(p.digitalAvailability || "").toLowerCase();
+        return avail.includes("out") || avail.includes("unavailable");
+      }
+      return (Number(p.stock) || 0) <= 0;
+    }).length;
+    const inStockCount = Math.max(0, total - outOfStockCount);
+    const now = new Date();
+    const updatedThisMonth = vendorProducts.filter((p) => {
+      if (!p.lastStockUpdate) return false;
+      const d = new Date(p.lastStockUpdate);
+      return !Number.isNaN(d.getTime()) && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }).length;
+    const leadDays = vendorProducts
+      .map((p) => {
+        const m = String(p.leadTime || "").match(/(\d+(?:\.\d+)?)/);
+        return m ? Number(m[1]) : NaN;
+      })
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const avgLeadDays = leadDays.length > 0 ? Math.round(leadDays.reduce((a, b) => a + b, 0) / leadDays.length) : 0;
+
+    return [
+      { icon: <Package className="w-5 h-5 text-blue-500" />, label: "Total Products", value: String(total), sub: "All Products", bg: "bg-blue-50" },
+      { icon: <CheckSquare className="w-5 h-5 text-green-500" />, label: "Active Products", value: String(activeCount), sub: pct(activeCount), bg: "bg-green-50" },
+      { icon: <AlertTriangle className="w-5 h-5 text-orange-400" />, label: "Out of Stock", value: String(outOfStockCount), sub: pct(outOfStockCount), bg: "bg-orange-50" },
+      { icon: <Tag className="w-5 h-5 text-cyan-500" />, label: "Updated This Month", value: String(updatedThisMonth), sub: "This Month", bg: "bg-cyan-50" },
+      { icon: <Clock className="w-5 h-5 text-blue-400" />, label: "Avg. Lead Time", value: avgLeadDays > 0 ? `${avgLeadDays} Days` : "—", sub: "Across all products", bg: "bg-blue-50" },
+      { icon: <Star className="w-5 h-5 text-emerald-500" />, label: "In Stock", value: String(inStockCount), sub: pct(inStockCount), bg: "bg-emerald-50" },
+    ];
+  })();
+
   const handleMenuAction = (label: string) => {
     setMenuOpen(false);
     if (label === "Add Product") navigate(`/vendors/${vendorId}/add-products?type=${productTab}`);
@@ -1162,7 +1190,7 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
         )}
         {/* Stats Cards */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-          {STATS.map((stat) => (
+          {liveStats.map((stat) => (
             <div key={stat.label} className="bg-white rounded-xl border border-gray-200 p-2 shadow-sm hover:shadow-md transition-shadow">
               <div className={`w-8 h-8 rounded-lg ${stat.bg} flex items-center justify-center mb-2`}>{stat.icon}</div>
               <p className="text-xs text-gray-500 font-medium mb-1">{stat.label}</p>

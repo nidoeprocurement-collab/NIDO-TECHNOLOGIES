@@ -261,7 +261,7 @@ export default function VendorPaymentsPage(scope: VendorScope = {}) {
       icon: <AlertTriangle className="w-5 h-5 text-purple-500" />, bg: "bg-purple-50", accent: "text-purple-700",
     },
     {
-      label: "This Month Payments", value: fmt(thisMonth), sub: null, trend: "+12.6% vs last month",
+      label: "This Month Payments", value: fmt(thisMonth), sub: "Current month",
       icon: <TrendingUp className="w-5 h-5 text-teal-500" />, bg: "bg-teal-50", accent: "text-gray-900",
     },
   ];

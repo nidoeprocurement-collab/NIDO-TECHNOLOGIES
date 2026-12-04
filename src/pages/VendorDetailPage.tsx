@@ -683,19 +683,22 @@ export default function VendorDetailPage() {
     .toUpperCase()
     .slice(0, 2);
 
-  const qualityScore = vendor.performanceQuality ?? 82;
-  const deliveryScore = vendor.performanceDelivery ?? 88;
-  const responsivenessScore = vendor.performanceResponsiveness ?? 79;
-  const complianceScore = vendor.performanceCompliance ?? 91;
-  const grandScore = Math.round((qualityScore + deliveryScore + responsivenessScore + complianceScore) / 4);
+  const vendorPOs = getVendorPurchaseOrders(vendor);
+  const completedVendorPOs = vendorPOs.filter(po => po.status !== "Draft" && po.status !== "Cancelled");
+  const livePoSpend = completedVendorPOs.reduce((sum, po) => sum + getPOAmount(po), 0);
+  const deliveredVendorPOs = completedVendorPOs.filter(po => po.status === "Delivered").length;
+  const liveOnTimePct = completedVendorPOs.length
+    ? Math.round((deliveredVendorPOs / completedVendorPOs.length) * 100)
+    : (vendor.performanceDelivery ?? 0);
+  const liveQualityScore = vendor.performanceQuality ?? (vendor.rating ? Math.round(vendor.rating * 20) : 0);
 
   const stats = [
-    { label: "Rating", value: `${vendor.rating}/5`, sub: "★".repeat(Math.round(vendor.rating)), accent: "text-amber-500" },
-    { label: "Total Spend", value: vendor.totalSpend ? fmt(vendor.totalSpend) : "₹0", sub: "+12% YoY", accent: "text-blue-600" },
-    { label: "Category", value: vendor.category, sub: vendor.region, accent: "text-gray-800" },
-    { label: "On-Time Delivery", value: `${deliveryScore}%`, sub: "Last 12 months", accent: "text-emerald-600" },
-    { label: "Quality Score", value: `${grandScore}%`, sub: "Avg last 3 reviews", accent: "text-indigo-600" },
-    { label: "Status", value: vendor.status, sub: vendor.onboardedDate, accent: vendor.status === "Active" ? "text-emerald-600" : "text-gray-600" },
+    { label: "Rating", value: `${vendor.rating || 0}/5`, sub: vendor.rating ? "★".repeat(Math.round(vendor.rating)) : "No ratings yet", accent: "text-amber-500" },
+    { label: "Total Spend", value: fmt(livePoSpend || vendor.totalSpend || 0), sub: `${completedVendorPOs.length} order${completedVendorPOs.length === 1 ? "" : "s"}`, accent: "text-blue-600" },
+    { label: "Category", value: vendor.category || "—", sub: vendor.region || "—", accent: "text-gray-800" },
+    { label: "On-Time Delivery", value: `${liveOnTimePct}%`, sub: completedVendorPOs.length ? "Based on POs" : "No orders yet", accent: "text-emerald-600" },
+    { label: "Quality Score", value: `${liveQualityScore}%`, sub: "Vendor rating", accent: "text-indigo-600" },
+    { label: "Status", value: vendor.status, sub: vendor.onboardedDate || "—", accent: vendor.status === "Active" ? "text-emerald-600" : "text-gray-600" },
   ];
 
   const vendorCodeDisplay = getVendorDisplayCode(vendor);
