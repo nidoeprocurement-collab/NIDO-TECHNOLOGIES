@@ -21,6 +21,16 @@ vi.mock("@/contexts/AuthContext", () => ({
   }),
 }));
 
+vi.mock("@/contexts/PermissionsContext", () => ({
+  usePermissions: () => ({
+    hasPermission: () => true,
+    hasRoutePermission: () => true,
+    getModulePermissions: () => ({ view: true, create: true, edit: true, delete: true }),
+    isSuperAdmin: false,
+    roleName: "Platform Admin",
+  }),
+}));
+
 vi.mock("@/lib/purchaseOrderStore", () => ({
   getAllPOs: () => [],
   getPODisplayStatus: (s: string) => s,

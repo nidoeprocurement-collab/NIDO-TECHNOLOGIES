@@ -147,6 +147,26 @@ export async function loadVendorProductsFromSupabase(
   return mapped;
 }
 
+function formatVendorProductMutationError(
+  error: { code?: string; message?: string },
+  fallback: string,
+): string {
+  const msg = String(error.message || '');
+  if (
+    error.code === '42501' ||
+    /row-level security|permission denied|insufficient_privilege/i.test(msg)
+  ) {
+    return 'Access denied: your role does not have permission to perform this vendor product operation.';
+  }
+  if (error.code === '23505') {
+    return 'One or more selected Master Catalogue products are already assigned to this vendor.';
+  }
+  if (error.code === '23503') {
+    return 'Referenced vendor or Master Catalogue product does not exist.';
+  }
+  return msg || fallback;
+}
+
 export async function assignVendorProductsInSupabase(
   vendorId: string,
   products: VendorProduct[],
@@ -201,13 +221,7 @@ export async function assignVendorProductsInSupabase(
     .select(SELECT_COLUMNS);
 
   if (error) {
-    if (error.code === '23505') {
-      throw new Error('One or more selected Master Catalogue products are already assigned to this vendor.');
-    }
-    if (error.code === '23503') {
-      throw new Error('Referenced vendor or Master Catalogue product does not exist.');
-    }
-    throw new Error(error.message || 'Unable to assign products to vendor.');
+    throw new Error(formatVendorProductMutationError(error, 'Unable to assign products to vendor.'));
   }
 
   return (Array.isArray(data) ? (data as DbVendorProductRow[]) : []).map(
@@ -277,7 +291,7 @@ export async function updateVendorProductInSupabase(
     .single();
 
   if (error) {
-    throw new Error(error.message || 'Unable to update vendor product.');
+    throw new Error(formatVendorProductMutationError(error, 'Unable to update vendor product.'));
   }
 
   return mapDbVendorProductRowToVendorProduct(data as DbVendorProductRow);
@@ -299,7 +313,7 @@ export async function removeVendorProductInSupabase(
     .eq('master_catalogue_item_id', masterCatalogueItemId);
 
   if (error) {
-    throw new Error(error.message || 'Unable to remove vendor product.');
+    throw new Error(formatVendorProductMutationError(error, 'Unable to remove vendor product.'));
   }
 }
 

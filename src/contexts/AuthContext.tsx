@@ -421,6 +421,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [clearAuthState, fetchAuthoritativeAuthContext]);
 
+  // Refresh authoritative role permissions promptly when roles are updated
+  // or when the user returns to the tab after a permission change/revocation.
+  useEffect(() => {
+    if (!authenticatedProfile) return;
+    let lastRefreshAt = 0;
+
+    const handlePermissionUpdate = () => {
+      lastRefreshAt = Date.now();
+      void fetchAuthoritativeAuthContext();
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 15000) return;
+      lastRefreshAt = now;
+      void fetchAuthoritativeAuthContext();
+    };
+
+    window.addEventListener('nidoRolePermissionsUpdated', handlePermissionUpdate);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('nidoRolePermissionsUpdated', handlePermissionUpdate);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [authenticatedProfile?.id, fetchAuthoritativeAuthContext]);
+
   useEffect(() => {
     if (getImpersonationSession()) clearImpersonationSession();
     serverImpersonationIdRef.current = null;

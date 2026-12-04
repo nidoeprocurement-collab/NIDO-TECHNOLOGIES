@@ -28,6 +28,7 @@ import {
   Check,
 } from "lucide-react";
 import { toast } from "sonner";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { getCatalogProducts, type CatalogProduct } from "@/lib/catalogStore";
 import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import {
@@ -752,6 +753,10 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
   const [importing, setImporting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const { hasRoutePermission } = usePermissions();
+  const canCreateProduct = hasRoutePermission("platform_vendors", "vendors", "create");
+  const canEditProduct = hasRoutePermission("platform_vendors", "vendors", "edit");
+  const canDeleteProduct = hasRoutePermission("platform_vendors", "vendors", "delete");
   const perPage = 10;
   const menuRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -1193,7 +1198,11 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
               </button>
               {menuOpen && (
                 <div className="absolute right-0 top-full mt-1 w-56 bg-white border border-gray-200 rounded-lg shadow-lg z-50 py-1">
-                  {MENU_ITEMS.map((item, i) => (
+                  {MENU_ITEMS.filter((item) => {
+                    if (item.label === "Add Product") return canCreateProduct;
+                    if (item.label === "Import P Products" || item.label === "Import D Products") return canCreateProduct;
+                    return true;
+                  }).map((item, i) => (
                     <div key={item.label}>
                       {i === 1 && <div className="my-1 border-t border-gray-100" />}
                       <button
@@ -1214,22 +1223,26 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
           {vendorProducts.length === 0 ? (
             <div className="px-4 py-16 text-center text-gray-400 text-sm">
               No products assigned to this vendor yet.{" "}
-              <button
-                onClick={() => navigate(`/vendors/${vendorId}/add-products?type=${productTab}`)}
-                className="text-blue-600 hover:underline font-medium"
-              >
-                Add {isDigitalTab ? "digital" : "physical"} products from master catalog
-              </button>
+              {canCreateProduct && (
+                <button
+                  onClick={() => navigate(`/vendors/${vendorId}/add-products?type=${productTab}`)}
+                  className="text-blue-600 hover:underline font-medium"
+                >
+                  Add {isDigitalTab ? "digital" : "physical"} products from master catalog
+                </button>
+              )}
             </div>
           ) : visibleProducts.length === 0 ? (
             <div className="px-4 py-16 text-center text-gray-400 text-sm">
               No {isDigitalTab ? "digital" : "physical"} products are assigned to this vendor yet.{" "}
-              <button
-                onClick={() => navigate(`/vendors/${vendorId}/add-products?type=${productTab}`)}
-                className="text-blue-600 hover:underline font-medium ml-1"
-              >
-                Add {isDigitalTab ? "digital" : "physical"} products
-              </button>
+              {canCreateProduct && (
+                <button
+                  onClick={() => navigate(`/vendors/${vendorId}/add-products?type=${productTab}`)}
+                  className="text-blue-600 hover:underline font-medium ml-1"
+                >
+                  Add {isDigitalTab ? "digital" : "physical"} products
+                </button>
+              )}
             </div>
           ) : (
             <div className="w-full overflow-x-auto">
@@ -1308,8 +1321,8 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
                             <div className="space-y-1">
                               <div className="font-semibold text-sm text-gray-800">{availability.primary}</div>
                               <span className={`inline-flex rounded px-1.5 py-0.5 text-xs font-medium ${availability.status === "In Stock" ? "bg-emerald-50 text-emerald-700" :
-                                  availability.status === "Low Stock" ? "bg-amber-50 text-amber-700" :
-                                    "bg-red-50 text-red-600"
+                                availability.status === "Low Stock" ? "bg-amber-50 text-amber-700" :
+                                  "bg-red-50 text-red-600"
                                 }`}>
                                 {availability.status}
                               </span>
@@ -1324,25 +1337,32 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
                         </td>
                         <td className="px-2 py-3.5 align-middle">
                           <div className="flex items-center gap-1.5" data-vendor-product-actions data-confirmation-skip>
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/vendors/${vendorId}/add-products?edit=${encodeURIComponent(product.id)}&type=${productTab}`)}
-                              aria-label={`Edit ${product.productName}`}
-                              title={`Edit ${product.productName}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 text-gray-700 hover:bg-gray-50 transition-colors"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              data-confirmation-skip
-                              onClick={() => setRemoveProduct(product)}
-                              aria-label={`Remove ${product.productName} from vendor`}
-                              title={`Remove ${product.productName}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 text-red-600 hover:bg-red-50 hover:border-red-200 transition-colors"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {canEditProduct && (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/vendors/${vendorId}/add-products?edit=${encodeURIComponent(product.id)}&type=${productTab}`)}
+                                aria-label={`Edit ${product.productName}`}
+                                title={`Edit ${product.productName}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 text-gray-700 hover:bg-gray-50 transition-colors"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                            )}
+                            {canDeleteProduct && (
+                              <button
+                                type="button"
+                                data-confirmation-skip
+                                onClick={() => setRemoveProduct(product)}
+                                aria-label={`Remove ${product.productName} from vendor`}
+                                title={`Remove ${product.productName}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 text-red-600 hover:bg-red-50 hover:border-red-200 transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                            {!canEditProduct && !canDeleteProduct && (
+                              <span className="text-xs text-gray-400">View only</span>
+                            )}
                           </div>
                         </td>
                       </tr>

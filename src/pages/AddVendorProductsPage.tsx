@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Search, X, ChevronLeft, ChevronRight, Plus, Trash2, Info, Save, AlertTriangle, Check } from "lucide-react";
 import { toast } from "sonner";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { getCatalogProducts, CatalogProduct, CatalogVariation, CatalogVariationOption } from "@/lib/catalogStore";
 import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { getPrefix } from "@/lib/configService";
@@ -507,6 +508,8 @@ export default function AddVendorProductsPage() {
   const editProductId = searchParams.get("edit"); // null → add mode, string → edit mode
   const isEditMode = Boolean(editProductId);
   const productTypeParam = searchParams.get("type"); // "physical" | "digital" | null
+  const { hasRoutePermission } = usePermissions();
+  const canSubmitAction = hasRoutePermission("platform_vendors", "vendors", isEditMode ? "edit" : "create");
 
   // ── Catalog ──────────────────────────────────────────────────────────────
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
@@ -717,6 +720,15 @@ export default function AddVendorProductsPage() {
   // ── Submit ───────────────────────────────────────────────────────────────
   const commitProducts = async () => {
     setSaveError("");
+    if (!canSubmitAction) {
+      const msg = isEditMode
+        ? "Access denied: your role does not have permission to edit vendor products."
+        : "Access denied: your role does not have permission to add products to vendors.";
+      setSaveError(msg);
+      setShowConfirmation(false);
+      toast.error(msg);
+      return;
+    }
     const now = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 
     try {
@@ -776,8 +788,10 @@ export default function AddVendorProductsPage() {
         },
       });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : "Unable to write product data to browser storage.";
-      const msg = `Changes were not saved (${reason}). Free up browser storage or refresh the page and try again.`;
+      const reason = err instanceof Error ? err.message : "Unable to save vendor product changes.";
+      const msg = reason.startsWith("Access denied")
+        ? reason
+        : `Changes were not saved (${reason}). Please verify your permissions or refresh and try again.`;
       setSaveError(msg);
       setShowConfirmation(false);
       toast.error(msg);
@@ -786,6 +800,14 @@ export default function AddVendorProductsPage() {
 
   const handleSubmit = () => {
     setSaveError("");
+    if (!canSubmitAction) {
+      const msg = isEditMode
+        ? "Access denied: your role does not have permission to edit vendor products."
+        : "Access denied: your role does not have permission to add products to vendors.";
+      setSaveError(msg);
+      toast.error(msg);
+      return;
+    }
     if (selectedRows.length === 0) {
       const msg = isEditMode
         ? "No product loaded to save. Please go back and click Edit again."
@@ -1132,8 +1154,8 @@ export default function AddVendorProductsPage() {
                   type="button"
                   onClick={() => setSelectedProductTab(tab)}
                   className={`border-b-2 pb-2 text-xs font-semibold transition-colors ${selectedProductTab === tab
-                      ? "border-blue-600 text-blue-700"
-                      : "border-transparent text-gray-500 hover:text-gray-700"
+                    ? "border-blue-600 text-blue-700"
+                    : "border-transparent text-gray-500 hover:text-gray-700"
                     }`}
                 >
                   {label} <span className="ml-1 text-[10px] font-medium text-gray-400">({count})</span>

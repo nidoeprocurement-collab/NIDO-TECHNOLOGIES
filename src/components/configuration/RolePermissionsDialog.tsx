@@ -202,6 +202,7 @@ export default function RolePermissionsDialog({ open, onOpenChange, role, onSave
           await saveNidoRolePermissionsInSupabase(role.id, matrix);
         }
         saveRolePermissions(role.name, matrix);
+        window.dispatchEvent(new Event('nidoRolePermissionsUpdated'));
       }
       toast.success('Permissions saved', { description: `Permissions for "${role.name}" have been updated.` });
       onOpenChange(false);

@@ -66,7 +66,16 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
       if (!isInternalActive) return false;
       if (superAdmin) return true;
       const modPerms = findModulePermissions(serverPermissions, moduleKey);
-      return Boolean(modPerms?.[action]);
+      if (modPerms !== undefined) {
+        return Boolean(modPerms[action]);
+      }
+      if (!moduleKey.trim().toLowerCase().startsWith('platform_')) {
+        const platPerms = findModulePermissions(serverPermissions, `platform_${moduleKey.trim()}`);
+        if (platPerms !== undefined) {
+          return Boolean(platPerms[action]);
+        }
+      }
+      return false;
     },
     [isInternalActive, superAdmin, serverPermissions],
   );
