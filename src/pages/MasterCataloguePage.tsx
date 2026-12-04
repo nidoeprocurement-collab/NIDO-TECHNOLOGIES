@@ -8,11 +8,13 @@ import {
   archiveMasterCatalogueItemInSupabase,
   createMasterCatalogueItemInSupabase,
   deleteMasterCatalogueItemInSupabase,
+  getVendorAssignedMasterItemIds,
   loadMasterCatalogueAuditLogsFromSupabase,
   loadMasterCatalogueFromSupabase,
   migrateLocalCatalogToSupabaseIfNeeded,
   updateMasterCatalogueItemInSupabase,
 } from '@/lib/masterCatalogueApi';
+import { getAllVendorProducts } from '@/lib/vendorStore';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -619,12 +621,36 @@ export default function CatalogUpdatesTab() {
     if (item) setArchiveConfirmItem(item);
   };
 
+  const isProductAssignedToAnyVendor = (
+    product: { id: string; masterProductCode?: string },
+    remoteAssignedIds: Set<string>,
+  ) => {
+    if (remoteAssignedIds.has(product.id)) return true;
+    const code = String(product.masterProductCode || '').trim().toLowerCase();
+    return getAllVendorProducts().some(
+      (vp) =>
+        vp.id === product.id ||
+        (code !== '' && String(vp.masterProductCode || '').trim().toLowerCase() === code),
+    );
+  };
+
   const confirmArchiveItem = async () => {
     if (!archiveConfirmItem) return;
     const products = getCatalogProducts();
     const product = products.find(p => p.id === archiveConfirmItem.id);
     if (!product) return;
     try {
+      const remoteAssignedIds = isSupabaseUuid(product.id)
+        ? await getVendorAssignedMasterItemIds([product.id])
+        : new Set<string>();
+      if (isProductAssignedToAnyVendor(product, remoteAssignedIds)) {
+        setArchiveConfirmItem(null);
+        toast.error(
+          `"${archiveConfirmItem.name}" cannot be archived because it is currently assigned to one or more vendor products.`,
+        );
+        return;
+      }
+
       const updated = isSupabaseUuid(product.id)
         ? await archiveMasterCatalogueItemInSupabase(product.id)
         : { ...product, publishStatus: 'archived' as const };
@@ -641,9 +667,10 @@ export default function CatalogUpdatesTab() {
       }).catch(() => undefined);
       removeArchivedProductFromDownstream(product.id, product.masterProductCode);
       setItems(prev => prev.map(i => i.id === archiveConfirmItem.id ? { ...i, publishStatus: 'archived' as const } : i));
-      toast.success(`"${archiveConfirmItem.name}" archived and removed from vendor & client lists`);
+      toast.success(`"${archiveConfirmItem.name}" archived`);
       setArchiveConfirmItem(null);
     } catch (err) {
+      setArchiveConfirmItem(null);
       toast.error(err instanceof Error ? err.message : 'Unable to archive product');
     }
   };
@@ -736,20 +763,62 @@ export default function CatalogUpdatesTab() {
     if (selectedIds.length === 0) return;
     const products = getCatalogProducts();
     try {
+      const remoteAssignedIds = await getVendorAssignedMasterItemIds(selectedIds);
+      const archivedIds: string[] = [];
+      const blockedNames: string[] = [];
+
       for (const id of selectedIds) {
         const product = products.find(p => p.id === id);
         if (!product) continue;
+
+        if (isProductAssignedToAnyVendor(product, remoteAssignedIds)) {
+          blockedNames.push(product.productName || product.masterProductCode || id);
+          continue;
+        }
+
         const updated = isSupabaseUuid(product.id)
           ? await archiveMasterCatalogueItemInSupabase(product.id)
           : { ...product, publishStatus: 'archived' as const };
         saveCatalogProduct(updated, { skipAudit: true });
+        void addMasterCatalogueAuditLogInSupabase({
+          itemId: updated.id,
+          event: 'Item Archived',
+          detail: `Archived product: ${updated.productName}`,
+          itemName: updated.productName,
+          sku: updated.skuCode || updated.masterProductCode,
+          status: 'Archived',
+          previousValue: product.publishStatus,
+          newValue: 'archived',
+        }).catch(() => undefined);
         removeArchivedProductFromDownstream(product.id, product.masterProductCode);
+        archivedIds.push(id);
       }
-      setItems(prev => prev.map(i => selectedIds.includes(i.id) ? { ...i, publishStatus: 'archived' as const } : i));
-      toast.success(`${selectedIds.length} item${selectedIds.length > 1 ? 's' : ''} archived and removed from vendor & client lists`);
+
+      if (archivedIds.length > 0) {
+        setItems(prev => prev.map(i => archivedIds.includes(i.id) ? { ...i, publishStatus: 'archived' as const } : i));
+      }
+
+      if (archivedIds.length > 0 && blockedNames.length > 0) {
+        toast.success(`${archivedIds.length} product${archivedIds.length > 1 ? 's' : ''} archived.`);
+        const preview = blockedNames.slice(0, 3).join(', ');
+        const extra = blockedNames.length > 3 ? ` +${blockedNames.length - 3} more` : '';
+        toast.warning(
+          `${blockedNames.length} product${blockedNames.length > 1 ? 's were' : ' was'} not archived because ${blockedNames.length > 1 ? 'they are' : 'it is'} assigned to vendor products: ${preview}${extra}.`,
+        );
+      } else if (archivedIds.length > 0) {
+        toast.success(`${archivedIds.length} product${archivedIds.length > 1 ? 's' : ''} archived`);
+      } else if (blockedNames.length > 0) {
+        const preview = blockedNames.slice(0, 3).join(', ');
+        const extra = blockedNames.length > 3 ? ` +${blockedNames.length - 3} more` : '';
+        toast.error(
+          `No products archived. ${blockedNames.length} selected product${blockedNames.length > 1 ? 's are' : ' is'} assigned to vendor products: ${preview}${extra}.`,
+        );
+      }
+
       setSelectedIds([]);
       setBulkArchiveConfirmOpen(false);
     } catch (err) {
+      setBulkArchiveConfirmOpen(false);
       toast.error(err instanceof Error ? err.message : 'Unable to archive selected items');
     }
   };

@@ -275,6 +275,26 @@ export async function updateMasterCatalogueItemInSupabase(
   return mapDbMasterCatalogueRowToProduct(data as DbMasterCatalogueRow);
 }
 
+export async function getVendorAssignedMasterItemIds(
+  itemIds: string[],
+): Promise<Set<string>> {
+  const uuidIds = itemIds.filter(isSupabaseUuid);
+  if (uuidIds.length === 0) return new Set();
+  assertSupabaseFrom();
+  const { data, error } = await supabase
+    .from('vendor_products')
+    .select('master_catalogue_item_id')
+    .in('master_catalogue_item_id', uuidIds);
+  if (error) {
+    throw new Error(error.message || 'Unable to verify vendor product assignments.');
+  }
+  return new Set(
+    (Array.isArray(data) ? data : [])
+      .map((row) => String((row as { master_catalogue_item_id?: string }).master_catalogue_item_id ?? '').trim())
+      .filter(Boolean),
+  );
+}
+
 export async function archiveMasterCatalogueItemInSupabase(
   itemId: string,
 ): Promise<CatalogProduct> {
@@ -282,6 +302,10 @@ export async function archiveMasterCatalogueItemInSupabase(
     throw new Error('Valid Supabase item ID is required to archive.');
   }
   assertSupabaseFrom();
+  const assignedIds = await getVendorAssignedMasterItemIds([itemId]);
+  if (assignedIds.has(itemId)) {
+    throw new Error('Cannot archive product because it is currently assigned to one or more vendor products.');
+  }
   const { data, error } = await supabase
     .from('master_catalogue_items')
     .update({ publish_status: 'archived' })

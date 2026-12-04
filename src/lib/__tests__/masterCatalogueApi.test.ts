@@ -101,10 +101,13 @@ describe("masterCatalogueApi & Phase 3 RLS migration", () => {
     const eqMock = vi.fn(() => ({ select: selectAfterMutation }));
     const insertMock = vi.fn(() => ({ select: selectAfterMutation }));
     const updateMock = vi.fn(() => ({ eq: eqMock }));
-    (supabase as unknown as { from: unknown }).from = vi.fn(() => ({
-      insert: insertMock,
-      update: updateMock,
-    }));
+    const inMock = vi.fn().mockResolvedValue({ data: [], error: null });
+    const selectVpMock = vi.fn(() => ({ in: inMock }));
+    (supabase as unknown as { from: unknown }).from = vi.fn((table: string) =>
+      table === 'vendor_products'
+        ? { select: selectVpMock }
+        : { insert: insertMock, update: updateMock },
+    );
 
     const baseProduct: CatalogProduct = {
       id: "temp-1",
@@ -146,6 +149,18 @@ describe("masterCatalogueApi & Phase 3 RLS migration", () => {
 
     const archived = await archiveMasterCatalogueItemInSupabase(created.id);
     expect(archived.publishStatus).toBe("archived");
+  });
+
+  it("blocks archiving a master catalogue product that is assigned to vendor products", async () => {
+    const inMock = vi.fn().mockResolvedValue({
+      data: [{ master_catalogue_item_id: sampleRow.id }],
+      error: null,
+    });
+    const selectVpMock = vi.fn(() => ({ in: inMock }));
+    (supabase as unknown as { from: unknown }).from = vi.fn(() => ({ select: selectVpMock }));
+    await expect(archiveMasterCatalogueItemInSupabase(sampleRow.id)).rejects.toThrow(
+      "Cannot archive product because it is currently assigned to one or more vendor products.",
+    );
   });
 
   it("rejects invalid/blank product names and surfaces duplicate 23505 errors", async () => {
