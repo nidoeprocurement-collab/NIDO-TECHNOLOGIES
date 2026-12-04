@@ -584,7 +584,7 @@ export default function CatalogUpdatesTab() {
   const handleAddItem = () => {
     if (!form.name.trim()) { toast.error('Item Name is required'); return; }
     if ((form.vendorPhone && !isValidPhoneNumber(form.vendorPhone)) ||
-        (form.vendorPhone2 && !isValidPhoneNumber(form.vendorPhone2))) {
+      (form.vendorPhone2 && !isValidPhoneNumber(form.vendorPhone2))) {
       toast.error('Vendor phone numbers must contain exactly 10 digits'); return;
     }
     const duplicate = findCatalogProductByName(form.name, editingItem?.id)
@@ -755,6 +755,8 @@ export default function CatalogUpdatesTab() {
 
   const [bulkArchiveConfirmOpen, setBulkArchiveConfirmOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [archivedPage, setArchivedPage] = useState(1);
+  const ARCHIVED_PAGE_SIZE = 10;
   const [archiveConfirmItem, setArchiveConfirmItem] = useState<CatalogItem | null>(null);
   const [deleteConfirmItem, setDeleteConfirmItem] = useState<CatalogItem | null>(null);
   const [deleteAllArchivedConfirmOpen, setDeleteAllArchivedConfirmOpen] = useState(false);
@@ -1050,7 +1052,7 @@ export default function CatalogUpdatesTab() {
           }
           setBulkImportOpen(false);
         } else if (skippedDuplicates > 0) {
-           loadFromStore();
+          loadFromStore();
           if (skippedInvalid > 0) {
             toast.warning(`No products imported: ${skippedDuplicates} duplicate${skippedDuplicates === 1 ? '' : 's'} skipped and ${skippedInvalid} row${skippedInvalid === 1 ? '' : 's'} missing Product Name.`);
           } else {
@@ -1384,334 +1386,334 @@ export default function CatalogUpdatesTab() {
 
         <TabsContent value="catalogue" className="space-y-6 mt-0">
 
-      {/* Search & Actions Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-          <Input
-            type="text"
-            placeholder="Search products by name, SKU, code, brand, or category..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setListPage(1);
-              setThumbPage(1);
-            }}
-            className="pl-9 pr-8 h-9 bg-white border-gray-300 text-sm"
-            data-testid="input-catalogue-search"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearch('');
-                setListPage(1);
-                setThumbPage(1);
-              }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-              aria-label="Clear search"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-        <div className="flex items-center justify-end gap-2">
-        {/* View Toggle */}
-        <div className="flex items-center border border-gray-300 rounded-md overflow-hidden">
-          <button
-            onClick={() => setViewMode('list')}
-            className={`p-2 transition-colors ${viewMode === 'list' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
-            title="List view"
-          >
-            <LayoutList size={16} />
-          </button>
-          <button
-            onClick={() => setViewMode('thumbnail')}
-            className={`p-2 transition-colors ${viewMode === 'thumbnail' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
-            title="Thumbnail view"
-          >
-            <LayoutGrid size={16} />
-          </button>
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon" className="h-9 w-9 border-gray-300 text-gray-700 hover:bg-gray-100" data-testid="button-catalog-actions">
-              <MoreVertical size={18} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem onClick={() => { sessionStorage.removeItem('nido_preview_draft'); navigate('/configuration/master-catalogue/add'); }} className="cursor-pointer">
-              <Plus size={14} className="mr-2" />
-              Add New Item
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={exportCatalogExcel} className="cursor-pointer">
-              <FileDown size={14} className="mr-2" />
-              Export CSV
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setBulkImportOpen(true)} className="cursor-pointer">
-              <Upload size={14} className="mr-2" />
-              Bulk Import
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={downloadTemplate} className="cursor-pointer">
-              <Download size={14} className="mr-2" />
-              Download Template
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setArchivedOpen(true)} className="cursor-pointer text-gray-600">
-              <Archive size={14} className="mr-2" />
-              Archived Products {stats.archived > 0 && <span className="ml-auto text-xs bg-gray-200 text-gray-600 rounded-full px-1.5">{stats.archived}</span>}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        </div>
-      </div>
-
-      {/* Bulk Actions Bar */}
-      {selectedIds.length > 0 && (
-        <div className="flex items-center justify-between gap-3 bg-blue-50 border border-blue-200 rounded-lg px-2 py-2.5">
-          <span className="text-sm font-medium text-blue-900" data-testid="text-selected-count">
-            {selectedIds.length} product{selectedIds.length > 1 ? 's' : ''} selected
-          </span>
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-2 bg-white border-gray-300" data-testid="button-bulk-status">
-                  <CheckCircle size={14} /> Update Status
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuItem onClick={requestBulkPublish} className="cursor-pointer" data-testid="menuitem-bulk-published">
-                  <CheckCircle size={14} className="mr-2 text-green-600" /> Published
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => bulkUpdateStatus('pending')} className="cursor-pointer" data-testid="menuitem-bulk-pending">
-                  <Clock size={14} className="mr-2 text-blue-600" /> Pending
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => bulkUpdateStatus('draft')} className="cursor-pointer" data-testid="menuitem-bulk-draft">
-                  <FileEdit size={14} className="mr-2 text-yellow-600" /> Draft
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-2 bg-white border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700"
-              onClick={() => setBulkArchiveConfirmOpen(true)}
-              data-testid="button-bulk-archive"
-            >
-              <Archive size={14} /> Archive
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-gray-600 hover:bg-gray-100"
-              onClick={() => setSelectedIds([])}
-              data-testid="button-clear-selection"
-            >
-              Clear
-            </Button>
+          {/* Search & Actions Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <Input
+                type="text"
+                placeholder="Search products by name, SKU, code, brand, or category..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setListPage(1);
+                  setThumbPage(1);
+                }}
+                className="pl-9 pr-8 h-9 bg-white border-gray-300 text-sm"
+                data-testid="input-catalogue-search"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setListPage(1);
+                    setThumbPage(1);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  aria-label="Clear search"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              {/* View Toggle */}
+              <div className="flex items-center border border-gray-300 rounded-md overflow-hidden">
+                <button
+                  onClick={() => setViewMode('list')}
+                  className={`p-2 transition-colors ${viewMode === 'list' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
+                  title="List view"
+                >
+                  <LayoutList size={16} />
+                </button>
+                <button
+                  onClick={() => setViewMode('thumbnail')}
+                  className={`p-2 transition-colors ${viewMode === 'thumbnail' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}`}
+                  title="Thumbnail view"
+                >
+                  <LayoutGrid size={16} />
+                </button>
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon" className="h-9 w-9 border-gray-300 text-gray-700 hover:bg-gray-100" data-testid="button-catalog-actions">
+                    <MoreVertical size={18} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onClick={() => { sessionStorage.removeItem('nido_preview_draft'); navigate('/configuration/master-catalogue/add'); }} className="cursor-pointer">
+                    <Plus size={14} className="mr-2" />
+                    Add New Item
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={exportCatalogExcel} className="cursor-pointer">
+                    <FileDown size={14} className="mr-2" />
+                    Export CSV
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setBulkImportOpen(true)} className="cursor-pointer">
+                    <Upload size={14} className="mr-2" />
+                    Bulk Import
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={downloadTemplate} className="cursor-pointer">
+                    <Download size={14} className="mr-2" />
+                    Download Template
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => { setArchivedPage(1); setArchivedOpen(true); }} className="cursor-pointer text-gray-600">
+                    <Archive size={14} className="mr-2" />
+                    Archived Products {stats.archived > 0 && <span className="ml-auto text-xs bg-gray-200 text-gray-600 rounded-full px-1.5">{stats.archived}</span>}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
-        </div>
-      )}
 
-      {/* Product List / Thumbnail View */}
-      {viewMode === 'list' ? (
-        <Card className="border-gray-200">
-          <CardContent className="pt-6">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-gray-200 bg-gray-50">
-                  <TableHead className="w-10 pl-4">
-                    <input
-                      type="checkbox"
-                      className="rounded border-gray-300 cursor-pointer"
-                      checked={filtered.length > 0 && selectedIds.length === filtered.length}
-                      onChange={toggleAll}
-                      data-testid="checkbox-select-all"
-                    />
-                  </TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Item Name</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Master Product Code</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">SKU</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Product Type</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Category</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Brand</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Status</TableHead>
-                  <TableHead className="text-gray-700 font-semibold uppercase text-xs">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-2 text-gray-600">
-                      No items match the selected filters. Adjust search, category, or status to view catalog entries.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  listItems.map(item => (
-                    <TableRow
-                      key={item.id}
-                      className="border-gray-200 hover:bg-blue-50 cursor-pointer"
-                      onClick={() => openPreview(item.id)}
-                      data-testid={`row-product-${item.id}`}
-                    >
-                      <TableCell className="pl-4" onClick={e => e.stopPropagation()}>
+          {/* Bulk Actions Bar */}
+          {selectedIds.length > 0 && (
+            <div className="flex items-center justify-between gap-3 bg-blue-50 border border-blue-200 rounded-lg px-2 py-2.5">
+              <span className="text-sm font-medium text-blue-900" data-testid="text-selected-count">
+                {selectedIds.length} product{selectedIds.length > 1 ? 's' : ''} selected
+              </span>
+              <div className="flex items-center gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" className="gap-2 bg-white border-gray-300" data-testid="button-bulk-status">
+                      <CheckCircle size={14} /> Update Status
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem onClick={requestBulkPublish} className="cursor-pointer" data-testid="menuitem-bulk-published">
+                      <CheckCircle size={14} className="mr-2 text-green-600" /> Published
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => bulkUpdateStatus('pending')} className="cursor-pointer" data-testid="menuitem-bulk-pending">
+                      <Clock size={14} className="mr-2 text-blue-600" /> Pending
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => bulkUpdateStatus('draft')} className="cursor-pointer" data-testid="menuitem-bulk-draft">
+                      <FileEdit size={14} className="mr-2 text-yellow-600" /> Draft
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-2 bg-white border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700"
+                  onClick={() => setBulkArchiveConfirmOpen(true)}
+                  data-testid="button-bulk-archive"
+                >
+                  <Archive size={14} /> Archive
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-gray-600 hover:bg-gray-100"
+                  onClick={() => setSelectedIds([])}
+                  data-testid="button-clear-selection"
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Product List / Thumbnail View */}
+          {viewMode === 'list' ? (
+            <Card className="border-gray-200">
+              <CardContent className="pt-6">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-gray-200 bg-gray-50">
+                      <TableHead className="w-10 pl-4">
                         <input
                           type="checkbox"
                           className="rounded border-gray-300 cursor-pointer"
-                          checked={selectedIds.includes(item.id)}
-                          onChange={() => toggleSelect(item.id)}
-                          data-testid={`checkbox-product-${item.id}`}
+                          checked={filtered.length > 0 && selectedIds.length === filtered.length}
+                          onChange={toggleAll}
+                          data-testid="checkbox-select-all"
                         />
-                      </TableCell>
-                      <TableCell className="py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-16 h-16 rounded-lg border border-gray-200 bg-white flex items-center justify-center overflow-hidden flex-shrink-0 shadow-sm">
-                            {item.image ? (
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-contain p-1.5"
-                              />
-                            ) : (
-                              <ImageIcon size={24} className="text-gray-300" />
-                            )}
-                          </div>
-                          <span className="font-medium text-sm">{item.name}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs font-mono text-gray-600">{item.masterProductCode || '—'}</TableCell>
-                      <TableCell className="text-xs text-gray-600">{item.sku}</TableCell>
-                      <TableCell className="text-sm text-gray-700">{item.physicalType || 'Physical Product'}</TableCell>
-                      <TableCell className="text-sm text-gray-700">{item.category}</TableCell>
-                      <TableCell className="text-sm text-gray-700">{item.brand}</TableCell>
-                      <TableCell>
-                        {item.publishStatus ? (
-                          <PublishStatusBadge status={item.publishStatus} />
-                        ) : (
-                          <Badge className={`${getStatusColor(item.status)} border-none text-xs`}>{item.status}</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell onClick={e => e.stopPropagation()}>
-                        <ProductActionsMenu
-                          item={item}
-                          onEdit={() => navigate(`/configuration/master-catalogue/edit/${item.id}`)}
-                          onArchive={() => archiveItem(item.id)}
-                          onStatusChange={(s) => updateItemStatus(item.id, s)}
-                        />
-                      </TableCell>
+                      </TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Item Name</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Master Product Code</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">SKU</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Product Type</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Category</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Brand</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Status</TableHead>
+                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Actions</TableHead>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-            <div className="flex flex-wrap items-center justify-between gap-3 mt-4 text-xs text-gray-600">
-              <span className="whitespace-nowrap">
-                {selectedIds.length > 0 ? `${selectedIds.length} selected · ` : ''}
-                Showing {filtered.length === 0 ? 0 : (listSafePage - 1) * PAGE_SIZE + 1}–{Math.min(listSafePage * PAGE_SIZE, filtered.length)} of {filtered.length} entries
-              </span>
-              {listTotalPages > 1 && (
-                <div className="flex flex-wrap items-center gap-1 max-w-full">
-                  <button
-                    onClick={() => setListPage(p => Math.max(1, p - 1))}
-                    disabled={listSafePage === 1}
-                    className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
-                  >
-                    ‹ Prev
-                  </button>
-                  {getPaginationItems(listSafePage, listTotalPages).map((pg, idx) =>
-                    pg === 'ellipsis' ? (
-                      <span key={`list-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
-                        …
-                      </span>
+                  </TableHeader>
+                  <TableBody>
+                    {filtered.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={9} className="text-center py-2 text-gray-600">
+                          No items match the selected filters. Adjust search, category, or status to view catalog entries.
+                        </TableCell>
+                      </TableRow>
                     ) : (
+                      listItems.map(item => (
+                        <TableRow
+                          key={item.id}
+                          className="border-gray-200 hover:bg-blue-50 cursor-pointer"
+                          onClick={() => openPreview(item.id)}
+                          data-testid={`row-product-${item.id}`}
+                        >
+                          <TableCell className="pl-4" onClick={e => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              className="rounded border-gray-300 cursor-pointer"
+                              checked={selectedIds.includes(item.id)}
+                              onChange={() => toggleSelect(item.id)}
+                              data-testid={`checkbox-product-${item.id}`}
+                            />
+                          </TableCell>
+                          <TableCell className="py-3">
+                            <div className="flex items-center gap-3">
+                              <div className="w-16 h-16 rounded-lg border border-gray-200 bg-white flex items-center justify-center overflow-hidden flex-shrink-0 shadow-sm">
+                                {item.image ? (
+                                  <img
+                                    src={item.image}
+                                    alt={item.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-contain p-1.5"
+                                  />
+                                ) : (
+                                  <ImageIcon size={24} className="text-gray-300" />
+                                )}
+                              </div>
+                              <span className="font-medium text-sm">{item.name}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs font-mono text-gray-600">{item.masterProductCode || '—'}</TableCell>
+                          <TableCell className="text-xs text-gray-600">{item.sku}</TableCell>
+                          <TableCell className="text-sm text-gray-700">{item.physicalType || 'Physical Product'}</TableCell>
+                          <TableCell className="text-sm text-gray-700">{item.category}</TableCell>
+                          <TableCell className="text-sm text-gray-700">{item.brand}</TableCell>
+                          <TableCell>
+                            {item.publishStatus ? (
+                              <PublishStatusBadge status={item.publishStatus} />
+                            ) : (
+                              <Badge className={`${getStatusColor(item.status)} border-none text-xs`}>{item.status}</Badge>
+                            )}
+                          </TableCell>
+                          <TableCell onClick={e => e.stopPropagation()}>
+                            <ProductActionsMenu
+                              item={item}
+                              onEdit={() => navigate(`/configuration/master-catalogue/edit/${item.id}`)}
+                              onArchive={() => archiveItem(item.id)}
+                              onStatusChange={(s) => updateItemStatus(item.id, s)}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+                <div className="flex flex-wrap items-center justify-between gap-3 mt-4 text-xs text-gray-600">
+                  <span className="whitespace-nowrap">
+                    {selectedIds.length > 0 ? `${selectedIds.length} selected · ` : ''}
+                    Showing {filtered.length === 0 ? 0 : (listSafePage - 1) * PAGE_SIZE + 1}–{Math.min(listSafePage * PAGE_SIZE, filtered.length)} of {filtered.length} entries
+                  </span>
+                  {listTotalPages > 1 && (
+                    <div className="flex flex-wrap items-center gap-1 max-w-full">
                       <button
-                        key={pg}
-                        onClick={() => setListPage(pg)}
-                        className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === listSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
+                        onClick={() => setListPage(p => Math.max(1, p - 1))}
+                        disabled={listSafePage === 1}
+                        className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
                       >
-                        {pg}
+                        ‹ Prev
                       </button>
-                    )
+                      {getPaginationItems(listSafePage, listTotalPages).map((pg, idx) =>
+                        pg === 'ellipsis' ? (
+                          <span key={`list-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={pg}
+                            onClick={() => setListPage(pg)}
+                            className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === listSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
+                          >
+                            {pg}
+                          </button>
+                        )
+                      )}
+                      <button
+                        onClick={() => setListPage(p => Math.min(listTotalPages, p + 1))}
+                        disabled={listSafePage === listTotalPages}
+                        className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
+                      >
+                        Next ›
+                      </button>
+                    </div>
                   )}
-                  <button
-                    onClick={() => setListPage(p => Math.min(listTotalPages, p + 1))}
-                    disabled={listSafePage === listTotalPages}
-                    className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
-                  >
-                    Next ›
-                  </button>
                 </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      ) : (
-        /* Thumbnail Grid View */
-        <div>
-          {filtered.length === 0 ? (
-            <Card className="border-gray-200">
-              <CardContent className="py-12 text-center text-gray-600">
-                No items match the selected filters. Adjust search, category, or status to view catalog entries.
               </CardContent>
             </Card>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-              {thumbItems.map(item => (
-                <ProductThumbnailCard
-                  key={item.id}
-                  item={item}
-                  onView={() => openPreview(item.id)}
-                  onEdit={() => navigate(`/configuration/master-catalogue/edit/${item.id}`)}
-                  onArchive={() => archiveItem(item.id)}
-                  onStatusChange={(s) => updateItemStatus(item.id, s)}
-                />
-              ))}
+            /* Thumbnail Grid View */
+            <div>
+              {filtered.length === 0 ? (
+                <Card className="border-gray-200">
+                  <CardContent className="py-12 text-center text-gray-600">
+                    No items match the selected filters. Adjust search, category, or status to view catalog entries.
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                  {thumbItems.map(item => (
+                    <ProductThumbnailCard
+                      key={item.id}
+                      item={item}
+                      onView={() => openPreview(item.id)}
+                      onEdit={() => navigate(`/configuration/master-catalogue/edit/${item.id}`)}
+                      onArchive={() => archiveItem(item.id)}
+                      onStatusChange={(s) => updateItemStatus(item.id, s)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {/* Pagination bar */}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-600">
+                <span className="whitespace-nowrap">
+                  Showing {filtered.length === 0 ? 0 : (thumbSafePage - 1) * PAGE_SIZE + 1}–{Math.min(thumbSafePage * PAGE_SIZE, filtered.length)} of {filtered.length} products
+                </span>
+                {thumbTotalPages > 1 && (
+                  <div className="flex flex-wrap items-center gap-1 max-w-full">
+                    <button
+                      onClick={() => setThumbPage(p => Math.max(1, p - 1))}
+                      disabled={thumbSafePage === 1}
+                      className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
+                    >
+                      ‹ Prev
+                    </button>
+                    {getPaginationItems(thumbSafePage, thumbTotalPages).map((pg, idx) =>
+                      pg === 'ellipsis' ? (
+                        <span key={`thumb-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={pg}
+                          onClick={() => setThumbPage(pg)}
+                          className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === thumbSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
+                        >
+                          {pg}
+                        </button>
+                      )
+                    )}
+                    <button
+                      onClick={() => setThumbPage(p => Math.min(thumbTotalPages, p + 1))}
+                      disabled={thumbSafePage === thumbTotalPages}
+                      className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
+                    >
+                      Next ›
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
-
-          {/* Pagination bar */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-600">
-            <span className="whitespace-nowrap">
-              Showing {filtered.length === 0 ? 0 : (thumbSafePage - 1) * PAGE_SIZE + 1}–{Math.min(thumbSafePage * PAGE_SIZE, filtered.length)} of {filtered.length} products
-            </span>
-            {thumbTotalPages > 1 && (
-              <div className="flex flex-wrap items-center gap-1 max-w-full">
-                <button
-                  onClick={() => setThumbPage(p => Math.max(1, p - 1))}
-                  disabled={thumbSafePage === 1}
-                  className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
-                >
-                  ‹ Prev
-                </button>
-                {getPaginationItems(thumbSafePage, thumbTotalPages).map((pg, idx) =>
-                  pg === 'ellipsis' ? (
-                    <span key={`thumb-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
-                      …
-                    </span>
-                  ) : (
-                    <button
-                      key={pg}
-                      onClick={() => setThumbPage(pg)}
-                      className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === thumbSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
-                    >
-                      {pg}
-                    </button>
-                  )
-                )}
-                <button
-                  onClick={() => setThumbPage(p => Math.min(thumbTotalPages, p + 1))}
-                  disabled={thumbSafePage === thumbTotalPages}
-                  className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
-                >
-                  Next ›
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
 
           {/* Live Activity Summary Card (Bottom of Catalogue Tab) */}
           <Card className="w-full min-w-0 border-gray-200">
@@ -1796,7 +1798,7 @@ export default function CatalogUpdatesTab() {
 
         {/* ─── TAB 2: LIVE APPROVAL & AUDIT LOGS WORKSPACE ───────────────────────── */}
         <TabsContent value="approvals-audit" className="space-y-6 mt-0">
-          
+
           {/* Card 1: Pending Catalogue Approvals Queue */}
           <Card className="border-gray-200 shadow-sm">
             <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-gray-200 bg-amber-50/40">
@@ -2290,79 +2292,133 @@ export default function CatalogUpdatesTab() {
                 <p className="text-sm mt-1">Archived products will appear here.</p>
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-gray-50 border-b border-gray-200">
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[280px]">Product</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[130px]">Master Code</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[120px]">SKU</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[130px]">Category</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[130px]">Sub-Category</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[120px]">Brand</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[100px]">Price</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[180px]">Tags</TableHead>
-                    <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[190px]">Action</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.filter(i => i.publishStatus === 'archived').map(item => (
-                    <TableRow key={item.id} className="hover:bg-gray-50 border-b border-gray-100">
-                      <TableCell className="py-4">
-                        <div className="flex items-start gap-4">
-                          {item.images?.[0] ? (
-                            <img src={item.images[0]} alt={item.name} className="w-16 h-16 rounded-xl object-cover border border-gray-200 flex-shrink-0" />
-                          ) : (
-                            <div className="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0">
-                              <ImageIcon size={24} className="text-gray-300" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-gray-800 leading-snug">{item.name}</p>
-                            {item.description && (
-                              <p className="text-xs text-gray-400 mt-1 leading-relaxed">{item.description}</p>
-                            )}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-4 text-sm font-mono text-gray-600 align-top">{item.masterProductCode || '—'}</TableCell>
-                      <TableCell className="py-4 text-sm text-gray-600 align-top">{item.sku || '—'}</TableCell>
-                      <TableCell className="py-4 text-sm text-gray-700 align-top">{item.category || '—'}</TableCell>
-                      <TableCell className="py-4 text-sm text-gray-700 align-top">{item.subCategory || '—'}</TableCell>
-                      <TableCell className="py-4 text-sm text-gray-700 align-top">{item.brand || '—'}</TableCell>
-                      <TableCell className="py-4 text-sm font-semibold text-gray-800 align-top">₹{(item.price || 0).toLocaleString()}</TableCell>
-                      <TableCell className="py-4 align-top">
-                        {item.tags?.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {item.tags.map(tag => (
-                              <span key={tag} className="text-[11px] bg-gray-100 text-gray-500 rounded-full px-2 py-0.5">{tag}</span>
-                            ))}
-                          </div>
-                        ) : <span className="text-sm text-gray-400">—</span>}
-                      </TableCell>
-                      <TableCell className="py-4 align-top">
-                        <div className="flex items-center gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="gap-1.5 text-xs h-8 border-gray-300 text-gray-600 hover:bg-gray-50 whitespace-nowrap"
-                            onClick={() => unarchiveItem(item.id)}
-                          >
-                            <ArchiveRestore size={13} /> Restore
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="gap-1.5 text-xs h-8 border-red-200 text-red-600 hover:bg-red-50 whitespace-nowrap"
-                            onClick={() => setDeleteConfirmItem(item)}
-                          >
-                            <Trash2 size={13} /> Remove
-                          </Button>
-                        </div>
-                      </TableCell>
+              <>
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-gray-50 border-b border-gray-200">
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[280px]">Product</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[130px]">Master Code</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[120px]">SKU</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[130px]">Category</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[130px]">Sub-Category</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[120px]">Brand</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[100px]">Price</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[180px]">Tags</TableHead>
+                      <TableHead className="text-sm font-semibold text-gray-600 py-3 min-w-[190px]">Action</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {(() => {
+                      const archivedItems = items.filter(i => i.publishStatus === 'archived');
+                      const archivedTotalPages = Math.max(1, Math.ceil(archivedItems.length / ARCHIVED_PAGE_SIZE));
+                      const archivedSafePage = Math.min(archivedPage, archivedTotalPages);
+                      return archivedItems
+                        .slice((archivedSafePage - 1) * ARCHIVED_PAGE_SIZE, archivedSafePage * ARCHIVED_PAGE_SIZE)
+                        .map(item => (
+                          <TableRow key={item.id} className="hover:bg-gray-50 border-b border-gray-100">
+                            <TableCell className="py-4">
+                              <div className="flex items-start gap-4">
+                                {item.images?.[0] ? (
+                                  <img src={item.images[0]} alt={item.name} className="w-16 h-16 rounded-xl object-cover border border-gray-200 flex-shrink-0" />
+                                ) : (
+                                  <div className="w-16 h-16 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0">
+                                    <ImageIcon size={24} className="text-gray-300" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-gray-800 leading-snug">{item.name}</p>
+                                  {item.description && (
+                                    <p className="text-xs text-gray-400 mt-1 leading-relaxed">{item.description}</p>
+                                  )}
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell className="py-4 text-sm font-mono text-gray-600 align-top">{item.masterProductCode || '—'}</TableCell>
+                            <TableCell className="py-4 text-sm text-gray-600 align-top">{item.sku || '—'}</TableCell>
+                            <TableCell className="py-4 text-sm text-gray-700 align-top">{item.category || '—'}</TableCell>
+                            <TableCell className="py-4 text-sm text-gray-700 align-top">{item.subCategory || '—'}</TableCell>
+                            <TableCell className="py-4 text-sm text-gray-700 align-top">{item.brand || '—'}</TableCell>
+                            <TableCell className="py-4 text-sm font-semibold text-gray-800 align-top">₹{(item.price || 0).toLocaleString()}</TableCell>
+                            <TableCell className="py-4 align-top">
+                              {item.tags?.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {item.tags.map(tag => (
+                                    <span key={tag} className="text-[11px] bg-gray-100 text-gray-500 rounded-full px-2 py-0.5">{tag}</span>
+                                  ))}
+                                </div>
+                              ) : <span className="text-sm text-gray-400">—</span>}
+                            </TableCell>
+                            <TableCell className="py-4 align-top">
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="gap-1.5 text-xs h-8 border-gray-300 text-gray-600 hover:bg-gray-50 whitespace-nowrap"
+                                  onClick={() => unarchiveItem(item.id)}
+                                >
+                                  <ArchiveRestore size={13} /> Restore
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="gap-1.5 text-xs h-8 border-red-200 text-red-600 hover:bg-red-50 whitespace-nowrap"
+                                  onClick={() => setDeleteConfirmItem(item)}
+                                >
+                                  <Trash2 size={13} /> Remove
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ));
+                    })()}
+                  </TableBody>
+                </Table>
+                {(() => {
+                  const archivedTotal = items.filter(i => i.publishStatus === 'archived').length;
+                  const archivedTotalPages = Math.max(1, Math.ceil(archivedTotal / ARCHIVED_PAGE_SIZE));
+                  const archivedSafePage = Math.min(archivedPage, archivedTotalPages);
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 mt-4 text-xs text-gray-600">
+                      <span className="whitespace-nowrap">
+                        Showing {archivedTotal === 0 ? 0 : (archivedSafePage - 1) * ARCHIVED_PAGE_SIZE + 1}–{Math.min(archivedSafePage * ARCHIVED_PAGE_SIZE, archivedTotal)} of {archivedTotal} archived products
+                      </span>
+                      {archivedTotalPages > 1 && (
+                        <div className="flex flex-wrap items-center gap-1 max-w-full">
+                          <button
+                            onClick={() => setArchivedPage(p => Math.max(1, p - 1))}
+                            disabled={archivedSafePage === 1}
+                            className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
+                          >
+                            ‹ Prev
+                          </button>
+                          {getPaginationItems(archivedSafePage, archivedTotalPages).map((pg, idx) =>
+                            pg === 'ellipsis' ? (
+                              <span key={`archived-ellipsis-${idx}`} className="px-1.5 text-gray-400 select-none">
+                                …
+                              </span>
+                            ) : (
+                              <button
+                                key={pg}
+                                onClick={() => setArchivedPage(pg)}
+                                className={`min-w-7 h-7 px-2 rounded border text-xs transition-colors ${pg === archivedSafePage ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 bg-white hover:bg-gray-100'}`}
+                              >
+                                {pg}
+                              </button>
+                            )
+                          )}
+                          <button
+                            onClick={() => setArchivedPage(p => Math.min(archivedTotalPages, p + 1))}
+                            disabled={archivedSafePage === archivedTotalPages}
+                            className="px-2.5 py-1 rounded border border-gray-300 bg-white disabled:opacity-40 hover:bg-gray-100 transition-colors whitespace-nowrap"
+                          >
+                            Next ›
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </>
             )}
           </div>
         </div>
@@ -2485,263 +2541,263 @@ export default function CatalogUpdatesTab() {
           <div className="flex-1 overflow-y-auto">
             <div className="max-w-6xlpx-2 py-6">
               <div className="space-y-6 pb-32">
-              {/* General Details + Category */}
-              <div className="grid grid-cols-2 gap-6">
-                <div className="space-y-3">
-                  <h3 className="font-semibold text-sm border-b pb-1">General Details</h3>
-                  <div>
-                    <Label>Item Name <span className="text-destructive">*</span></Label>
-                    <Input placeholder="e.g., Apple MacBook Air M3" value={form.name} onChange={e => updateForm({ name: e.target.value })} />
+                {/* General Details + Category */}
+                <div className="grid grid-cols-2 gap-6">
+                  <div className="space-y-3">
+                    <h3 className="font-semibold text-sm border-b pb-1">General Details</h3>
+                    <div>
+                      <Label>Item Name <span className="text-destructive">*</span></Label>
+                      <Input placeholder="e.g., Apple MacBook Air M3" value={form.name} onChange={e => updateForm({ name: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label>Brand</Label>
+                      <Select value={form.brand} onValueChange={v => updateForm({ brand: v })}>
+                        <SelectTrigger><SelectValue placeholder="Select Brand" /></SelectTrigger>
+                        <SelectContent>
+                          {brands.map(b => <SelectItem key={b} value={b}>{b}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Label>SKU <span className="text-destructive">*</span></Label>
+                        <div className="flex items-center gap-1 ml-auto">
+                          <Checkbox checked={autoSku} onCheckedChange={v => setAutoSku(!!v)} id="autoSku" />
+                          <Label htmlFor="autoSku" className="text-xs">Auto-Generate</Label>
+                        </div>
+                      </div>
+                      <Input placeholder="e.g., LAP-1002" value={autoSku ? '(auto)' : form.sku} disabled={autoSku} onChange={e => updateForm({ sku: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label>Short Description</Label>
+                      <Textarea placeholder="Brief product description" value={form.description || ''} onChange={e => updateForm({ description: e.target.value })} className="min-h-[60px]" />
+                    </div>
                   </div>
-                  <div>
-                    <Label>Brand</Label>
-                    <Select value={form.brand} onValueChange={v => updateForm({ brand: v })}>
-                      <SelectTrigger><SelectValue placeholder="Select Brand" /></SelectTrigger>
-                      <SelectContent>
-                        {brands.map(b => <SelectItem key={b} value={b}>{b}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Label>SKU <span className="text-destructive">*</span></Label>
-                      <div className="flex items-center gap-1 ml-auto">
-                        <Checkbox checked={autoSku} onCheckedChange={v => setAutoSku(!!v)} id="autoSku" />
-                        <Label htmlFor="autoSku" className="text-xs">Auto-Generate</Label>
+
+                  <div className="space-y-3">
+                    <h3 className="font-semibold text-sm border-b pb-1">Category & Classification</h3>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label>Category</Label>
+                        {addingCategory ? (
+                          <div className="flex gap-1">
+                            <Input value={newCategoryInput} onChange={e => setNewCategoryInput(e.target.value)} placeholder="New category" className="h-9" />
+                            <Button size="sm" onClick={addNewCategory}>Add</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setAddingCategory(false)}>✕</Button>
+                          </div>
+                        ) : (
+                          <Select value={form.category} onValueChange={v => { if (v === '__add__') { setAddingCategory(true); } else { updateForm({ category: v, subCategory: '' }); } }}>
+                            <SelectTrigger><SelectValue placeholder="Select Category" /></SelectTrigger>
+                            <SelectContent>
+                              {Object.keys(categories).map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                              <SelectItem value="__add__"><span className="text-primary">+ Add Category</span></SelectItem>
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </div>
+                      <div>
+                        <Label>Sub-category</Label>
+                        {addingSubCategory ? (
+                          <div className="flex gap-1">
+                            <Input value={newSubCategoryInput} onChange={e => setNewSubCategoryInput(e.target.value)} placeholder="New sub-cat" className="h-9" />
+                            <Button size="sm" onClick={addNewSubCategory}>Add</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setAddingSubCategory(false)}>✕</Button>
+                          </div>
+                        ) : (
+                          <Select value={form.subCategory} onValueChange={v => { if (v === '__add__') { setAddingSubCategory(true); } else { updateForm({ subCategory: v }); } }}>
+                            <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                            <SelectContent>
+                              {(categories[form.category] || []).map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                              <SelectItem value="__add__"><span className="text-primary">+ Add Sub-category</span></SelectItem>
+                            </SelectContent>
+                          </Select>
+                        )}
                       </div>
                     </div>
-                    <Input placeholder="e.g., LAP-1002" value={autoSku ? '(auto)' : form.sku} disabled={autoSku} onChange={e => updateForm({ sku: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label>Short Description</Label>
-                    <Textarea placeholder="Brief product description" value={form.description || ''} onChange={e => updateForm({ description: e.target.value })} className="min-h-[60px]" />
+                    <div>
+                      <Label>Tags</Label>
+                      <div className="flex flex-wrap gap-1 mb-1">
+                        {form.tags.map(t => (
+                          <Badge key={t} variant="secondary" className="gap-1">{t}<X size={10} className="cursor-pointer" onClick={() => removeTag(t)} /></Badge>
+                        ))}
+                      </div>
+                      <div className="flex gap-1">
+                        <Input placeholder="Tags..." value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addTag())} className="h-8" />
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {defaultTags.filter(t => !form.tags.includes(t)).map(t => (
+                          <Badge key={t} variant="outline" className="cursor-pointer text-xs" onClick={() => updateForm({ tags: [...form.tags, t] })}>{t}</Badge>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  <h3 className="font-semibold text-sm border-b pb-1">Category & Classification</h3>
+                {/* Pricing & Inventory */}
+                <div>
+                  <h3 className="font-semibold text-sm border-b pb-1 mb-3">Inventory</h3>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <Label>Inventory Status</Label>
+                      <Select value={form.status} onValueChange={v => updateForm({ status: v as any })}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="In Stock">In Stock</SelectItem>
+                          <SelectItem value="Low Stock">Low Stock</SelectItem>
+                          <SelectItem value="Out of Stock">Out of Stock</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Initial Stock Quantity</Label>
+                      <Input type="number" value={form.initialStock} onChange={e => updateForm({ initialStock: parseInt(e.target.value) || 0 })} />
+                    </div>
+                    <div>
+                      <Label>Minimum Stock Threshold</Label>
+                      <Input type="number" value={form.minStockThreshold} onChange={e => updateForm({ minStockThreshold: parseInt(e.target.value) || 0 })} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Product Specifics & Media */}
+                <div>
+                  <h3 className="font-semibold text-sm border-b pb-1 mb-3">Product Specifics & Media</h3>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-3">
+                      <div>
+                        <Label>Detailed Specification</Label>
+                        <Textarea placeholder="Rich Text Editor or long-text area" value={form.specification || ''} onChange={e => updateForm({ specification: e.target.value })} />
+                      </div>
+                      <div>
+                        <Label>Warranty Information (for internal use)</Label>
+                        <Textarea placeholder="Enter private notes or additional detail..." value={form.warranty || ''} onChange={e => updateForm({ warranty: e.target.value })} className="min-h-[60px]" />
+                      </div>
+                    </div>
+                    <div>
+                      <Label>Add Image</Label>
+                      <div
+                        className="border-2 border-dashed border-border rounded-lg p-2 text-center cursor-pointer hover:bg-muted/50 transition-colors"
+                        onClick={() => imageInputRef.current?.click()}
+                      >
+                        <ImageIcon size={24} className="mx-auto text-muted-foreground mb-2" />
+                        <p className="text-sm">Click to Upload or Drag Images</p>
+                      </div>
+                      <input ref={imageInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
+                      {productImages.length > 0 && (
+                        <div className="flex gap-2 mt-2 flex-wrap">
+                          {productImages.map((img, i) => (
+                            <div key={i} className="relative w-16 h-16 rounded overflow-hidden border">
+                              <img src={img} alt="" className="w-full h-full object-cover" />
+                              <button className="absolute top-0 right-0 bg-destructive text-destructive-foreground rounded-bl p-0.5" onClick={() => setProductImages(prev => prev.filter((_, idx) => idx !== i))}>
+                                <X size={10} />
+                              </button>
+                            </div>
+                          ))}
+                          <div className="w-16 h-16 border-2 border-dashed border-border rounded flex items-center justify-center cursor-pointer hover:bg-muted/50" onClick={() => imageInputRef.current?.click()}>
+                            <Plus size={16} className="text-muted-foreground" />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Logistics & Customs */}
+                <div>
+                  <h3 className="font-semibold text-sm border-b pb-1 mb-3">Logistics & Customs</h3>
+                  <div className="grid grid-cols-4 gap-3">
+                    <div>
+                      <Label>HSN/SAC Code</Label>
+                      <Input placeholder="84713010" value={form.hsnCode || ''} onChange={e => updateForm({ hsnCode: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label>Dimensions</Label>
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs">L</span><Input className="w-12 h-8" value={form.dimensionL || ''} onChange={e => updateForm({ dimensionL: e.target.value })} />
+                        <span className="text-xs">W</span><Input className="w-12 h-8" value={form.dimensionW || ''} onChange={e => updateForm({ dimensionW: e.target.value })} />
+                        <span className="text-xs">H</span><Input className="w-12 h-8" value={form.dimensionH || ''} onChange={e => updateForm({ dimensionH: e.target.value })} />
+                        <Select value={form.dimUnit || 'cm'} onValueChange={v => updateForm({ dimUnit: v })}>
+                          <SelectTrigger className="w-16 h-8"><SelectValue /></SelectTrigger>
+                          <SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem><SelectItem value="mm">mm</SelectItem></SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div>
+                      <Label>Shipping Weight</Label>
+                      <div className="flex items-center gap-1">
+                        <Input value={form.weight || ''} onChange={e => updateForm({ weight: e.target.value })} className="h-8" />
+                        <Select value={form.weightUnit || 'kg'} onValueChange={v => updateForm({ weightUnit: v })}>
+                          <SelectTrigger className="w-16 h-8"><SelectValue /></SelectTrigger>
+                          <SelectContent><SelectItem value="kg">kg</SelectItem><SelectItem value="lb">lb</SelectItem><SelectItem value="g">g</SelectItem></SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div>
+                      <Label>Customs Declaration</Label>
+                      <Select value={form.customsDeclaration || 'Exempt'} onValueChange={v => updateForm({ customsDeclaration: v })}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>{customsOptions.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Vendor & Sourcing */}
+                <div>
+                  <h3 className="font-semibold text-sm border-b pb-1 mb-3">Vendor & Sourcing</h3>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <Label>Category</Label>
-                      {addingCategory ? (
-                        <div className="flex gap-1">
-                          <Input value={newCategoryInput} onChange={e => setNewCategoryInput(e.target.value)} placeholder="New category" className="h-9" />
-                          <Button size="sm" onClick={addNewCategory}>Add</Button>
-                          <Button size="sm" variant="ghost" onClick={() => setAddingCategory(false)}>✕</Button>
-                        </div>
-                      ) : (
-                        <Select value={form.category} onValueChange={v => { if (v === '__add__') { setAddingCategory(true); } else { updateForm({ category: v, subCategory: '' }); } }}>
-                          <SelectTrigger><SelectValue placeholder="Select Category" /></SelectTrigger>
-                          <SelectContent>
-                            {Object.keys(categories).map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                            <SelectItem value="__add__"><span className="text-primary">+ Add Category</span></SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </div>
-                    <div>
-                      <Label>Sub-category</Label>
-                      {addingSubCategory ? (
-                        <div className="flex gap-1">
-                          <Input value={newSubCategoryInput} onChange={e => setNewSubCategoryInput(e.target.value)} placeholder="New sub-cat" className="h-9" />
-                          <Button size="sm" onClick={addNewSubCategory}>Add</Button>
-                          <Button size="sm" variant="ghost" onClick={() => setAddingSubCategory(false)}>✕</Button>
-                        </div>
-                      ) : (
-                        <Select value={form.subCategory} onValueChange={v => { if (v === '__add__') { setAddingSubCategory(true); } else { updateForm({ subCategory: v }); } }}>
-                          <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                          <SelectContent>
-                            {(categories[form.category] || []).map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
-                            <SelectItem value="__add__"><span className="text-primary">+ Add Sub-category</span></SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <Label>Tags</Label>
-                    <div className="flex flex-wrap gap-1 mb-1">
-                      {form.tags.map(t => (
-                        <Badge key={t} variant="secondary" className="gap-1">{t}<X size={10} className="cursor-pointer" onClick={() => removeTag(t)} /></Badge>
-                      ))}
-                    </div>
-                    <div className="flex gap-1">
-                      <Input placeholder="Tags..." value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addTag())} className="h-8" />
-                    </div>
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {defaultTags.filter(t => !form.tags.includes(t)).map(t => (
-                        <Badge key={t} variant="outline" className="cursor-pointer text-xs" onClick={() => updateForm({ tags: [...form.tags, t] })}>{t}</Badge>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Pricing & Inventory */}
-              <div>
-                <h3 className="font-semibold text-sm border-b pb-1 mb-3">Inventory</h3>
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <Label>Inventory Status</Label>
-                    <Select value={form.status} onValueChange={v => updateForm({ status: v as any })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="In Stock">In Stock</SelectItem>
-                        <SelectItem value="Low Stock">Low Stock</SelectItem>
-                        <SelectItem value="Out of Stock">Out of Stock</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label>Initial Stock Quantity</Label>
-                    <Input type="number" value={form.initialStock} onChange={e => updateForm({ initialStock: parseInt(e.target.value) || 0 })} />
-                  </div>
-                  <div>
-                    <Label>Minimum Stock Threshold</Label>
-                    <Input type="number" value={form.minStockThreshold} onChange={e => updateForm({ minStockThreshold: parseInt(e.target.value) || 0 })} />
-                  </div>
-                </div>
-              </div>
-
-              {/* Product Specifics & Media */}
-              <div>
-                <h3 className="font-semibold text-sm border-b pb-1 mb-3">Product Specifics & Media</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-3">
-                    <div>
-                      <Label>Detailed Specification</Label>
-                      <Textarea placeholder="Rich Text Editor or long-text area" value={form.specification || ''} onChange={e => updateForm({ specification: e.target.value })} />
-                    </div>
-                    <div>
-                      <Label>Warranty Information (for internal use)</Label>
-                      <Textarea placeholder="Enter private notes or additional detail..." value={form.warranty || ''} onChange={e => updateForm({ warranty: e.target.value })} className="min-h-[60px]" />
-                    </div>
-                  </div>
-                  <div>
-                    <Label>Add Image</Label>
-                    <div
-                      className="border-2 border-dashed border-border rounded-lg p-2 text-center cursor-pointer hover:bg-muted/50 transition-colors"
-                      onClick={() => imageInputRef.current?.click()}
-                    >
-                      <ImageIcon size={24} className="mx-auto text-muted-foreground mb-2" />
-                      <p className="text-sm">Click to Upload or Drag Images</p>
-                    </div>
-                    <input ref={imageInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleImageUpload} />
-                    {productImages.length > 0 && (
-                      <div className="flex gap-2 mt-2 flex-wrap">
-                        {productImages.map((img, i) => (
-                          <div key={i} className="relative w-16 h-16 rounded overflow-hidden border">
-                            <img src={img} alt="" className="w-full h-full object-cover" />
-                            <button className="absolute top-0 right-0 bg-destructive text-destructive-foreground rounded-bl p-0.5" onClick={() => setProductImages(prev => prev.filter((_, idx) => idx !== i))}>
-                              <X size={10} />
-                            </button>
-                          </div>
-                        ))}
-                        <div className="w-16 h-16 border-2 border-dashed border-border rounded flex items-center justify-center cursor-pointer hover:bg-muted/50" onClick={() => imageInputRef.current?.click()}>
-                          <Plus size={16} className="text-muted-foreground" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Logistics & Customs */}
-              <div>
-                <h3 className="font-semibold text-sm border-b pb-1 mb-3">Logistics & Customs</h3>
-                <div className="grid grid-cols-4 gap-3">
-                  <div>
-                    <Label>HSN/SAC Code</Label>
-                    <Input placeholder="84713010" value={form.hsnCode || ''} onChange={e => updateForm({ hsnCode: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label>Dimensions</Label>
-                    <div className="flex items-center gap-1">
-                      <span className="text-xs">L</span><Input className="w-12 h-8" value={form.dimensionL || ''} onChange={e => updateForm({ dimensionL: e.target.value })} />
-                      <span className="text-xs">W</span><Input className="w-12 h-8" value={form.dimensionW || ''} onChange={e => updateForm({ dimensionW: e.target.value })} />
-                      <span className="text-xs">H</span><Input className="w-12 h-8" value={form.dimensionH || ''} onChange={e => updateForm({ dimensionH: e.target.value })} />
-                      <Select value={form.dimUnit || 'cm'} onValueChange={v => updateForm({ dimUnit: v })}>
-                        <SelectTrigger className="w-16 h-8"><SelectValue /></SelectTrigger>
-                        <SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem><SelectItem value="mm">mm</SelectItem></SelectContent>
+                      <Label>Primary Vendor</Label>
+                      <Select value={form.primaryVendor || ''} onValueChange={v => updateForm({ primaryVendor: v })}>
+                        <SelectTrigger><SelectValue placeholder="Select Vendor" /></SelectTrigger>
+                        <SelectContent>{defaultVendors.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
                       </Select>
                     </div>
-                  </div>
-                  <div>
-                    <Label>Shipping Weight</Label>
-                    <div className="flex items-center gap-1">
-                      <Input value={form.weight || ''} onChange={e => updateForm({ weight: e.target.value })} className="h-8" />
-                      <Select value={form.weightUnit || 'kg'} onValueChange={v => updateForm({ weightUnit: v })}>
-                        <SelectTrigger className="w-16 h-8"><SelectValue /></SelectTrigger>
-                        <SelectContent><SelectItem value="kg">kg</SelectItem><SelectItem value="lb">lb</SelectItem><SelectItem value="g">g</SelectItem></SelectContent>
-                      </Select>
+                    <div>
+                      <Label>Vendor SKU (optional)</Label>
+                      <Input placeholder="V-HP-MB-M3" value={form.vendorSku || ''} onChange={e => updateForm({ vendorSku: e.target.value })} />
                     </div>
                   </div>
-                  <div>
-                    <Label>Customs Declaration</Label>
-                    <Select value={form.customsDeclaration || 'Exempt'} onValueChange={v => updateForm({ customsDeclaration: v })}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>{customsOptions.map(o => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
-                    </Select>
-                  </div>
                 </div>
-              </div>
 
-              {/* Vendor & Sourcing */}
-              <div>
-                <h3 className="font-semibold text-sm border-b pb-1 mb-3">Vendor & Sourcing</h3>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label>Primary Vendor</Label>
-                    <Select value={form.primaryVendor || ''} onValueChange={v => updateForm({ primaryVendor: v })}>
-                      <SelectTrigger><SelectValue placeholder="Select Vendor" /></SelectTrigger>
-                      <SelectContent>{defaultVendors.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label>Vendor SKU (optional)</Label>
-                    <Input placeholder="V-HP-MB-M3" value={form.vendorSku || ''} onChange={e => updateForm({ vendorSku: e.target.value })} />
+                {/* Vendor Contact */}
+                <div>
+                  <h3 className="font-semibold text-sm border-b pb-1 mb-3">Vendor Contact</h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <Label>Vendor Contact Person</Label>
+                      <Input placeholder="Annit Kumar" value={form.vendorContact || ''} onChange={e => updateForm({ vendorContact: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label>Vendor Email</Label>
+                      <Input placeholder="a.kumar@hpd.com" value={form.vendorEmail || ''} onChange={e => updateForm({ vendorEmail: e.target.value })} />
+                    </div>
+                    <div>
+                      <Label>Vendor Phone</Label>
+                      <Input type="tel" inputMode="numeric" maxLength={10} placeholder="10-digit phone number" value={form.vendorPhone || ''} onChange={e => updateForm({ vendorPhone: sanitizePhoneNumber(e.target.value) })} />
+                    </div>
+                    <div>
+                      <Label>Vendor Phone</Label>
+                      <Input type="tel" inputMode="numeric" maxLength={10} placeholder="10-digit phone number" value={form.vendorPhone2 || ''} onChange={e => updateForm({ vendorPhone2: sanitizePhoneNumber(e.target.value) })} />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Vendor Contact */}
-              <div>
-                <h3 className="font-semibold text-sm border-b pb-1 mb-3">Vendor Contact</h3>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label>Vendor Contact Person</Label>
-                    <Input placeholder="Annit Kumar" value={form.vendorContact || ''} onChange={e => updateForm({ vendorContact: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label>Vendor Email</Label>
-                    <Input placeholder="a.kumar@hpd.com" value={form.vendorEmail || ''} onChange={e => updateForm({ vendorEmail: e.target.value })} />
-                  </div>
-                  <div>
-                    <Label>Vendor Phone</Label>
-                    <Input type="tel" inputMode="numeric" maxLength={10} placeholder="10-digit phone number" value={form.vendorPhone || ''} onChange={e => updateForm({ vendorPhone: sanitizePhoneNumber(e.target.value) })} />
-                  </div>
-                  <div>
-                    <Label>Vendor Phone</Label>
-                    <Input type="tel" inputMode="numeric" maxLength={10} placeholder="10-digit phone number" value={form.vendorPhone2 || ''} onChange={e => updateForm({ vendorPhone2: sanitizePhoneNumber(e.target.value) })} />
+                {/* Track Vendor Performance */}
+                <div>
+                  <h3 className="font-semibold text-sm border-b pb-1 mb-3">Track Vendor Performance</h3>
+                  <div className="flex items-center gap-6">
+                    <div className="flex items-center gap-2">
+                      <Label>Track Performance</Label>
+                      <Switch checked={form.trackPerformance || false} onCheckedChange={v => updateForm({ trackPerformance: v })} />
+                      <span className="text-xs">{form.trackPerformance ? 'ON' : 'OFF'}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Label>Performance Rating (1-5 stars)</Label>
+                      {renderStars(form.performanceRating || 4, r => updateForm({ performanceRating: r }))}
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              {/* Track Vendor Performance */}
-              <div>
-                <h3 className="font-semibold text-sm border-b pb-1 mb-3">Track Vendor Performance</h3>
-                <div className="flex items-center gap-6">
-                  <div className="flex items-center gap-2">
-                    <Label>Track Performance</Label>
-                    <Switch checked={form.trackPerformance || false} onCheckedChange={v => updateForm({ trackPerformance: v })} />
-                    <span className="text-xs">{form.trackPerformance ? 'ON' : 'OFF'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Label>Performance Rating (1-5 stars)</Label>
-                    {renderStars(form.performanceRating || 4, r => updateForm({ performanceRating: r }))}
-                  </div>
-                </div>
-              </div>
               </div>
             </div>
           </div>
