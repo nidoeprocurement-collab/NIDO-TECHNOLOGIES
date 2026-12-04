@@ -9,7 +9,7 @@ import {
   type CatalogVariation,
   type GeneralSpec,
 } from '@/lib/catalogStore';
-import type { CatalogAuditLog } from '@/lib/catalogAuditStore';
+import { formatAuditDate, type CatalogAuditLog } from '@/lib/catalogAuditStore';
 
 interface DbMasterCatalogueRow {
   id: string;
@@ -335,11 +335,109 @@ export async function deleteMasterCatalogueItemInSupabase(itemId: string): Promi
   }
 }
 
+const AUDIT_LOG_SELECT_COLUMNS =
+  'id,item_id,legacy_item_id,event,detail,item_name,sku,actor_name,status,previous_value,new_value,created_at';
+
+function normalizeAuditStatus(status: unknown): CatalogAuditLog['status'] {
+  return status === 'Approved' ||
+    status === 'Pending' ||
+    status === 'Rejected' ||
+    status === 'Draft' ||
+    status === 'Archived' ||
+    status === 'Updated' ||
+    status === 'Deleted'
+    ? status
+    : 'Updated';
+}
+
+function mapAuditRowToCatalogAuditLog(row: DbMasterCatalogueAuditRow): CatalogAuditLog {
+  const createdAtDate = row.created_at ? new Date(row.created_at) : null;
+  const timestamp = createdAtDate && !Number.isNaN(createdAtDate.getTime()) ? createdAtDate.getTime() : 0;
+  return {
+    id: String(row.id),
+    event: String(row.event ?? 'Updated'),
+    detail: String(row.detail ?? ''),
+    itemId: row.item_id ?? row.legacy_item_id ?? undefined,
+    itemName: row.item_name ?? undefined,
+    sku: row.sku ?? undefined,
+    user: row.actor_name?.trim() || 'Internal User',
+    date: createdAtDate ? formatAuditDate(createdAtDate) : '',
+    timestamp,
+    status: normalizeAuditStatus(row.status),
+    previousValue: row.previous_value ?? undefined,
+    newValue: row.new_value ?? undefined,
+  };
+}
+
+async function resolveCurrentAuditActor(explicitActorName?: string): Promise<{
+  actorName: string;
+  actorAuthUserId: string | null;
+}> {
+  const trimmedExplicit = explicitActorName?.trim();
+  let actorAuthUserId: string | null = null;
+  let authEmail: string | null = null;
+  let authMetaName: string | null = null;
+
+  try {
+    if (supabase?.auth?.getUser) {
+      const { data } = await supabase.auth.getUser();
+      const authUser = data?.user;
+      if (authUser) {
+        actorAuthUserId = authUser.id ?? null;
+        authEmail = authUser.email ?? null;
+        const meta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
+        if (typeof meta.full_name === 'string' && meta.full_name.trim()) {
+          authMetaName = meta.full_name.trim();
+        } else if (typeof meta.name === 'string' && meta.name.trim()) {
+          authMetaName = meta.name.trim();
+        }
+      }
+    }
+  } catch {
+    // Ignore auth lookup errors and fall back cleanly
+  }
+
+  if (trimmedExplicit) {
+    return { actorName: trimmedExplicit, actorAuthUserId };
+  }
+
+  if (actorAuthUserId && typeof supabase?.from === 'function') {
+    try {
+      const { data: profile } = await supabase
+        .from('nido_users')
+        .select('name, nido_roles(name)')
+        .eq('auth_user_id', actorAuthUserId)
+        .maybeSingle();
+
+      const profileRow = profile as {
+        name?: string | null;
+        nido_roles?: { name?: string | null } | Array<{ name?: string | null }> | null;
+      } | null;
+      const profileName = profileRow?.name?.trim();
+      const roleObj = Array.isArray(profileRow?.nido_roles) ? profileRow?.nido_roles[0] : profileRow?.nido_roles;
+      const roleName = roleObj?.name?.trim();
+      if (profileName) {
+        return {
+          actorName: roleName ? `${profileName} (${roleName})` : profileName,
+          actorAuthUserId,
+        };
+      }
+    } catch {
+      // Ignore profile lookup errors and fall back to auth metadata/email
+    }
+  }
+
+  return {
+    actorName: authMetaName || authEmail || 'Internal User',
+    actorAuthUserId,
+  };
+}
+
 export async function loadMasterCatalogueAuditLogsFromSupabase(): Promise<CatalogAuditLog[]> {
   assertSupabaseFrom();
   const { data, error } = await supabase
     .from('master_catalogue_audit_logs')
-    .select('id,item_id,legacy_item_id,event,detail,item_name,sku,actor_name,status,previous_value,new_value,created_at')
+    .select(AUDIT_LOG_SELECT_COLUMNS)
     .order('created_at', { ascending: false })
     .limit(500);
 
@@ -347,38 +445,7 @@ export async function loadMasterCatalogueAuditLogsFromSupabase(): Promise<Catalo
     throw new Error(error.message || 'Unable to load master catalogue audit logs.');
   }
 
-  return (Array.isArray(data) ? (data as DbMasterCatalogueAuditRow[]) : []).map((row) => ({
-    id: String(row.id),
-    event: String(row.event ?? 'Updated'),
-    detail: String(row.detail ?? ''),
-    itemId: row.item_id ?? row.legacy_item_id ?? undefined,
-    itemName: row.item_name ?? undefined,
-    sku: row.sku ?? undefined,
-    user: row.actor_name || 'System Owner',
-    date: row.created_at
-      ? new Date(row.created_at).toLocaleString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        })
-      : '',
-    timestamp: row.created_at ? new Date(row.created_at).getTime() : 0,
-    status:
-      row.status === 'Approved' ||
-      row.status === 'Pending' ||
-      row.status === 'Rejected' ||
-      row.status === 'Draft' ||
-      row.status === 'Archived' ||
-      row.status === 'Updated' ||
-      row.status === 'Deleted'
-        ? row.status
-        : 'Updated',
-    previousValue: row.previous_value ?? undefined,
-    newValue: row.new_value ?? undefined,
-  }));
+  return (Array.isArray(data) ? (data as DbMasterCatalogueAuditRow[]) : []).map(mapAuditRowToCatalogAuditLog);
 }
 
 export async function addMasterCatalogueAuditLogInSupabase(entry: {
@@ -391,25 +458,62 @@ export async function addMasterCatalogueAuditLogInSupabase(entry: {
   status: CatalogAuditLog['status'];
   previousValue?: string;
   newValue?: string;
-}): Promise<void> {
+}): Promise<CatalogAuditLog> {
   assertSupabaseFrom();
   const isUuid = Boolean(entry.itemId && isSupabaseUuid(entry.itemId));
-  const { error } = await supabase.from('master_catalogue_audit_logs').insert({
+  const { actorName, actorAuthUserId } = await resolveCurrentAuditActor(entry.actorName);
+
+  const insertQuery = supabase.from('master_catalogue_audit_logs').insert({
     item_id: isUuid ? entry.itemId : null,
     legacy_item_id: !isUuid && entry.itemId ? entry.itemId : null,
     event: entry.event,
     detail: entry.detail,
     item_name: entry.itemName ?? null,
     sku: entry.sku ?? null,
-    actor_name: entry.actorName || 'System Owner',
+    actor_auth_user_id: actorAuthUserId,
+    actor_name: actorName,
     status: entry.status,
     previous_value: entry.previousValue ?? null,
     new_value: entry.newValue ?? null,
   });
 
-  if (error) {
-    throw new Error(error.message || 'Unable to write master catalogue audit log.');
+  if (typeof (insertQuery as { select?: unknown }).select === 'function') {
+    const { data, error } = await (insertQuery as {
+      select: (columns: string) => {
+        single: () => Promise<{ data: DbMasterCatalogueAuditRow | null; error: { message?: string } | null }>;
+      };
+    })
+      .select(AUDIT_LOG_SELECT_COLUMNS)
+      .single();
+
+    if (error) {
+      throw new Error(error.message || 'Unable to write master catalogue audit log.');
+    }
+    if (data) {
+      return mapAuditRowToCatalogAuditLog(data);
+    }
+  } else {
+    const { error } = await (insertQuery as Promise<{ error: { message?: string } | null }>);
+    if (error) {
+      throw new Error(error.message || 'Unable to write master catalogue audit log.');
+    }
   }
+
+  const now = new Date();
+  return {
+    id: `cal-sb-${now.getTime()}`,
+    event: entry.event,
+    detail: entry.detail,
+    itemId: entry.itemId,
+    itemName: entry.itemName,
+    sku: entry.sku,
+    user: actorName,
+    date: formatAuditDate(now),
+    timestamp: now.getTime(),
+    status: entry.status,
+    previousValue: entry.previousValue,
+    newValue: entry.newValue,
+  };
 }
 
 export async function deleteMasterCatalogueAuditLogInSupabase(logId: string): Promise<void> {

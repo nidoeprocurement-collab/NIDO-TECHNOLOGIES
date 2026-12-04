@@ -24,9 +24,16 @@ import {
   updateMasterCatalogueItemInSupabase,
 } from '@/lib/masterCatalogueApi';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { useAuth } from '@/contexts/AuthContext';
 
 export default function AddMasterCatalogueItemWrapper() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const currentActorName = user?.name
+    ? user.role
+      ? `${user.name} (${user.role})`
+      : user.name
+    : user?.email || undefined;
   const { itemId } = useParams<{ itemId: string }>();
   const isEditMode = Boolean(itemId);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -435,6 +442,7 @@ export default function AddMasterCatalogueItemWrapper() {
         detail: `${persisted.productName} (${persisted.skuCode || persisted.masterProductCode || 'N/A'})`,
         itemName: persisted.productName,
         sku: persisted.skuCode || persisted.masterProductCode,
+        actorName: currentActorName,
         status: status === 'published' ? 'Approved' : isEditMode ? 'Updated' : 'Draft',
       }).catch(() => undefined);
 

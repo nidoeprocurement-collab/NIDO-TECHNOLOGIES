@@ -16,6 +16,7 @@ import {
 } from '@/lib/masterCatalogueApi';
 import { getAllVendorProducts } from '@/lib/vendorStore';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -322,6 +323,12 @@ const emptyItem: Omit<CatalogItem, 'id'> = {
 
 export default function CatalogUpdatesTab() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const currentActorName = user?.name
+    ? user.role
+      ? `${user.name} (${user.role})`
+      : user.name
+    : user?.email || undefined;
   const [items, setItems] = useState<CatalogItem[]>(() => {
     const stored = getCatalogProducts().map(p => ({
       id: String(p.id ?? ''),
@@ -380,10 +387,34 @@ export default function CatalogUpdatesTab() {
     const handleAuditUpdate = () => {
       setAuditLogs(getCatalogAuditLogs());
     };
-    handleAuditUpdate();
     window.addEventListener(CATALOG_AUDIT_EVENT, handleAuditUpdate);
     return () => window.removeEventListener(CATALOG_AUDIT_EVENT, handleAuditUpdate);
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'approvals-audit') return;
+    void loadMasterCatalogueAuditLogsFromSupabase()
+      .then((remoteLogs) => {
+        if (Array.isArray(remoteLogs)) {
+          setAuditLogs(remoteLogs);
+        }
+      })
+      .catch(() => undefined);
+  }, [activeTab]);
+
+  const recordAuditLog = async (
+    entry: Omit<Parameters<typeof addMasterCatalogueAuditLogInSupabase>[0], 'actorName'>,
+  ) => {
+    try {
+      const savedLog = await addMasterCatalogueAuditLogInSupabase({
+        ...entry,
+        actorName: currentActorName,
+      });
+      setAuditLogs(prev => [savedLog, ...prev.filter(l => l.id !== savedLog.id)]);
+    } catch {
+      // Non-blocking audit log failure
+    }
+  };
 
   // Dialogs
   const [addDialogOpen, setAddDialogOpen] = useState(false);
@@ -655,7 +686,7 @@ export default function CatalogUpdatesTab() {
         ? await archiveMasterCatalogueItemInSupabase(product.id)
         : { ...product, publishStatus: 'archived' as const };
       saveCatalogProduct(updated, { skipAudit: true });
-      void addMasterCatalogueAuditLogInSupabase({
+      void recordAuditLog({
         itemId: updated.id,
         event: 'Item Archived',
         detail: `Archived product: ${updated.productName}`,
@@ -664,7 +695,7 @@ export default function CatalogUpdatesTab() {
         status: 'Archived',
         previousValue: product.publishStatus,
         newValue: 'archived',
-      }).catch(() => undefined);
+      });
       removeArchivedProductFromDownstream(product.id, product.masterProductCode);
       setItems(prev => prev.map(i => i.id === archiveConfirmItem.id ? { ...i, publishStatus: 'archived' as const } : i));
       toast.success(`"${archiveConfirmItem.name}" archived`);
@@ -685,7 +716,7 @@ export default function CatalogUpdatesTab() {
         ? await updateMasterCatalogueItemInSupabase(candidate)
         : candidate;
       saveCatalogProduct(updated, { skipAudit: true });
-      void addMasterCatalogueAuditLogInSupabase({
+      void recordAuditLog({
         itemId: updated.id,
         event: newStatus === 'published' ? 'Item Approved' : 'Status Changed',
         detail: `${updated.productName} status updated from ${product.publishStatus} to ${newStatus}`,
@@ -694,7 +725,7 @@ export default function CatalogUpdatesTab() {
         status: newStatus === 'published' ? 'Approved' : newStatus === 'pending' ? 'Pending' : 'Draft',
         previousValue: product.publishStatus,
         newValue: newStatus,
-      }).catch(() => undefined);
+      });
       setItems(prev => prev.map(i => i.id === id ? { ...i, publishStatus: newStatus } : i));
       const label = newStatus.charAt(0).toUpperCase() + newStatus.slice(1);
       toast.success(newStatus === 'published' ? `"${product.productName}" published successfully` : `Status updated to ${label}`);
@@ -731,6 +762,16 @@ export default function CatalogUpdatesTab() {
           ? await updateMasterCatalogueItemInSupabase(candidate)
           : candidate;
         saveCatalogProduct(updated, { skipAudit: true });
+        void recordAuditLog({
+          itemId: updated.id,
+          event: newStatus === 'published' ? 'Item Approved' : 'Bulk Status Update',
+          detail: `${updated.productName} status updated from ${product.publishStatus} to ${newStatus}`,
+          itemName: updated.productName,
+          sku: updated.skuCode || updated.masterProductCode,
+          status: newStatus === 'published' ? 'Approved' : newStatus === 'pending' ? 'Pending' : 'Draft',
+          previousValue: product.publishStatus,
+          newValue: newStatus,
+        });
       }
       setItems(prev => prev.map(i => ids.includes(i.id) ? { ...i, publishStatus: newStatus } : i));
       const label = newStatus.charAt(0).toUpperCase() + newStatus.slice(1);
@@ -782,7 +823,7 @@ export default function CatalogUpdatesTab() {
           ? await archiveMasterCatalogueItemInSupabase(product.id)
           : { ...product, publishStatus: 'archived' as const };
         saveCatalogProduct(updated, { skipAudit: true });
-        void addMasterCatalogueAuditLogInSupabase({
+        void recordAuditLog({
           itemId: updated.id,
           event: 'Item Archived',
           detail: `Archived product: ${updated.productName}`,
@@ -791,7 +832,7 @@ export default function CatalogUpdatesTab() {
           status: 'Archived',
           previousValue: product.publishStatus,
           newValue: 'archived',
-        }).catch(() => undefined);
+        });
         removeArchivedProductFromDownstream(product.id, product.masterProductCode);
         archivedIds.push(id);
       }
@@ -835,6 +876,16 @@ export default function CatalogUpdatesTab() {
         ? await updateMasterCatalogueItemInSupabase(candidate)
         : candidate;
       saveCatalogProduct(updated, { skipAudit: true });
+      void recordAuditLog({
+        itemId: updated.id,
+        event: 'Item Restored',
+        detail: `Restored product to draft: ${updated.productName}`,
+        itemName: updated.productName,
+        sku: updated.skuCode || updated.masterProductCode,
+        status: 'Updated',
+        previousValue: product.publishStatus,
+        newValue: 'draft',
+      });
       setItems(prev => prev.map(i => i.id === id ? { ...i, publishStatus: 'draft' as const } : i));
       toast.success('Product restored to Draft');
     } catch (err) {
@@ -849,6 +900,16 @@ export default function CatalogUpdatesTab() {
         await deleteMasterCatalogueItemInSupabase(deleteConfirmItem.id);
       }
       deleteCatalogProduct(deleteConfirmItem.id);
+      void recordAuditLog({
+        itemId: deleteConfirmItem.id,
+        event: 'Item Deleted',
+        detail: `Permanently deleted archived product: ${deleteConfirmItem.name}`,
+        itemName: deleteConfirmItem.name,
+        sku: deleteConfirmItem.sku,
+        status: 'Deleted',
+        previousValue: 'archived',
+        newValue: 'deleted',
+      });
       setItems(prev => prev.filter(i => i.id !== deleteConfirmItem.id));
       setSelectedIds(prev => prev.filter(id => id !== deleteConfirmItem.id));
       toast.success(`"${deleteConfirmItem.name}" permanently removed from Master Catalogue`);
@@ -870,6 +931,16 @@ export default function CatalogUpdatesTab() {
           await deleteMasterCatalogueItemInSupabase(item.id);
         }
         deleteCatalogProduct(item.id);
+        void recordAuditLog({
+          itemId: item.id,
+          event: 'Item Deleted',
+          detail: `Permanently deleted archived product: ${item.name}`,
+          itemName: item.name,
+          sku: item.sku,
+          status: 'Deleted',
+          previousValue: 'archived',
+          newValue: 'deleted',
+        });
       }
       setItems(prev => prev.filter(i => i.publishStatus !== 'archived'));
       toast.success(`${archivedItems.length} archived product${archivedItems.length > 1 ? 's' : ''} permanently removed`);
@@ -1715,85 +1786,6 @@ export default function CatalogUpdatesTab() {
             </div>
           )}
 
-          {/* Live Activity Summary Card (Bottom of Catalogue Tab) */}
-          <Card className="w-full min-w-0 border-gray-200">
-            <CardHeader className="flex flex-col items-start gap-3 border-b border-gray-200 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="text-base font-semibold flex items-center gap-2">
-                  <ShieldCheck size={18} className="text-blue-600" />
-                  Recent Approval &amp; Audit Activity
-                </CardTitle>
-                <p className="text-xs text-gray-500 mt-1">
-                  Live real-time audit trail of catalogue events and approval state changes.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2 border-gray-300 text-gray-700 hover:bg-gray-100"
-                  onClick={exportAuditLogs}
-                  disabled={auditLogs.length === 0}
-                >
-                  <Download size={14} /> Export CSV
-                </Button>
-                <Button
-                  size="sm"
-                  className="bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
-                  onClick={() => setActiveTab('approvals-audit')}
-                >
-                  Manage Approvals &amp; Logs →
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="min-w-0 overflow-x-auto pt-6">
-              {auditLogs.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  <Clock size={36} className="mx-auto text-gray-300 mb-2" />
-                  <p className="text-sm font-medium text-gray-700">No audit logs recorded yet</p>
-                  <p className="text-xs text-gray-500 mt-1">Actions like adding, publishing, editing, or archiving items will be logged here live.</p>
-                </div>
-              ) : (
-                <Table className="min-w-[720px]">
-                  <TableHeader>
-                    <TableRow className="border-gray-200 bg-gray-50">
-                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Event &amp; Detail</TableHead>
-                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Product / SKU</TableHead>
-                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">User</TableHead>
-                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Date &amp; Time</TableHead>
-                      <TableHead className="text-gray-700 font-semibold uppercase text-xs">Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {auditLogs.slice(0, 5).map((log) => (
-                      <TableRow key={log.id} className="border-gray-200 hover:bg-gray-50">
-                        <TableCell>
-                          <div className="flex items-start gap-2.5">
-                            <span className="mt-0.5">{getEventIcon(log.event)}</span>
-                            <div>
-                              <p className="text-sm font-medium text-gray-900">{log.event}</p>
-                              <p className="text-xs text-muted-foreground">{log.detail}</p>
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <p className="text-sm font-medium text-gray-800">{log.itemName || '-'}</p>
-                          <p className="text-xs font-mono text-gray-500">{log.sku || '-'}</p>
-                        </TableCell>
-                        <TableCell className="text-sm text-gray-700">
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gray-100 text-xs font-medium">
-                            {log.user}
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-xs text-gray-600">{log.date}</TableCell>
-                        <TableCell>{getAuditStatusBadge(log.status)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
         </TabsContent>
 
         {/* ─── TAB 2: LIVE APPROVAL & AUDIT LOGS WORKSPACE ───────────────────────── */}

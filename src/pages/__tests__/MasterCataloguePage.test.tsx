@@ -4,6 +4,17 @@ import { MemoryRouter } from "react-router-dom";
 import MasterCataloguePage from "@/pages/MasterCataloguePage";
 import * as masterCatalogueApi from "@/lib/masterCatalogueApi";
 
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({
+    user: {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "Platform Admin User",
+      email: "platform.admin@nido.test",
+      role: "Platform Admin",
+    },
+  }),
+}));
+
 describe("MasterCataloguePage Supabase integration", () => {
   const sampleItem = {
     id: "11111111-1111-4111-8111-111111111111",

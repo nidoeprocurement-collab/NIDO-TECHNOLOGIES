@@ -44,13 +44,19 @@ export function getCurrentAuditUser(): string {
   } catch {
     // fallback
   }
-  return 'System Owner';
+  return 'Internal User';
 }
 
 export function formatAuditDate(d: Date = new Date()): string {
+  if (Number.isNaN(d.getTime())) return '';
   const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const timeStr = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-  return `${dateStr} ${timeStr}`;
+  const timeStr = d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+  return `${dateStr}, ${timeStr}`;
 }
 
 export function getCatalogAuditLogs(): CatalogAuditLog[] {
@@ -68,7 +74,7 @@ export function getCatalogAuditLogs(): CatalogAuditLog[] {
         itemId: typeof log.itemId === 'string' ? log.itemId : undefined,
         itemName: typeof log.itemName === 'string' ? log.itemName : undefined,
         sku: typeof log.sku === 'string' ? log.sku : undefined,
-        user: typeof log.user === 'string' && log.user ? log.user : 'System Owner',
+        user: typeof log.user === 'string' && log.user ? log.user : 'Internal User',
         date: typeof log.date === 'string' ? log.date : '',
         timestamp: Number(log.timestamp) || 0,
         status:
