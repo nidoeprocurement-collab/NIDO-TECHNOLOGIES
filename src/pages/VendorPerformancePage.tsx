@@ -204,6 +204,7 @@ function vendorPerfTrend(orders: StoredPO[], quality: number) {
 
 /* ─── Main page ─────────────────────────────────────────────────────────── */
 export default function VendorPerformancePage({ vendor }: { vendor?: StoredVendor } = {}) {
+  const scoped = Boolean(vendor);
   const [spendPeriod, setSpendPeriod]   = useState<Period>("Monthly");
   const [perfPeriod,  setPerfPeriod]    = useState<Period>("Monthly");
   const [dataVersion, setDataVersion] = useState(0);
@@ -308,7 +309,7 @@ export default function VendorPerformancePage({ vendor }: { vendor?: StoredVendo
 
   return (
     <div className="min-h-screen bg-white font-sans">
-      <div className="max-w-[1280px]px-2 py-2 space-y-4">
+      <div className="max-w-[1280px] px-2 py-2 space-y-4">
 
         {/* ── Stat cards ── */}
         <div className="grid grid-cols-5 gap-4">
