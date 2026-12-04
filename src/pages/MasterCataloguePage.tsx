@@ -658,7 +658,9 @@ export default function CatalogUpdatesTab() {
   ) => {
     if (remoteAssignedIds.has(product.id)) return true;
     const code = String(product.masterProductCode || '').trim().toLowerCase();
-    return getAllVendorProducts().some(
+    const vendorProductsByVendor = getAllVendorProducts();
+    const allVendorProducts = Object.values(vendorProductsByVendor).flat();
+    return allVendorProducts.some(
       (vp) =>
         vp.id === product.id ||
         (code !== '' && String(vp.masterProductCode || '').trim().toLowerCase() === code),
