@@ -296,7 +296,7 @@ function enrichWithLegacyCoreModulePermissions(
   const enriched: Record<string, ModulePermissions> = { ...permissions };
   for (const opt of ROLE_PERMISSION_MODULE_OPTIONS) {
     const modPerm = permissions[opt.key];
-    if (!modPerm || !opt.legacyKey || Object.prototype.hasOwnProperty.call(permissions, opt.legacyKey)) {
+    if (!modPerm || !opt.legacyKey) {
       continue;
     }
     const existing = enriched[opt.legacyKey] ?? {};

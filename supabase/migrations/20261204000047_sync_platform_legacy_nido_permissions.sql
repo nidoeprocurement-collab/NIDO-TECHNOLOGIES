@@ -2,6 +2,13 @@
 -- also honor their corresponding 1:1 platform_* module key (e.g. 'platform_clients'),
 -- and backfill missing core module rows in nido_role_permissions for existing roles.
 
+INSERT INTO public.nido_module_catalog (module_key, label, category, parent_module_key, sort_order, is_active)
+VALUES
+  ('finance',                          'Finance',                  'core', NULL,           55, true),
+  ('approval_workflows',               'Approval Workflows',       'core', 'configuration', 86, true),
+  ('platform_configuration_approvals', 'Configuration › Approvals','page', 'configuration', 186, true)
+ON CONFLICT (module_key) DO NOTHING;
+
 INSERT INTO public.nido_role_permissions (
   role_id,
   module_key,
