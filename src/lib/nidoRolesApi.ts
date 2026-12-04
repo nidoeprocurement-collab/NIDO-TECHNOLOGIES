@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { ROLE_PERMISSION_MODULE_OPTIONS } from '@/lib/platformModuleCatalog';
 import {
   type NidoRole,
   SYSTEM_OWNER_ROLE,
@@ -289,15 +290,37 @@ export async function updateNidoRoleInSupabase(
   };
 }
 
+function enrichWithLegacyCoreModulePermissions(
+  permissions: Record<string, ModulePermissions>,
+): Record<string, ModulePermissions> {
+  const enriched: Record<string, ModulePermissions> = { ...permissions };
+  for (const opt of ROLE_PERMISSION_MODULE_OPTIONS) {
+    const modPerm = permissions[opt.key];
+    if (!modPerm || !opt.legacyKey || Object.prototype.hasOwnProperty.call(permissions, opt.legacyKey)) {
+      continue;
+    }
+    const existing = enriched[opt.legacyKey] ?? {};
+    const merged: ModulePermissions = { ...existing };
+    for (const [action, allowed] of Object.entries(modPerm)) {
+      if (allowed) {
+        (merged as Record<string, boolean>)[action] = true;
+      }
+    }
+    enriched[opt.legacyKey] = merged;
+  }
+  return enriched;
+}
+
 export async function saveNidoRolePermissionsInSupabase(
   roleId: string,
   permissions: Record<string, ModulePermissions>,
 ): Promise<void> {
+  const enrichedPermissions = enrichWithLegacyCoreModulePermissions(permissions);
   await invokeManageNidoRoles(
     {
       action: 'save_role_permissions',
       role_id: roleId,
-      permissions,
+      permissions: enrichedPermissions,
     },
     'Unable to save role permissions in Supabase.',
   );
