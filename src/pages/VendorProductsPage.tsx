@@ -29,8 +29,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { usePermissions } from "@/contexts/PermissionsContext";
-import { getCatalogProducts, type CatalogProduct } from "@/lib/catalogStore";
-import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
+import {
+  generateMasterProductCode,
+  getCatalogProducts,
+  saveCatalogProduct,
+  type CatalogProduct,
+} from "@/lib/catalogStore";
+import {
+  createMasterCatalogueItemInSupabase,
+  loadMasterCatalogueFromSupabase,
+} from "@/lib/masterCatalogueApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import {
   getVendorProducts,
   removeVendorProduct,
@@ -40,6 +49,7 @@ import {
   VendorProduct,
 } from "@/lib/vendorStore";
 import {
+  assignVendorProductsInSupabase,
   loadVendorProductsFromSupabase,
   removeVendorProductInSupabase,
   updateVendorProductInSupabase,
@@ -911,7 +921,24 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
       const rows = parseVendorProductImportFile(file.name.endsWith(".json") ? file.name : "import.csv", raw);
       if (rows.length === 0) throw new Error("The file has no product rows.");
 
-      const currentProducts = getVendorProducts(vendorId);
+      const masterCatalogList = catalogProducts.length > 0
+        ? [...catalogProducts]
+        : await loadMasterCatalogueFromSupabase().catch(() => getCatalogProducts());
+
+      const masterById = new Map<string, CatalogProduct>();
+      const masterByMpc = new Map<string, CatalogProduct>();
+      const masterBySku = new Map<string, CatalogProduct>();
+      const masterByName = new Map<string, CatalogProduct>();
+
+      const indexMasterProduct = (product: CatalogProduct) => {
+        if (product.id) masterById.set(product.id.toLowerCase(), product);
+        if (product.masterProductCode) masterByMpc.set(product.masterProductCode.trim().toLowerCase(), product);
+        if (product.skuCode) masterBySku.set(product.skuCode.trim().toLowerCase(), product);
+        if (product.productName) masterByName.set(product.productName.trim().toLowerCase(), product);
+      };
+      masterCatalogList.forEach(indexMasterProduct);
+
+      const currentProducts = vendorProducts.length > 0 ? vendorProducts : getVendorProducts(vendorId);
       const existingById = new Map<string, VendorProduct>();
       const existingByVpc = new Map<string, VendorProduct>();
       const existingByMpc = new Map<string, VendorProduct>();
@@ -928,6 +955,8 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
 
       const pending: Array<Omit<VendorProduct, "vendorProductCode"> & { vendorProductCode?: string }> = [];
       let updatedCount = 0;
+      let skippedCount = 0;
+      const createdMasters: CatalogProduct[] = [];
 
       for (const rawRow of rows) {
         const row = Object.entries(rawRow).reduce<Record<string, string>>((result, [key, value]) => {
@@ -941,69 +970,164 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
         const skuCode = normalizeImportValue(row, "skuCode", "sku");
         const productName = normalizeImportValue(row, "productName", "name");
 
-        // Match directly against existing vendor products without linking to master catalog
-        const existing = (rowId ? existingById.get(rowId.toLowerCase()) : undefined)
-          || (vendorProductCode ? existingByVpc.get(vendorProductCode.toLowerCase()) : undefined)
-          || (masterProductCode ? existingByMpc.get(masterProductCode.toLowerCase()) : undefined)
-          || (skuCode ? existingBySku.get(skuCode.toLowerCase()) : undefined)
-          || (productName ? existingByName.get(productName.toLowerCase()) : undefined);
+        let master = (rowId ? masterById.get(rowId.toLowerCase()) : undefined)
+          || (masterProductCode ? masterByMpc.get(masterProductCode.toLowerCase()) : undefined)
+          || (skuCode ? masterBySku.get(skuCode.toLowerCase()) : undefined)
+          || (productName ? masterByName.get(productName.toLowerCase()) : undefined);
 
         const rawPhysicalType = normalizeImportValue(row, "physicalType", "productType", "type");
-        const physicalType = rawPhysicalType
+        const fallbackPhysicalType = rawPhysicalType
+          || (catalogType === "digital" ? "Digital Licence" : "Physical Product");
+        const parsedVariations = parseVendorProductVariations(rawRow);
+        const parsedImages = parseVendorProductArrayField<string>(rawRow, "images");
+        const importedStatus = normalizeImportValue(row, "status").toLowerCase();
+        const price = normalizeImportValue(row, "price", "purchasePrice");
+        const moq = normalizeImportValue(row, "moq", "minimumOrderQuantity") || "1";
+        const leadTime = normalizeImportValue(row, "leadTime", "leadTimeDays");
+        const stock = normalizeImportValue(row, "stock", "currentStock") || "0";
+        const category = normalizeImportValue(row, "category") || "General";
+        const brand = normalizeImportValue(row, "brand");
+
+        // If the product is not yet in Master Catalogue, create it there first so vendor product
+        // details and master_catalogue_item_id match Master Catalogue.
+        if (!master && isSupabaseUuid(vendorId)) {
+          if (!productName) {
+            skippedCount += 1;
+            continue;
+          }
+          try {
+            const isDigNew = catalogType === "digital" || isDigitalOnlyType(getProductType(fallbackPhysicalType));
+            const newMasterCandidate: CatalogProduct = {
+              id: `mc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              masterProductCode: masterProductCode || generateMasterProductCode(),
+              skuCode: skuCode || "",
+              productName,
+              productType: "Product",
+              physicalType: fallbackPhysicalType,
+              category,
+              subcategory: "",
+              brand,
+              tags: [],
+              description: "",
+              specifications: [],
+              generalSpecs: [],
+              variations: parsedVariations.found ? parsedVariations.value : [],
+              productNotes: "",
+              videoUrl: "",
+              images: parsedImages.found ? parsedImages.value : [],
+              publishStatus: "published",
+              hsnCode: "",
+              gstPercentage: 0,
+              initialStock: Math.max(0, Math.trunc(Number(stock) || 0)),
+              minStockThreshold: 1,
+              price: isDigNew ? 0 : Math.max(0, Number(price) || 0),
+              moq: Math.max(1, Math.trunc(Number(moq) || 1)),
+              leadTime: leadTime || (isDigNew ? "Instant" : "1 Day"),
+              warranty: "",
+            };
+            master = await createMasterCatalogueItemInSupabase(newMasterCandidate);
+            saveCatalogProduct(master, { skipAudit: true });
+            indexMasterProduct(master);
+            createdMasters.push(master);
+          } catch {
+            skippedCount += 1;
+            continue;
+          }
+        }
+
+        const existing = (master?.id ? existingById.get(master.id.toLowerCase()) : undefined)
+          || (rowId ? existingById.get(rowId.toLowerCase()) : undefined)
+          || (vendorProductCode ? existingByVpc.get(vendorProductCode.toLowerCase()) : undefined)
+          || (master?.masterProductCode ? existingByMpc.get(master.masterProductCode.trim().toLowerCase()) : undefined)
+          || (masterProductCode ? existingByMpc.get(masterProductCode.toLowerCase()) : undefined)
+          || (master?.skuCode ? existingBySku.get(master.skuCode.trim().toLowerCase()) : undefined)
+          || (skuCode ? existingBySku.get(skuCode.toLowerCase()) : undefined)
+          || (master?.productName ? existingByName.get(master.productName.trim().toLowerCase()) : undefined)
+          || (productName ? existingByName.get(productName.toLowerCase()) : undefined);
+
+        const physicalType = master?.physicalType
+          || rawPhysicalType
           || existing?.physicalType
           || (catalogType === "digital" ? "Digital Licence" : "Physical Product");
 
-        // Parse variations from the uploaded file only
-        const variations = parseVendorProductVariations(rawRow, existing?.variations);
-        const images = parseVendorProductArrayField<string>(rawRow, "images");
-        const importedStatus = normalizeImportValue(row, "status").toLowerCase();
-
         const isDigital = catalogType === "digital" || isDigitalOnlyType(getProductType(physicalType));
-        const price = normalizeImportValue(row, "price", "purchasePrice");
         const resolvedPrice = isDigital
           ? (price || existing?.price || "0")
-          : (price || existing?.price || "");
+          : (price || existing?.price || (master?.price ? String(master.price) : ""));
 
         const resolvedStatus: "Active" | "Inactive" =
           importedStatus === "inactive" ? "Inactive" :
             importedStatus === "active" ? "Active" :
               existing?.status || "Active";
 
+        // Preserve Master Catalogue variations structure, merging any imported variation prices
+        const resolvedVariations = (() => {
+          if (master?.variations && master.variations.length > 0) {
+            if (!parsedVariations.found) return master.variations;
+            const importedOptionPrices = new Map<string, number>();
+            parsedVariations.value.forEach((v) => {
+              v.options.forEach((opt) => {
+                importedOptionPrices.set(`${v.field.trim().toLowerCase()}::${opt.label.trim().toLowerCase()}`, opt.priceAdjustment);
+              });
+            });
+            return master.variations.map((v) => ({
+              ...v,
+              options: v.options.map((opt) => {
+                const key = `${v.field.trim().toLowerCase()}::${opt.label.trim().toLowerCase()}`;
+                return importedOptionPrices.has(key)
+                  ? { ...opt, priceAdjustment: importedOptionPrices.get(key)! }
+                  : opt;
+              }),
+            }));
+          }
+          if (parsedVariations.found) return parsedVariations.value;
+          return existing?.variations || [];
+        })();
+
+        const resolvedImages = master?.images && master.images.length > 0
+          ? master.images
+          : (parsedImages.found ? parsedImages.value : existing?.images || []);
+
         const updates: Partial<VendorProduct> = {
-          skuCode: skuCode || existing?.skuCode || "",
-          productName: productName || existing?.productName || "Product",
-          category: normalizeImportValue(row, "category") || existing?.category || "General",
-          brand: normalizeImportValue(row, "brand") || existing?.brand || "",
+          skuCode: master?.skuCode || skuCode || existing?.skuCode || "",
+          productName: master?.productName || productName || existing?.productName || "Product",
+          category: master?.category || category || existing?.category || "General",
+          brand: master?.brand || brand || existing?.brand || "",
           physicalType,
-          images: images.found ? images.value : existing?.images || [],
-          // Only the variations present in the uploaded file get matched to the vendor digital products
-          variations: variations.found ? variations.value : existing?.variations || [],
+          images: resolvedImages,
+          variations: resolvedVariations,
           price: resolvedPrice,
-          moq: normalizeImportValue(row, "moq", "minimumOrderQuantity") || existing?.moq || "1",
-          leadTime: normalizeImportValue(row, "leadTime", "leadTimeDays") || existing?.leadTime || (isDigital ? "Instant" : "1 Day"),
-          stock: normalizeImportValue(row, "stock", "currentStock") || existing?.stock || "0",
-          physicalStock: normalizeImportValue(row, "physicalStock") || existing?.physicalStock || existing?.stock || "0",
+          moq: moq || existing?.moq || (master?.moq ? String(master.moq) : "1"),
+          leadTime: leadTime || existing?.leadTime || master?.leadTime || (isDigital ? "Instant" : "1 Day"),
+          stock: stock || existing?.stock || "0",
+          physicalStock: normalizeImportValue(row, "physicalStock") || stock || existing?.physicalStock || existing?.stock || "0",
           incomingStock: normalizeImportValue(row, "incomingStock") || existing?.incomingStock || "0",
           reservedStock: existing?.reservedStock || "0",
           lastStockUpdate: normalizeImportValue(row, "lastStockUpdate") || existing?.lastStockUpdate || new Date().toISOString(),
           vendorProductCode: vendorProductCode || existing?.vendorProductCode || "",
-          masterProductCode: masterProductCode || existing?.masterProductCode || "",
+          masterProductCode: master?.masterProductCode || masterProductCode || existing?.masterProductCode || "",
           addedAt: normalizeImportValue(row, "addedAt") || existing?.addedAt
             || new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }),
           status: resolvedStatus,
         };
 
         if (existing) {
-          updateVendorProduct(vendorId, existing.id, updates);
-          const updated = { ...existing, ...updates };
-          existingById.set(existing.id.toLowerCase(), updated as VendorProduct);
+          const targetId = master?.id || existing.id;
+          if (isSupabaseUuid(vendorId) && isSupabaseUuid(targetId)) {
+            const savedUpdate = await updateVendorProductInSupabase(vendorId, targetId, updates);
+            updateVendorProduct(vendorId, existing.id, savedUpdate);
+          } else {
+            updateVendorProduct(vendorId, existing.id, updates);
+          }
+          const updated = { ...existing, ...updates, id: targetId };
+          existingById.set(updated.id.toLowerCase(), updated as VendorProduct);
           if (updated.vendorProductCode) existingByVpc.set(updated.vendorProductCode.trim().toLowerCase(), updated as VendorProduct);
           if (updated.masterProductCode) existingByMpc.set(updated.masterProductCode.trim().toLowerCase(), updated as VendorProduct);
           if (updated.skuCode) existingBySku.set(updated.skuCode.trim().toLowerCase(), updated as VendorProduct);
           if (updated.productName) existingByName.set(updated.productName.trim().toLowerCase(), updated as VendorProduct);
           updatedCount += 1;
         } else {
-          const newId = rowId || `vp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${pending.length}`;
+          const newId = master?.id || rowId || `vp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${pending.length}`;
           const newProduct = {
             id: newId,
             vendorId,
@@ -1013,26 +1137,52 @@ export default function VendorProductsPage({ vendorId: propVendorId }: { vendorI
           pending.push(newProduct);
           existingById.set(newId.toLowerCase(), newProduct as unknown as VendorProduct);
           if (newProduct.vendorProductCode) existingByVpc.set(newProduct.vendorProductCode.trim().toLowerCase(), newProduct as unknown as VendorProduct);
+          if (newProduct.masterProductCode) existingByMpc.set(newProduct.masterProductCode.trim().toLowerCase(), newProduct as unknown as VendorProduct);
           if (newProduct.skuCode) existingBySku.set(newProduct.skuCode.trim().toLowerCase(), newProduct as unknown as VendorProduct);
           if (newProduct.productName) existingByName.set(newProduct.productName.trim().toLowerCase(), newProduct as unknown as VendorProduct);
         }
       }
 
+      if (createdMasters.length > 0) {
+        setCatalogProducts((prev) => [...createdMasters, ...prev.filter((p) => !createdMasters.some((m) => m.id === p.id))]);
+      }
+
       if (pending.length > 0) {
         const codes = reserveVendorProductCodes(pending.filter((product) => !product.vendorProductCode).length);
         let nextCode = 0;
-        addVendorProducts(vendorId, pending.map((product) => ({
+        const productsToAdd = pending.map((product) => ({
           ...product,
           vendorProductCode: product.vendorProductCode || codes[nextCode++],
-        } as VendorProduct)));
+        } as VendorProduct));
+
+        if (isSupabaseUuid(vendorId)) {
+          const savedRows = await assignVendorProductsInSupabase(vendorId, productsToAdd);
+          addVendorProducts(vendorId, savedRows);
+        } else {
+          addVendorProducts(vendorId, productsToAdd);
+        }
       }
 
-      setVendorProducts(getVendorProducts(vendorId));
+      if (isSupabaseUuid(vendorId)) {
+        const fresh = await loadVendorProductsFromSupabase(vendorId).catch(() => getVendorProducts(vendorId));
+        setVendorProducts(fresh);
+      } else {
+        setVendorProducts(getVendorProducts(vendorId));
+      }
+
       const importedCount = pending.length + updatedCount;
       if (importedCount === 0) {
-        toast.error("No rows could be imported.");
+        toast.error(
+          skippedCount > 0
+            ? `No rows could be imported (${skippedCount} row${skippedCount === 1 ? "" : "s"} could not be matched or created in Master Catalogue).`
+            : "No rows could be imported.",
+        );
+      } else if (skippedCount > 0) {
+        toast.warning(
+          `${importedCount} ${catalogType} product${importedCount === 1 ? "" : "s"} saved; ${skippedCount} row${skippedCount === 1 ? "" : "s"} skipped.`,
+        );
       } else {
-        toast.success(`${importedCount} ${catalogType} product${importedCount === 1 ? "" : "s"} imported.`);
+        toast.success(`${importedCount} ${catalogType} product${importedCount === 1 ? "" : "s"} imported and saved.`);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not read the import file.");
