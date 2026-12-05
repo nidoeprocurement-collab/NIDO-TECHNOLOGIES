@@ -34,7 +34,7 @@ import {
   saveClientContract,
 } from "@/lib/clientDataStore";
 import { getClients } from "@/lib/clientStore";
-import { loadConfig, subscribeToConfig } from "@/lib/configService";
+import { loadConfig, subscribeToConfig, syncConfigFromSupabase } from "@/lib/configService";
 import { formatAddressDetails } from "@/lib/addressTypes";
 import { useAuth } from "@/contexts/AuthContext";
 import ClientContractsList from "@/pages/ClientContractsList";
@@ -307,9 +307,26 @@ export function ContractDetailView({
   editOnOpen = false,
   onBack,
 }: ContractDetailViewProps) {
-  const [orgSettings, setOrgSettings] = useState(() => loadConfig()?.org ?? null);
-  useEffect(() => subscribeToConfig((cfg) => setOrgSettings(cfg?.org ?? null)), []);
+  const [orgSettings, setOrgSettings] = useState(() => loadConfig()?.organization ?? null);
+  useEffect(() => {
+    const unsubscribe = subscribeToConfig((cfg) => setOrgSettings(cfg?.organization ?? null));
+    let cancelled = false;
+    void syncConfigFromSupabase()
+      .then((hydrated) => {
+        if (!cancelled && hydrated?.organization) {
+          setOrgSettings(hydrated.organization);
+        }
+      })
+      .catch(() => {
+        // Keep cached general settings if offline/unavailable
+      });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
   const serviceProviderName = orgSettings?.companyName?.trim() || orgSettings?.displayName?.trim() || "Nido-Tech";
+  const serviceProviderLogoUrl = orgSettings?.logoUrl?.trim() || "";
   const serviceProviderGstin = orgSettings?.gstNumber?.trim() || "—";
   const serviceProviderAddress =
     orgSettings?.registeredAddress?.trim() ||
@@ -1248,9 +1265,17 @@ export function ContractDetailView({
             {/* Left — Service Provider */}
             <div className="w-full lg:w-64 lg:shrink-0">
               <div className="flex items-center gap-2 mb-2">
-                <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
-                  <span className="text-white font-black text-sm">{getInitials(serviceProviderName)}</span>
-                </div>
+                {serviceProviderLogoUrl ? (
+                  <img
+                    src={serviceProviderLogoUrl}
+                    alt={serviceProviderName}
+                    className="w-9 h-9 rounded-lg object-contain border border-gray-200 bg-white shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
+                    <span className="text-white font-black text-sm">{getInitials(serviceProviderName)}</span>
+                  </div>
+                )}
                 <div>
                   <p className="text-sm font-bold text-gray-900 leading-tight">{serviceProviderName}</p>
                   <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-medium">Service Provider (We)</span>
@@ -1277,7 +1302,7 @@ export function ContractDetailView({
               <p className="text-[11px] text-gray-400 mb-2">Between</p>
               <div className="flex items-center gap-3 mb-4">
                 <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 text-[11px] font-medium px-2 py-1 rounded">
-                  Nido-Tech<br /><span className="text-[10px] text-yellow-600">(Service Provider)</span>
+                  {serviceProviderName}<br /><span className="text-[10px] text-yellow-600">(Service Provider)</span>
                 </div>
                 <div className="flex items-center gap-0.5 text-gray-300">
                   <div className="w-8 h-px bg-gray-300" />
