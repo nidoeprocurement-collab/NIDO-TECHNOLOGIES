@@ -67,6 +67,7 @@ export default function ReviewPage() {
   const { items: cart, consumeCart } = useCart();
   const { addOrder, setOrders } = useMyOrders();
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const orderPlacedRef = useRef(false);
   const idempotencyKeyRef = useRef<string>(
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
@@ -445,32 +446,36 @@ export default function ReviewPage() {
     // Evaluate the selected client's active portal workflow immediately after
     // the order is created. If no workflow matches, the existing order flow
     // remains unchanged; matching requests become visible in the portal.
-    const approvalRequests = await createApprovalRequest({
-      module: "Order",
-      trigger: "Order created",
-      reference: orderNumber,
-      amount: totalAmount,
-      requestedBy: user?.id || "system",
-      requestedByName: orderedBy,
-      requestedByRole: user?.role || "",
-      userType: user?.userType || "nido_admin",
-      clientId: selectedClientId,
-      clientName,
-      context: {
+    try {
+      const approvalRequests = await createApprovalRequest({
+        module: "Order",
+        trigger: "Order created",
+        reference: orderNumber,
         amount: totalAmount,
-        orderNumber,
-        client: selectedClientId,
-        requester,
-      },
-    });
-    // If no active workflow matched, release the order immediately so the
-    // normal non-approval checkout path is unchanged. Matching NIDO or
-    // client workflows keep POs blocked until final approval.
-    if (approvalRequests.length === 0) {
-      createDraftPOsForOrder(orderNumber, itemsSnapshot.map((item) => ({
-        ...item,
-        subOrderId: item.subOrderId,
-      })), paymentTermsLabel);
+        requestedBy: user?.id || "system",
+        requestedByName: orderedBy,
+        requestedByRole: user?.role || "",
+        userType: user?.userType || "nido_admin",
+        clientId: selectedClientId,
+        clientName,
+        context: {
+          amount: totalAmount,
+          orderNumber,
+          client: selectedClientId,
+          requester,
+        },
+      });
+      // If no active workflow matched, release the order immediately so the
+      // normal non-approval checkout path is unchanged. Matching NIDO or
+      // client workflows keep POs blocked until final approval.
+      if (approvalRequests.length === 0) {
+        createDraftPOsForOrder(orderNumber, itemsSnapshot.map((item) => ({
+          ...item,
+          subOrderId: item.subOrderId,
+        })), paymentTermsLabel);
+      }
+    } catch {
+      // Order is already created; do not block navigation to the confirmation page.
     }
 
     if (!useSupabaseCheckout) {
@@ -486,11 +491,12 @@ export default function ReviewPage() {
       }
     }
 
-    consumeCart();
+    orderPlacedRef.current = true;
     localStorage.removeItem(DELIVERY_INSTRUCTIONS_KEY);
     localStorage.removeItem(ORDER_NOTES_KEY);
     localStorage.removeItem(selectedAddressKey(clientId));
     navigate(`${orderConfirmationPath}/${orderNumber}`, {
+      replace: true,
       state: {
         orderNumber,
         orderDate: today,
@@ -507,13 +513,14 @@ export default function ReviewPage() {
         paymentMethod: paymentSummary.label,
         paymentDetail: paymentSummary.detail,
         paymentTerms: paymentTermsLabel,
-        clientEmail: "owner@nidotech.com",
+        clientEmail: user?.email || "owner@nidotech.com",
         clientName,
       },
     });
+    consumeCart();
   };
 
-  if (cart.length === 0) {
+  if (cart.length === 0 && !orderPlacedRef.current) {
     return <Navigate to={cartPath} replace />;
   }
 
