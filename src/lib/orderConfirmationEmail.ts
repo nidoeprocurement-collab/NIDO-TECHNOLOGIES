@@ -1,5 +1,79 @@
-import { dispatchPlatformEmail, type PlatformEmailDispatchResult } from '@/lib/emailDispatchApi';
+import {
+  dispatchPlatformEmail,
+  type EmailErrorCategory,
+  type PlatformEmailDispatchResult,
+} from '@/lib/emailDispatchApi';
 import { formatCurrency } from '@/lib/formatters';
+
+export type OrderConfirmationEmailStatus = 'pending' | 'sent' | 'failed';
+
+export interface OrderConfirmationEmailRecord {
+  orderNumber: string;
+  toEmail: string;
+  status: OrderConfirmationEmailStatus;
+  attempts: number;
+  lastAttemptAt: string;
+  sentAt?: string;
+  providerId?: string;
+  errorCategory?: EmailErrorCategory;
+  lastError?: string;
+  params: SendOrderConfirmationEmailParams;
+}
+
+export const ORDER_CONFIRMATION_EMAIL_EVENT = 'nidoOrderConfirmationEmailUpdated';
+const OUTBOX_STORAGE_KEY = 'nido_order_confirmation_emails_v1';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function readEmailOutbox(): Record<string, OrderConfirmationEmailRecord> {
+  try {
+    const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, OrderConfirmationEmailRecord>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeEmailOutbox(outbox: Record<string, OrderConfirmationEmailRecord>): void {
+  try {
+    localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(outbox));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(ORDER_CONFIRMATION_EMAIL_EVENT));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getOrderConfirmationEmailRecord(
+  orderNumber: string | undefined,
+): OrderConfirmationEmailRecord | null {
+  if (!orderNumber) return null;
+  const outbox = readEmailOutbox();
+  return outbox[orderNumber] ?? null;
+}
+
+export function resolveOrderConfirmationRecipient(input: {
+  isClientPortalUser: boolean;
+  userEmail?: string | null;
+  clientEmail?: string | null;
+  requesterEmail?: string | null;
+}): string {
+  const candidates = input.isClientPortalUser
+    ? [input.userEmail, input.clientEmail, input.requesterEmail]
+    : [input.clientEmail, input.requesterEmail, input.userEmail];
+
+  for (const candidate of candidates) {
+    const trimmed = String(candidate ?? '').trim();
+    if (trimmed && EMAIL_REGEX.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return '';
+}
 
 export interface OrderConfirmationEmailItem {
   name: string;
@@ -217,21 +291,112 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
 
 export async function sendOrderConfirmationEmail(
   params: SendOrderConfirmationEmailParams,
+  options?: { maxRetries?: number; retryDelayMs?: number },
 ): Promise<PlatformEmailDispatchResult> {
-  const email = params.toEmail.trim();
-  if (!email) {
-    return { sent: false, error: 'Recipient email address is missing.' };
+  const email = params.toEmail.trim().toLowerCase();
+  const outbox = readEmailOutbox();
+  const existing = outbox[params.orderNumber];
+
+  if (existing && existing.status === 'sent' && existing.toEmail.toLowerCase() === email) {
+    return {
+      sent: false,
+      deduplicated: true,
+      providerId: existing.providerId,
+      error: 'Confirmation email already sent for this order.',
+    };
   }
 
-  const { subject, htmlBody, textBody } = buildOrderConfirmationEmail(params);
-  return dispatchPlatformEmail({
-    category: 'procurement_notification',
-    to: [email],
-    subject,
-    htmlBody,
-    textBody,
-    dedupeKey: `order-confirmation:${params.orderNumber}:${email.toLowerCase()}`,
-    referenceType: 'procurement_order',
-    referenceId: params.orderNumber,
-  });
+  const nowIso = new Date().toISOString();
+  const nextAttempts = (existing?.attempts ?? 0) + 1;
+
+  if (!email || !EMAIL_REGEX.test(email)) {
+    const failedRecord: OrderConfirmationEmailRecord = {
+      orderNumber: params.orderNumber,
+      toEmail: params.toEmail.trim(),
+      status: 'failed',
+      attempts: nextAttempts,
+      lastAttemptAt: nowIso,
+      errorCategory: 'invalid_payload',
+      lastError: email
+        ? `Invalid recipient email address: ${params.toEmail}`
+        : 'Recipient email address is missing.',
+      params,
+    };
+    outbox[params.orderNumber] = failedRecord;
+    writeEmailOutbox(outbox);
+    return {
+      sent: false,
+      errorCategory: 'invalid_payload',
+      retryable: false,
+      error: failedRecord.lastError,
+    };
+  }
+
+  outbox[params.orderNumber] = {
+    orderNumber: params.orderNumber,
+    toEmail: email,
+    status: 'pending',
+    attempts: nextAttempts,
+    lastAttemptAt: nowIso,
+    params: { ...params, toEmail: email },
+  };
+  writeEmailOutbox(outbox);
+
+  const { subject, htmlBody, textBody } = buildOrderConfirmationEmail({ ...params, toEmail: email });
+  const result = await dispatchPlatformEmail(
+    {
+      category: 'procurement_notification',
+      to: [email],
+      subject,
+      htmlBody,
+      textBody,
+      dedupeKey: `order-confirmation:${params.orderNumber}:${email}`,
+      referenceType: 'procurement_order',
+      referenceId: params.orderNumber,
+    },
+    options,
+  );
+
+  const latestOutbox = readEmailOutbox();
+  if (result.sent || result.deduplicated) {
+    latestOutbox[params.orderNumber] = {
+      orderNumber: params.orderNumber,
+      toEmail: email,
+      status: 'sent',
+      attempts: nextAttempts,
+      lastAttemptAt: nowIso,
+      sentAt: existing?.sentAt || new Date().toISOString(),
+      providerId: result.providerId || existing?.providerId,
+      params: { ...params, toEmail: email },
+    };
+  } else {
+    latestOutbox[params.orderNumber] = {
+      orderNumber: params.orderNumber,
+      toEmail: email,
+      status: 'failed',
+      attempts: nextAttempts,
+      lastAttemptAt: nowIso,
+      errorCategory: result.errorCategory,
+      lastError: result.error || 'Email delivery failed.',
+      params: { ...params, toEmail: email },
+    };
+  }
+  writeEmailOutbox(latestOutbox);
+  return result;
+}
+
+export async function retryOrderConfirmationEmail(
+  orderNumber: string,
+  options?: { maxRetries?: number; retryDelayMs?: number },
+): Promise<PlatformEmailDispatchResult> {
+  const record = getOrderConfirmationEmailRecord(orderNumber);
+  if (!record) {
+    return {
+      sent: false,
+      errorCategory: 'invalid_payload',
+      retryable: false,
+      error: 'No pending or failed confirmation email found for this order.',
+    };
+  }
+  return sendOrderConfirmationEmail(record.params, options);
 }

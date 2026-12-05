@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ChevronRight, Copy, Check, MapPin, CreditCard } from "lucide-react";
+import { ChevronRight, Copy, Check, MapPin, CreditCard, RefreshCw, AlertCircle } from "lucide-react";
+import { toast } from "sonner";
 import FloatingCartButton from "@/components/FloatingCartButton";
 import { getSlabDiscountPct } from "@/lib/priceEngineStore";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -8,6 +9,12 @@ import { formatCurrency } from "@/lib/formatters";
 import { getCartTaxRate, getCartUnitPriceInclusive } from "@/lib/vendorCartPricing";
 import { isDigitalOnlyProduct } from "@/lib/productTypeRules";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
+import {
+  getOrderConfirmationEmailRecord,
+  ORDER_CONFIRMATION_EMAIL_EVENT,
+  retryOrderConfirmationEmail,
+  type OrderConfirmationEmailRecord,
+} from "@/lib/orderConfirmationEmail";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -80,6 +87,34 @@ export default function OrderConfirmationPage() {
 
   // Fallback if page is accessed directly without state
   const orderNumber = state?.orderNumber ?? orderId ?? "—";
+  const [emailRecord, setEmailRecord] = useState<OrderConfirmationEmailRecord | null>(() =>
+    getOrderConfirmationEmailRecord(orderNumber),
+  );
+  const [retryingEmail, setRetryingEmail] = useState(false);
+
+  useEffect(() => {
+    const syncRecord = () => setEmailRecord(getOrderConfirmationEmailRecord(orderNumber));
+    syncRecord();
+    window.addEventListener(ORDER_CONFIRMATION_EMAIL_EVENT, syncRecord);
+    return () => window.removeEventListener(ORDER_CONFIRMATION_EMAIL_EVENT, syncRecord);
+  }, [orderNumber]);
+
+  const handleRetryEmail = async () => {
+    if (!orderNumber || orderNumber === "—" || retryingEmail) return;
+    setRetryingEmail(true);
+    try {
+      const res = await retryOrderConfirmationEmail(orderNumber);
+      if (res.sent) {
+        toast.success(`Confirmation email sent to ${emailRecord?.toEmail || clientEmail}`);
+      } else if (res.deduplicated) {
+        toast.info(`Confirmation email already sent to ${emailRecord?.toEmail || clientEmail}`);
+      } else {
+        toast.error(res.error || "Unable to send confirmation email.");
+      }
+    } finally {
+      setRetryingEmail(false);
+    }
+  };
   const items = state?.items ?? [];
   const subtotal = state?.subtotal ?? 0;
   const gst = state?.gst ?? 0;
@@ -154,12 +189,42 @@ export default function OrderConfirmationPage() {
               </div>
 
               <p className="text-sm text-gray-700 mb-1">Your order has been successfully placed.</p>
-              <p className="text-sm text-gray-500 mb-5">
-                A confirmation email has been sent to{" "}
-                <a href={`mailto:${clientEmail}`} className="text-blue-600 hover:underline font-medium">
-                  {clientEmail}
-                </a>
-              </p>
+              {emailRecord?.status === "failed" ? (
+                <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">
+                        Confirmation email pending/failed for {emailRecord.toEmail || clientEmail}
+                      </p>
+                      <p className="text-amber-800 mt-0.5">
+                        {emailRecord.lastError || "Email delivery failed. Your order is safely placed."}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRetryEmail}
+                    disabled={retryingEmail}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <RefreshCw size={12} className={retryingEmail ? "animate-spin" : ""} />
+                    {retryingEmail ? "Retrying..." : "Retry Confirmation Email"}
+                  </button>
+                </div>
+              ) : emailRecord?.status === "pending" ? (
+                <p className="text-sm text-blue-600 mb-5">
+                  Sending confirmation email to{" "}
+                  <span className="font-medium">{emailRecord.toEmail || clientEmail}</span>...
+                </p>
+              ) : (
+                <p className="text-sm text-gray-500 mb-5">
+                  A confirmation email has been sent to{" "}
+                  <a href={`mailto:${emailRecord?.toEmail || clientEmail}`} className="text-blue-600 hover:underline font-medium">
+                    {emailRecord?.toEmail || clientEmail}
+                  </a>
+                </p>
+              )}
 
               <button
                 onClick={() => navigate(`${ordersPath}/${orderId}`)}

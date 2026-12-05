@@ -26,7 +26,10 @@ import { getClientForPortal, getClients } from "@/lib/clientStore";
 import { createDraftPOsForOrder } from "@/lib/orderPurchaseOrderService";
 import { isDigitalOnlyProduct } from "@/lib/productTypeRules";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
-import { sendOrderConfirmationEmail } from "@/lib/orderConfirmationEmail";
+import {
+  resolveOrderConfirmationRecipient,
+  sendOrderConfirmationEmail,
+} from "@/lib/orderConfirmationEmail";
 
 // ── Address helpers (mirrors CheckoutPage) ─────────────────────────────────────
 
@@ -492,10 +495,16 @@ export default function ReviewPage() {
       }
     }
 
-    const confirmationEmail =
-      user?.email?.trim() ||
-      selectedClient?.email?.trim() ||
-      "info@nidotechnologies.in";
+    const portalUsersForClient = getPortalUsersByClient(selectedClientId);
+    const matchedRequesterUser = portalUsersForClient.find(
+      (portalUser) => portalUser.name?.trim().toLowerCase() === requester.trim().toLowerCase(),
+    );
+    const confirmationEmail = resolveOrderConfirmationRecipient({
+      isClientPortalUser,
+      userEmail: user?.email,
+      clientEmail: selectedClient?.email,
+      requesterEmail: matchedRequesterUser?.email,
+    });
     const formattedDeliveryAddress = selectedAddr
       ? [selectedAddr.line1, selectedAddr.line2, selectedAddr.city, selectedAddr.state, selectedAddr.zip]
           .filter(Boolean)
@@ -534,12 +543,12 @@ export default function ReviewPage() {
           toast.info(`Confirmation email already sent to ${confirmationEmail}`);
         } else {
           toast.warning(
-            `Order placed, but confirmation email could not be sent to ${confirmationEmail}: ${emailResult.error || "Email service unavailable"}`,
+            `Order placed, but confirmation email could not be sent to ${confirmationEmail || "recipient"}: ${emailResult.error || "Email service unavailable"}`,
           );
         }
       })
       .catch(() => {
-        toast.warning(`Order placed, but confirmation email could not be sent to ${confirmationEmail}.`);
+        toast.warning(`Order placed, but confirmation email could not be sent to ${confirmationEmail || "recipient"}.`);
       });
 
     orderPlacedRef.current = true;
