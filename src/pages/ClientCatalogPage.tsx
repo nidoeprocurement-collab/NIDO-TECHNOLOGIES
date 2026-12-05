@@ -21,6 +21,7 @@ import {
 import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import { loadClientPricingSettingsFromSupabase } from "@/lib/clientPriceEngineApi";
+import { loadClientAccessDataFromSupabase } from "@/lib/clientAccessApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { toast } from "sonner";
 import { computeVendorComparisons, syncClientPrices, type VendorComparisonRow } from "@/lib/priceEngineStore";
@@ -35,6 +36,26 @@ import {
 
 function getAssignableCatalogRoles(clientId: string): string[] {
   return getPortalRoleNames(clientId);
+}
+
+async function loadAssignableCatalogRoles(clientId: string): Promise<string[]> {
+  const localRoles = getAssignableCatalogRoles(clientId);
+  if (!isSupabaseUuid(clientId)) {
+    return localRoles;
+  }
+  try {
+    const data = await loadClientAccessDataFromSupabase(clientId);
+    const activeRoleNames = Array.from(
+      new Set(
+        data.roles
+          .filter((r) => r.status !== "Inactive" && r.name.trim().length > 0)
+          .map((r) => r.name.trim()),
+      ),
+    );
+    return activeRoleNames.length > 0 ? activeRoleNames : localRoles;
+  } catch {
+    return localRoles;
+  }
 }
 
 function normalizeMasterProductCode(code: string): string {
@@ -277,21 +298,27 @@ function RoleDropdown({
             className="fixed bg-white border border-gray-200 rounded-xl shadow-lg z-[52] py-1 max-h-72 overflow-y-auto"
             style={{ top: menuPos.top, left: menuPos.left, minWidth: menuPos.width }}
           >
-            {roles.map((r) => {
-              const checked = values.includes(r);
-              return (
-                <button
-                  key={r}
-                  onClick={() => onToggle(r)}
-                  className={`w-full flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-gray-50 transition-colors ${checked ? "text-blue-600" : "text-gray-700"}`}
-                >
-                  <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${checked ? "bg-blue-600 border-blue-600" : "border-gray-300"}`}>
-                    {checked && <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
-                  </span>
-                  {r}
-                </button>
-              );
-            })}
+            {roles.length === 0 ? (
+              <div className="px-3 py-2 text-xs text-gray-400">
+                No roles configured for this client
+              </div>
+            ) : (
+              roles.map((r) => {
+                const checked = values.includes(r);
+                return (
+                  <button
+                    key={r}
+                    onClick={() => onToggle(r)}
+                    className={`w-full flex items-center gap-2 px-2 py-1.5 text-xs hover:bg-gray-50 transition-colors ${checked ? "text-blue-600" : "text-gray-700"}`}
+                  >
+                    <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${checked ? "bg-blue-600 border-blue-600" : "border-gray-300"}`}>
+                      {checked && <svg width="8" height="8" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                    </span>
+                    {r}
+                  </button>
+                );
+              })
+            )}
           </div>
         </>,
         document.body
@@ -726,25 +753,31 @@ function EditProductScreen({
   onSave: (updated: Partial<CatalogEntry>) => void;
 }) {
   const [availableRoles, setAvailableRoles] = useState<string[]>(() => getAssignableCatalogRoles(clientId));
-  const [roles, setRoles] = useState<string[]>(() =>
-    product.roles.filter(role =>
-      getAssignableCatalogRoles(clientId).some(available => available.toLowerCase() === role.trim().toLowerCase())
-    ),
-  );
+  const [roles, setRoles] = useState<string[]>(() => product.roles);
   const [preference, setPreference] = useState(product.preference || "");
   const [availablePreferences, setAvailablePreferences] = useState(["Preference 1", "Preference 2", "Preference 3"]);
 
   useEffect(() => {
-    const refreshRoles = () => {
-      const next = getAssignableCatalogRoles(clientId);
+    let active = true;
+    const refreshRoles = async () => {
+      const next = await loadAssignableCatalogRoles(clientId);
+      if (!active) return;
       setAvailableRoles(next);
-      setRoles(current => current.filter(role =>
-        next.some(available => available.toLowerCase() === role.trim().toLowerCase())
-      ));
+      if (next.length > 0) {
+        setRoles(current => current.filter(role =>
+          next.some(available => available.toLowerCase() === role.trim().toLowerCase())
+        ));
+      }
     };
-    refreshRoles();
-    window.addEventListener("nidoPortalRolesUpdated", refreshRoles);
-    return () => window.removeEventListener("nidoPortalRolesUpdated", refreshRoles);
+    void refreshRoles();
+    const handleRolesEvent = () => {
+      void refreshRoles();
+    };
+    window.addEventListener("nidoPortalRolesUpdated", handleRolesEvent);
+    return () => {
+      active = false;
+      window.removeEventListener("nidoPortalRolesUpdated", handleRolesEvent);
+    };
   }, [clientId]);
 
   const addPreference = (name: string) => setAvailablePreferences((prev) => prev.includes(name) ? prev : [...prev, name]);
@@ -1102,14 +1135,23 @@ function AddNewProductModal({
     window.addEventListener("vendorProductsUpdated", loadAssignable);
     window.addEventListener("nidoVendorsUpdated", loadAssignable);
     window.addEventListener("clientCatalogUpdated", loadAssignedProductCodes);
-    const refreshRoles = () => setRoles(getAssignableCatalogRoles(clientId));
-    window.addEventListener("nidoPortalRolesUpdated", refreshRoles);
+    let active = true;
+    const refreshRoles = async () => {
+      const next = await loadAssignableCatalogRoles(clientId);
+      if (active) setRoles(next);
+    };
+    void refreshRoles();
+    const handleRolesEvent = () => {
+      void refreshRoles();
+    };
+    window.addEventListener("nidoPortalRolesUpdated", handleRolesEvent);
     return () => {
+      active = false;
       window.removeEventListener("catalogUpdated", loadAssignable);
       window.removeEventListener("vendorProductsUpdated", loadAssignable);
       window.removeEventListener("nidoVendorsUpdated", loadAssignable);
       window.removeEventListener("clientCatalogUpdated", loadAssignedProductCodes);
-      window.removeEventListener("nidoPortalRolesUpdated", refreshRoles);
+      window.removeEventListener("nidoPortalRolesUpdated", handleRolesEvent);
     };
   }, [clientId, isDigital]);
 
