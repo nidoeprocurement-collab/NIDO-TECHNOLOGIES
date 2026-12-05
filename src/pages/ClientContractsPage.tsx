@@ -34,6 +34,8 @@ import {
   saveClientContract,
 } from "@/lib/clientDataStore";
 import { getClients } from "@/lib/clientStore";
+import { loadConfig, subscribeToConfig } from "@/lib/configService";
+import { formatAddressDetails } from "@/lib/addressTypes";
 import { useAuth } from "@/contexts/AuthContext";
 import ClientContractsList from "@/pages/ClientContractsList";
 
@@ -51,6 +53,7 @@ interface ContractDetailViewProps {
   contractEndDate?: string;
   clientCurrency?: string;
   clientPaymentTerms?: string;
+  clientNoticePeriod?: string;
   clientStatus?: string;
   readOnly?: boolean;
   editOnOpen?: boolean;
@@ -187,11 +190,11 @@ function EditModal({ title, fields, currentValues, onSave, onClose, rowEditor }:
 
 function MetaCell({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-2 px-2 py-2 border-r border-gray-200 last:border-0">
+    <div className="flex min-w-0 items-start gap-2 px-3 py-2.5 border-b border-r border-gray-200">
       <div className="text-gray-400 mt-0.5 shrink-0">{icon}</div>
-      <div>
+      <div className="min-w-0 flex-1">
         <p className="text-[10px] text-gray-400 leading-tight">{label}</p>
-        <div className="text-xs font-semibold text-gray-800 mt-0.5">{value}</div>
+        <div className="text-xs font-semibold text-gray-800 mt-0.5 break-words">{value}</div>
       </div>
     </div>
   );
@@ -298,11 +301,29 @@ export function ContractDetailView({
   contractEndDate,
   clientCurrency,
   clientPaymentTerms,
+  clientNoticePeriod,
   clientStatus,
   readOnly = false,
   editOnOpen = false,
   onBack,
 }: ContractDetailViewProps) {
+  const [orgSettings, setOrgSettings] = useState(() => loadConfig().org);
+  useEffect(() => subscribeToConfig((cfg) => setOrgSettings(cfg.org)), []);
+  const serviceProviderName = orgSettings.companyName?.trim() || orgSettings.displayName?.trim() || "Nido-Tech";
+  const serviceProviderGstin = orgSettings.gstNumber?.trim() || "—";
+  const serviceProviderAddress =
+    orgSettings.registeredAddress?.trim() ||
+    formatAddressDetails(orgSettings.billingAddressDetails) ||
+    orgSettings.billingAddress?.trim() ||
+    "—";
+  const resolvedClientNoticePeriod =
+    clientNoticePeriod?.trim() ||
+    (clientId
+      ? (() => {
+          const matched = getClients().find((c) => c.id === clientId);
+          return String(matched?.notice_period || matched?.noticePeriod || "").trim();
+        })()
+      : "");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [phonePopup, setPhonePopup] = useState<string | null>(null);
@@ -1228,18 +1249,18 @@ export function ContractDetailView({
             <div className="w-full lg:w-64 lg:shrink-0">
               <div className="flex items-center gap-2 mb-2">
                 <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center shrink-0">
-                  <span className="text-white font-black text-sm">N</span>
+                  <span className="text-white font-black text-sm">{getInitials(serviceProviderName)}</span>
                 </div>
                 <div>
-                  <p className="text-sm font-bold text-gray-900 leading-tight">Nido-Tech</p>
+                  <p className="text-sm font-bold text-gray-900 leading-tight">{serviceProviderName}</p>
                   <span className="text-[10px] bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-medium">Service Provider (We)</span>
                 </div>
               </div>
               <div className="text-[11px] text-gray-500 space-y-0.5 pl-11">
                 <p className="text-[10px] text-gray-400 font-medium">GSTIN</p>
-                   <p className="font-mono">—</p>
+                <p className="font-mono break-all">{serviceProviderGstin}</p>
                 <p className="text-[10px] text-gray-400 font-medium mt-1">Registered Address</p>
-                   <p>—</p>
+                <p className="break-words">{serviceProviderAddress}</p>
               </div>
             </div>
 
@@ -1302,8 +1323,8 @@ export function ContractDetailView({
         </div>
 
         {/* Meta bar */}
-        <div className="bg-gray-50 border-b border-gray-200 overflow-x-auto">
-          <div className="flex min-w-max">
+        <div className="bg-gray-50 border-b border-gray-200">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-10">
             <MetaCell icon={<Calendar size={13} />} label="Contract Start Date" value={formatContractDate(contractStartDateValue)} />
             <MetaCell icon={<Calendar size={13} />} label="Contract End Date" value={formatContractDate(contractEndDateValue)} />
             <MetaCell icon={<IndianRupee size={13} />} label="Currency" value={clientCurrency || overview.currency || "—"} />
@@ -1311,48 +1332,48 @@ export function ContractDetailView({
             <MetaCell icon={<FileText size={13} />} label="Payment Terms" value={commercialTerms.paymentTerms || "—"} />
             <MetaCell icon={<CheckCircle2 size={13} className={clientStatus?.toLowerCase() === "active" ? "text-green-500" : "text-gray-400"} />} label="Client Status" value={clientStatus || "—"} />
             <MetaCell icon={<RefreshCw size={13} />} label="Auto Renewal" value={renewalInfo.autoRenewal || "—"} />
-            <MetaCell icon={<Bell size={13} />} label="Notice Period" value={renewalTerm.find((item) => item.label.toLowerCase().includes("notice"))?.label || "—"} />
+            <MetaCell icon={<Bell size={13} />} label="Notice Period" value={resolvedClientNoticePeriod || renewalTerm.find((item) => item.label.toLowerCase().includes("notice"))?.label || "—"} />
             <MetaCell icon={<Scale size={13} />} label="Governing Law" value={overview.jurisdiction || "—"} />
-            <MetaCell icon={<PenLine size={13} />} label="Signed On" value="—" />
+            <MetaCell icon={<PenLine size={13} />} label="Signed On" value={formatContractDate(contractStartDateValue)} />
           </div>
         </div>
       </div>
 
       {/* Main Content Grid */}
-        <div className="flex-1 overflow-auto p-2">
-        <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="flex-1 overflow-auto p-3 sm:p-4">
+        <div className="mx-auto grid max-w-[1600px] grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.75fr)_minmax(0,1fr)]">
 
           {/* LEFT COLUMN */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <SectionCard title="Contract Overview" onEdit={readOnly ? undefined : openOverviewEdit}>
               <div className="space-y-3">
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Contract Purpose</span>
-                  <span className="text-[11px] text-gray-800 text-right">{overview.purpose}</span>
+                  <span className="text-[11px] text-gray-800 text-right min-w-0 flex-1 break-words">{overview.purpose || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Scope of Work</span>
-                  <span className="text-[11px] text-gray-800 text-right">{overview.scope}</span>
+                  <span className="text-[11px] text-gray-800 text-right min-w-0 flex-1 break-words">{overview.scope || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Deployment Model</span>
-                  <span className="text-[11px] text-gray-800 text-right font-medium">{overview.deployment}</span>
+                  <span className="text-[11px] text-gray-800 text-right font-medium min-w-0 flex-1 break-words">{overview.deployment || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Currency</span>
-                  <span className="text-[11px] text-gray-800 text-right font-medium">{overview.currency}</span>
+                  <span className="text-[11px] text-gray-800 text-right font-medium min-w-0 flex-1 break-words">{overview.currency || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Taxation</span>
-                  <span className="text-[11px] text-gray-800 text-right font-medium">{overview.taxation}</span>
+                  <span className="text-[11px] text-gray-800 text-right font-medium min-w-0 flex-1 break-words">{overview.taxation || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Jurisdiction</span>
-                  <span className="text-[11px] text-gray-800 text-right font-medium">{overview.jurisdiction}</span>
+                  <span className="text-[11px] text-gray-800 text-right font-medium min-w-0 flex-1 break-words">{overview.jurisdiction || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
                   <span className="text-[11px] text-gray-500 w-32 shrink-0">Confidentiality</span>
-                  <span className="text-[11px] text-gray-800 text-right">{overview.confidentiality}</span>
+                  <span className="text-[11px] text-gray-800 text-right min-w-0 flex-1 break-words">{overview.confidentiality || "—"}</span>
                 </div>
 
                 {/* Relationship Owner — Nido-Tech */}
@@ -1466,44 +1487,44 @@ export function ContractDetailView({
           </div>
 
           {/* MIDDLE COLUMN */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <SectionCard title="1. Commercial Terms" onEdit={readOnly ? undefined : openCommercialEdit}>
-              <div className="grid grid-cols-2 gap-x-8 gap-y-3">
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Agreement Type</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.type}</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Agreement Type</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.type || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Billing Model</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.model}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Billing Model</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.model || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Contract Duration</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.duration}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Contract Duration</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.duration || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Payment Terms</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.paymentTerms}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Payment Terms</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.paymentTerms || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Late Payment Penalty</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.latePenalty}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Late Payment Penalty</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.latePenalty || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Extras</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.extras}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Extras</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.extras || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Price Revision</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.priceRevision}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Price Revision</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.priceRevision || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Force Majeure</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.forceMajeure}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Force Majeure</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.forceMajeure || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2 col-span-2">
-                  <span className="text-[11px] text-gray-500">Dispute Resolution</span>
-                  <span className="text-[11px] text-gray-800 font-medium text-right">{commercialTerms.dispute}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2 md:col-span-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Dispute Resolution</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{commercialTerms.dispute || "—"}</span>
                 </div>
               </div>
             </SectionCard>
@@ -1534,14 +1555,14 @@ export function ContractDetailView({
             </SectionCard>
 
             <SectionCard title="5. Data Security & Compliance" onEdit={readOnly ? undefined : openDataSecurityEdit}>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {dataSecurity.map((item, i) => (
-                  <div key={i} className="flex flex-col items-center justify-center p-2 bg-gray-50 rounded-lg border border-gray-100 text-center gap-2">
-                    <div className="w-8 h-8 rounded-full bg-white shadow-sm flex items-center justify-center">
+                  <div key={i} className="flex min-w-0 flex-col items-center justify-center p-2.5 bg-gray-50 rounded-lg border border-gray-100 text-center gap-1.5">
+                    <div className="w-8 h-8 rounded-full bg-white shadow-sm flex items-center justify-center shrink-0">
                       {getDataSecurityIcon(item.type)}
                     </div>
-                    <span className="text-[10px] font-medium text-gray-700 leading-tight">{item.label}</span>
-                    {item.active && <CheckCircle2 size={12} className="text-green-500 mt-auto" />}
+                    <span className="text-[10px] font-medium text-gray-700 leading-tight break-words w-full">{item.label}</span>
+                    {item.active && <CheckCircle2 size={12} className="text-green-500 mt-auto shrink-0" />}
                   </div>
                 ))}
               </div>
@@ -1611,32 +1632,32 @@ export function ContractDetailView({
           </div>
 
           {/* RIGHT COLUMN */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <SectionCard title="2. Subscription & Licensing" onEdit={readOnly ? undefined : openSubscriptionEdit}>
               <div className="space-y-3">
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">User Licensing</span>
-                  <span className="text-[11px] text-gray-800 font-medium">{subscription.userLicensing}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">User Licensing</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{subscription.userLicensing || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Licensed Users</span>
-                  <span className="text-[11px] text-gray-800 font-medium">{subscription.licensedUsers}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Licensed Users</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{subscription.licensedUsers || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Concurrent Users</span>
-                  <span className="text-[11px] text-gray-800 font-medium">{subscription.concurrent}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Concurrent Users</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{subscription.concurrent || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Additional User Cost</span>
-                  <span className="text-[11px] text-gray-800 font-medium">{subscription.additionalCost}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Additional User Cost</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{subscription.additionalCost || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">License Transfer</span>
-                  <span className="text-[11px] text-gray-800 font-medium">{subscription.transfer}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">License Transfer</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{subscription.transfer || "—"}</span>
                 </div>
-                <div className="flex justify-between border-b border-gray-100 pb-2">
-                  <span className="text-[11px] text-gray-500">Minimum Commitment</span>
-                  <span className="text-[11px] text-gray-800 font-medium">{subscription.minCommitment}</span>
+                <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                  <span className="text-[11px] text-gray-500 shrink-0">Minimum Commitment</span>
+                  <span className="text-[11px] text-gray-800 font-medium text-right min-w-0 flex-1 break-words">{subscription.minCommitment || "—"}</span>
                 </div>
               </div>
             </SectionCard>
@@ -1904,6 +1925,7 @@ export default function ClientContractsRoute() {
       contractEndDate={contract?.endDate ?? client.contractEndDate ?? client.contract_end_date ?? ""}
       clientCurrency={client.currency || ""}
       clientPaymentTerms={client.payment_terms || ""}
+      clientNoticePeriod={String(client.notice_period || client.noticePeriod || "")}
       clientStatus={client.status || ""}
       readOnly={Boolean(contract?.archivedAt)}
       editOnOpen={searchParams.get("edit") === "true" && !contract?.archivedAt}

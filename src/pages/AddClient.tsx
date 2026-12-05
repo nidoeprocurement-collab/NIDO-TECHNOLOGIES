@@ -132,6 +132,7 @@ export default function AddClient() {
     pan_number: "",
     currency: "INR",
     opening_balance: "",
+    notice_period: "",
 
     // Step 3: Financial
     payment_terms: "",
@@ -218,6 +219,7 @@ export default function AddClient() {
             (existing.opening_balance ?? existing.openingBalance) != null
               ? String(existing.opening_balance ?? existing.openingBalance)
               : "",
+          notice_period: String(existing.notice_period ?? existing.noticePeriod ?? ""),
           payment_terms: existing.payment_terms || existing.paymentTerms || "",
           tds_rate:
             (existing.tds_rate ?? existing.tdsRate) != null
@@ -542,6 +544,7 @@ export default function AddClient() {
             imported.opening_balance != null
               ? String(imported.opening_balance)
               : "",
+          notice_period: imported.notice_period || imported.noticePeriod || "",
           payment_terms: imported.payment_terms || "",
           tds_rate:
             imported.tds_rate != null ? String(imported.tds_rate) : "",
@@ -680,6 +683,8 @@ export default function AddClient() {
         currency: formData.currency,
         opening_balance: openingBal,
         openingBalance: String(openingBal),
+        notice_period: formData.notice_period,
+        noticePeriod: formData.notice_period,
         payment_terms: formData.payment_terms,
         paymentTerms: formData.payment_terms,
         tds_rate: tdsRateVal,
@@ -1480,6 +1485,21 @@ export default function AddClient() {
                           value={formData.opening_balance}
                           onChange={(e) =>
                             handleInputChange("opening_balance", e.target.value)
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div>
+                        <label className="block text-sm font-medium mb-2">
+                          Notice Period
+                        </label>
+                        <Input
+                          placeholder="e.g. 30 Days"
+                          value={formData.notice_period}
+                          onChange={(e) =>
+                            handleInputChange("notice_period", e.target.value)
                           }
                         />
                       </div>
