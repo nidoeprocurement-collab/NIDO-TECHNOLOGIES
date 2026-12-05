@@ -307,14 +307,14 @@ export function ContractDetailView({
   editOnOpen = false,
   onBack,
 }: ContractDetailViewProps) {
-  const [orgSettings, setOrgSettings] = useState(() => loadConfig().org);
-  useEffect(() => subscribeToConfig((cfg) => setOrgSettings(cfg.org)), []);
-  const serviceProviderName = orgSettings.companyName?.trim() || orgSettings.displayName?.trim() || "Nido-Tech";
-  const serviceProviderGstin = orgSettings.gstNumber?.trim() || "—";
+  const [orgSettings, setOrgSettings] = useState(() => loadConfig()?.org ?? null);
+  useEffect(() => subscribeToConfig((cfg) => setOrgSettings(cfg?.org ?? null)), []);
+  const serviceProviderName = orgSettings?.companyName?.trim() || orgSettings?.displayName?.trim() || "Nido-Tech";
+  const serviceProviderGstin = orgSettings?.gstNumber?.trim() || "—";
   const serviceProviderAddress =
-    orgSettings.registeredAddress?.trim() ||
-    formatAddressDetails(orgSettings.billingAddressDetails) ||
-    orgSettings.billingAddress?.trim() ||
+    orgSettings?.registeredAddress?.trim() ||
+    formatAddressDetails(orgSettings?.billingAddressDetails) ||
+    orgSettings?.billingAddress?.trim() ||
     "—";
   const resolvedClientNoticePeriod =
     clientNoticePeriod?.trim() ||

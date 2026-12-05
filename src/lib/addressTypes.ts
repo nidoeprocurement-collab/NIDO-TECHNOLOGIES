@@ -26,7 +26,8 @@ export function createEmptyAddress(): AddressDetails {
   };
 }
 
-export function formatAddressDetails(address: AddressDetails): string {
+export function formatAddressDetails(address?: Partial<AddressDetails> | null): string {
+  if (!address || typeof address !== 'object') return '';
   return [
     address.attention,
     address.addressLine1,
