@@ -26,6 +26,7 @@ import { getClientForPortal, getClients } from "@/lib/clientStore";
 import { createDraftPOsForOrder } from "@/lib/orderPurchaseOrderService";
 import { isDigitalOnlyProduct } from "@/lib/productTypeRules";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
+import { sendOrderConfirmationEmail } from "@/lib/orderConfirmationEmail";
 
 // ── Address helpers (mirrors CheckoutPage) ─────────────────────────────────────
 
@@ -491,6 +492,56 @@ export default function ReviewPage() {
       }
     }
 
+    const confirmationEmail =
+      user?.email?.trim() ||
+      selectedClient?.email?.trim() ||
+      "info@nidotechnologies.in";
+    const formattedDeliveryAddress = selectedAddr
+      ? [selectedAddr.line1, selectedAddr.line2, selectedAddr.city, selectedAddr.state, selectedAddr.zip]
+          .filter(Boolean)
+          .join(", ")
+      : "";
+
+    void sendOrderConfirmationEmail({
+      toEmail: confirmationEmail,
+      recipientName: orderedBy,
+      clientName,
+      orderNumber,
+      orderDate: today,
+      paymentMethod: paymentSummary.label,
+      paymentTerms: paymentTermsLabel,
+      deliveryAddress: formattedDeliveryAddress,
+      items: orderItemRows.map((row) => ({
+        name: row.item.name,
+        quantity: row.item.quantity,
+        productCode: row.item.productCode,
+        unitPriceExclTax: row.unitPriceExclTax,
+        taxRate: row.taxRate,
+        taxAmount: row.taxAmount,
+        lineTotal: row.totalAmount,
+      })),
+      subtotal,
+      discountAmount: totalDiscountAmount,
+      totalGst,
+      shippingFee: shippingDeliveryFee,
+      platformFee,
+      totalAmount,
+    })
+      .then((emailResult) => {
+        if (emailResult.sent) {
+          toast.success(`Confirmation email sent to ${confirmationEmail}`);
+        } else if (emailResult.deduplicated) {
+          toast.info(`Confirmation email already sent to ${confirmationEmail}`);
+        } else {
+          toast.warning(
+            `Order placed, but confirmation email could not be sent to ${confirmationEmail}: ${emailResult.error || "Email service unavailable"}`,
+          );
+        }
+      })
+      .catch(() => {
+        toast.warning(`Order placed, but confirmation email could not be sent to ${confirmationEmail}.`);
+      });
+
     orderPlacedRef.current = true;
     localStorage.removeItem(DELIVERY_INSTRUCTIONS_KEY);
     localStorage.removeItem(ORDER_NOTES_KEY);
@@ -513,7 +564,7 @@ export default function ReviewPage() {
         paymentMethod: paymentSummary.label,
         paymentDetail: paymentSummary.detail,
         paymentTerms: paymentTermsLabel,
-        clientEmail: user?.email || "owner@nidotech.com",
+        clientEmail: confirmationEmail,
         clientName,
       },
     });
