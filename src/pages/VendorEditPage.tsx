@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Cloud, Star, ArrowLeft } from 'lucide-react';
+import { Cloud, Star, ArrowLeft, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getVendorById } from '@/lib/vendorDataStore';
 import type { StoredVendor, VendorStatus } from '@/lib/vendorDataStore';
@@ -10,6 +10,16 @@ import { getVendorDisplayCode, loadVendorByIdFromSupabase, updateVendorInSupabas
 import { useAuth } from '@/contexts/AuthContext';
 import { getVendorUpdateAuditFields } from '@/lib/vendorAudit';
 import { sanitizePhoneNumber, isValidPhoneNumber } from '@/lib/phoneValidation';
+import { ALL_COUNTRIES, ALL_INDIAN_STATES } from '@/lib/geoOptions';
+import LabeledDocumentUploader, { StoredDocumentList } from '@/components/shared/LabeledDocumentUploader';
+import {
+  createDocumentDraft,
+  draftsToStoredDocuments,
+  MAX_DOCUMENT_BYTES,
+  validateDocumentDrafts,
+  type LabeledDocumentDraft,
+  type StoredLabeledDocument,
+} from '@/lib/labeledDocuments';
 
 // Helper: ensure a current value (from stored data) appears in the options list.
 // If it's already there, return the list unchanged. Otherwise prepend it.
@@ -167,10 +177,9 @@ export default function VendorEditPage() {
   const vendorTypes = ['Supplier', 'Manufacturer', 'Distributor', 'Reseller', 'Service Provider', 'Consultant', 'Contractor', 'OEM', 'Others'];
 
   const phoneCodes = ['+91 (India)', '+1 (USA)', '+44 (UK)', '+971 (UAE)', '+65 (Singapore)', '+61 (Australia)', '+86 (China)', '+81 (Japan)', '+49 (Germany)', '+33 (France)'];
-  const countries = ['India', 'United States', 'United Kingdom', 'United Arab Emirates', 'Singapore', 'Australia', 'China', 'Japan', 'Germany', 'France', 'Others'];
+  const countries = withCurrentValue(ALL_COUNTRIES, vendor?.country);
 
-  const baseStates = ['Karnataka', 'Maharashtra', 'Delhi', 'Tamil Nadu', 'Gujarat', 'Uttar Pradesh', 'West Bengal', 'Telangana', 'Rajasthan', 'Others'];
-  const states = withCurrentValue(baseStates, vendor?.state);
+  const states = withCurrentValue(ALL_INDIAN_STATES, vendor?.state);
 
   const baseCities = ['Bangalore', 'Mumbai', 'Delhi', 'Chennai', 'Hyderabad', 'Pune', 'Kolkata', 'Ahmedabad', 'Noida', 'Others'];
   const cities = withCurrentValue(baseCities, vendor?.city);
@@ -193,6 +202,12 @@ export default function VendorEditPage() {
 
   // ── Form state (pre-populated from StoredVendor) ───────────────────────────
   const [formData, setFormData] = useState(() => createEditFormData(vendor));
+  const [existingRelatedDocs, setExistingRelatedDocs] = useState<StoredLabeledDocument[]>(
+    Array.isArray(vendor?.relatedDocuments) ? vendor.relatedDocuments : [],
+  );
+  const [additionalDocs, setAdditionalDocs] = useState<LabeledDocumentDraft[]>([createDocumentDraft()]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const dropzoneInputRef = useRef<HTMLInputElement>(null);
 
   const [subCategoryOptions, setSubCategoryOptions] = useState<string[]>(
     formData.category
@@ -204,6 +219,9 @@ export default function VendorEditPage() {
     const applyVendor = (currentVendor: StoredVendor | undefined) => {
       const nextFormData = createEditFormData(currentVendor);
       setFormData(nextFormData);
+      setExistingRelatedDocs(
+        Array.isArray(currentVendor?.relatedDocuments) ? currentVendor.relatedDocuments : [],
+      );
       setSubCategoryOptions(
         nextFormData.category
           ? withCurrentValue(subCategoriesMap[nextFormData.category] ?? [], nextFormData.subCategory)
@@ -266,6 +284,19 @@ export default function VendorEditPage() {
       toast.error('Mobile number must contain exactly 10 digits.');
       return;
     }
+    const documentError = validateDocumentDrafts(additionalDocs);
+    if (documentError) {
+      toast.error(documentError);
+      return;
+    }
+    let newlyUploadedDocs: StoredLabeledDocument[] = [];
+    try {
+      newlyUploadedDocs = await draftsToStoredDocuments(additionalDocs);
+    } catch {
+      toast.error('Could not read one of the uploaded documents. Please re-select the file.');
+      return;
+    }
+    const mergedRelatedDocuments = [...existingRelatedDocs, ...newlyUploadedDocs];
     const phone = formData.phoneNumber ? `${formData.phone} ${formData.phoneNumber}` : '';
     const mobile = formData.mobileNumber ? `${formData.mobile} ${formData.mobileNumber}` : '';
     const ratedValues = [
@@ -336,6 +367,7 @@ export default function VendorEditPage() {
         bankDetails: formData.bankDetails,
         isoCertificate: formData.isoCertificate,
         otherDocuments: formData.otherDocuments,
+        relatedDocuments: mergedRelatedDocuments,
         // Map contract status → vendor status
         ...(formData.contractStatus && {
           status: formData.contractStatus as VendorStatus,
@@ -740,12 +772,114 @@ export default function VendorEditPage() {
 
         {/* Section 7: Documents */}
         <FormSection number={7} title="Documents">
-          <div className="border-2 border-dashed border-blue-300 rounded-lg p-2 text-center mb-6">
-            <Cloud className="w-12 h-12 text-blue-400mb-3" />
-            <p className="text-gray-700 font-medium mb-2">Drag and drop files here</p>
-            <p className="text-gray-500 text-sm mb-4">or click to upload</p>
-            <p className="text-gray-500 text-xs mb-2">Supported files: PDF, DOC, DOCX, XLS, XLSX, JPG, PNG</p>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => dropzoneInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                dropzoneInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFiles(true);
+            }}
+            onDragLeave={() => setIsDraggingFiles(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFiles(false);
+              const files = e.dataTransfer.files;
+              if (!files?.length) return;
+              const accepted = Array.from(files).filter((file) => {
+                if (file.size > MAX_DOCUMENT_BYTES) {
+                  toast.error(`"${file.name}" exceeds the 10MB limit.`);
+                  return false;
+                }
+                return true;
+              });
+              if (!accepted.length) return;
+              setAdditionalDocs((prev) => [
+                ...prev.filter((row) => row.file || row.label.trim()),
+                ...accepted.map((file) => createDocumentDraft(file)),
+              ]);
+            }}
+            className={`border-2 border-dashed rounded-lg p-6 text-center mb-6 cursor-pointer transition-colors ${
+              isDraggingFiles
+                ? 'border-blue-500 bg-blue-50'
+                : 'border-blue-300 hover:border-blue-400 hover:bg-blue-50/40'
+            }`}
+          >
+            <input
+              ref={dropzoneInputRef}
+              type="file"
+              multiple
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+              className="hidden"
+              onChange={(e) => {
+                const files = e.target.files;
+                if (!files?.length) return;
+                const accepted = Array.from(files).filter((file) => {
+                  if (file.size > MAX_DOCUMENT_BYTES) {
+                    toast.error(`"${file.name}" exceeds the 10MB limit.`);
+                    return false;
+                  }
+                  return true;
+                });
+                if (accepted.length) {
+                  setAdditionalDocs((prev) => [
+                    ...prev.filter((row) => row.file || row.label.trim()),
+                    ...accepted.map((file) => createDocumentDraft(file)),
+                  ]);
+                }
+                e.target.value = '';
+              }}
+            />
+            <Cloud className="w-12 h-12 text-blue-400 mx-auto mb-3" />
+            <p className="text-gray-700 font-medium mb-1">Drag and drop files here</p>
+            <p className="text-blue-600 text-sm font-medium mb-3">or click to upload</p>
+            <p className="text-gray-500 text-xs mb-1">Supported files: PDF, DOC, DOCX, XLS, XLSX, JPG, PNG</p>
             <p className="text-gray-500 text-xs">Max file size: 10MB</p>
+          </div>
+
+          {existingRelatedDocs.length > 0 && (
+            <div className="mb-6">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Uploaded Documents ({existingRelatedDocs.length})
+              </label>
+              <div className="space-y-2">
+                <StoredDocumentList
+                  documents={existingRelatedDocs}
+                  onMissingFile={() => toast.error('The file for this document is not available to download. Please re-upload it.')}
+                />
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {existingRelatedDocs.map((doc) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() =>
+                        setExistingRelatedDocs((prev) => prev.filter((item) => item.id !== doc.id))
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 size={12} /> Remove {doc.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="mb-6">
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Attach / Label New Documents
+            </label>
+            <LabeledDocumentUploader
+              documents={additionalDocs}
+              onChange={setAdditionalDocs}
+              onError={(msg) => toast.error(msg)}
+            />
           </div>
 
           <div>

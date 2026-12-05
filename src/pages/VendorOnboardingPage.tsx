@@ -11,6 +11,7 @@ import { createVendorInSupabase } from '@/lib/vendorsApi';
 import { getPrefix } from '@/lib/configService';
 import { getVendorCreationAuditFields } from '@/lib/vendorAudit';
 import { sanitizePhoneNumber, isValidPhoneNumber } from '@/lib/phoneValidation';
+import { ALL_COUNTRIES, ALL_INDIAN_STATES } from '@/lib/geoOptions';
 import AddressPairFields from '@/components/shared/AddressPairFields';
 import LabeledDocumentUploader from '@/components/shared/LabeledDocumentUploader';
 import {
@@ -149,8 +150,20 @@ export default function AddVendorPage() {
   const designationsBase = ['CEO / Director', 'Managing Director', 'Vice President', 'General Manager', 'Manager', 'Assistant Manager', 'Executive', 'Specialist', 'Others'];
   const vendorTypesBase = ['Supplier', 'Manufacturer', 'Distributor', 'Reseller', 'Service Provider', 'Consultant', 'Contractor', 'OEM', 'Others'];
   const phoneCodesBase = ['+91 (India)', '+1 (USA)', '+44 (UK)', '+971 (UAE)', '+65 (Singapore)', '+61 (Australia)', '+86 (China)', '+81 (Japan)', '+49 (Germany)', '+33 (France)'];
-  const countriesBase = ['India', 'United States', 'United Kingdom', 'United Arab Emirates', 'Singapore', 'Australia', 'China', 'Japan', 'Germany', 'France', 'Others'];
-  const statesBase = ['Karnataka', 'Maharashtra', 'Delhi', 'Tamil Nadu', 'Gujarat', 'Uttar Pradesh', 'West Bengal', 'Telangana', 'Rajasthan', 'Others'];
+  const countriesBase = ALL_COUNTRIES;
+  const statesBase = ALL_INDIAN_STATES;
+
+  const formatLocalDateInput = (date: Date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+  const todayDate = new Date();
+  const maxOnboardingDate = formatLocalDateInput(todayDate);
+  const minOnboardingDateObj = new Date(todayDate);
+  minOnboardingDateObj.setDate(todayDate.getDate() - 5);
+  const minOnboardingDate = formatLocalDateInput(minOnboardingDateObj);
   const citiesBase = ['Bangalore', 'Mumbai', 'Delhi', 'Chennai', 'Hyderabad', 'Pune', 'Kolkata', 'Ahmedabad', 'Noida', 'Others'];
   const paymentTermsBase = ['7 Days', '15 Days', '30 Days', '45 Days', '60 Days', '90 Days', '120 Days', 'Net 15', 'Net 30', 'Net 60'];
   const currenciesBase = ['INR - Indian Rupee', 'USD - US Dollar', 'EUR - Euro', 'GBP - British Pound', 'AED - UAE Dirham', 'SGD - Singapore Dollar'];
@@ -258,7 +271,21 @@ export default function AddVendorPage() {
     const isCheckbox = (target as HTMLInputElement).type === 'checkbox';
     const finalValue = isCheckbox
       ? (target as HTMLInputElement).checked
-      : (name === 'phoneNumber' || name === 'mobileNumber' ? sanitizePhoneNumber(value) : value);
+      : name === 'phoneNumber' || name === 'mobileNumber'
+        ? sanitizePhoneNumber(value)
+        : name === 'annualRevenue'
+          ? value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+          : value;
+
+    if (
+      name === 'onboardingDate' &&
+      typeof finalValue === 'string' &&
+      finalValue.trim() !== '' &&
+      (finalValue < minOnboardingDate || finalValue > maxOnboardingDate)
+    ) {
+      toast.error(`Onboarding Date must be between ${minOnboardingDate} and ${maxOnboardingDate} (only up to 5 days before today).`);
+      return;
+    }
 
     setFormData(prev => {
       const updated = { ...prev, [name]: finalValue };
@@ -338,6 +365,13 @@ export default function AddVendorPage() {
     }
     if (formData.gstNumber && !isValidGst(formData.gstNumber)) {
       alert('GST Number must be exactly 15 alphanumeric characters.');
+      return;
+    }
+    if (
+      formData.onboardingDate &&
+      (formData.onboardingDate < minOnboardingDate || formData.onboardingDate > maxOnboardingDate)
+    ) {
+      toast.error(`Onboarding Date must be between ${minOnboardingDate} and ${maxOnboardingDate} (only up to 5 days before today).`);
       return;
     }
     const documentError = validateDocumentDrafts(additionalDocs);
@@ -623,7 +657,15 @@ export default function AddVendorPage() {
               <input type="text" placeholder="e.g. 50–200" name="employees" value={formData.employees} onChange={handleChange} className={inputClass} />
             } />
             <FormField label="Annual Revenue" input={
-              <input type="text" placeholder="e.g. ₹5 Cr+" name="annualRevenue" value={formData.annualRevenue} onChange={handleChange} className={inputClass} />
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="e.g. 5000000"
+                name="annualRevenue"
+                value={formData.annualRevenue}
+                onChange={handleChange}
+                className={inputClass}
+              />
             } />
           </div>
 
@@ -803,7 +845,15 @@ export default function AddVendorPage() {
               <StarRating value={formData.serviceRating} onChange={handleRatingChange} name="serviceRating" />
             </div>
             <FormField label="Onboarding Date" input={
-              <input type="date" name="onboardingDate" value={formData.onboardingDate} onChange={handleChange} className={inputClass} />
+              <input
+                type="date"
+                name="onboardingDate"
+                min={minOnboardingDate}
+                max={maxOnboardingDate}
+                value={formData.onboardingDate}
+                onChange={handleChange}
+                className={inputClass}
+              />
             } />
           </div>
 

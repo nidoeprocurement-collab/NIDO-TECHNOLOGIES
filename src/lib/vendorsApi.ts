@@ -160,6 +160,7 @@ export function mapDbVendorRowToStoredVendor(row: DbVendorRow): StoredVendor {
     bankName: row.bank_name ?? '',
     bankBranch: row.bank_branch ?? '',
     documents: Array.isArray(row.documents) ? row.documents : [],
+    relatedDocuments: Array.isArray(meta.relatedDocuments) ? (meta.relatedDocuments as StoredVendor['relatedDocuments']) : [],
     notes: row.notes ?? '',
     performanceQuality: row.performance_quality != null ? Number(row.performance_quality) : undefined,
     performanceDelivery: row.performance_delivery != null ? Number(row.performance_delivery) : undefined,
@@ -249,6 +250,25 @@ function buildDbVendorPayload(v: Partial<StoredVendor>) {
   if (v.updatedByName !== undefined) payload.updated_by_name = v.updatedByName ?? null;
   if (v.updatedByEmployeeId !== undefined) payload.updated_by_employee_id = v.updatedByEmployeeId ?? null;
   if (v.updatedByEmail !== undefined) payload.updated_by_email = v.updatedByEmail ?? null;
+  if (
+    rec.relatedDocuments !== undefined ||
+    rec.onboardingAddressDetails !== undefined ||
+    rec.metadata !== undefined
+  ) {
+    const existingMeta =
+      rec.metadata && typeof rec.metadata === 'object' && !Array.isArray(rec.metadata)
+        ? (rec.metadata as Record<string, unknown>)
+        : {};
+    payload.metadata = {
+      ...existingMeta,
+      ...(rec.relatedDocuments !== undefined
+        ? { relatedDocuments: Array.isArray(rec.relatedDocuments) ? rec.relatedDocuments : [] }
+        : {}),
+      ...(rec.onboardingAddressDetails !== undefined
+        ? { onboardingAddressDetails: rec.onboardingAddressDetails }
+        : {}),
+    };
+  }
 
   return payload;
 }
