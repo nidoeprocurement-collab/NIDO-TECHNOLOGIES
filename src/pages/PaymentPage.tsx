@@ -11,6 +11,9 @@ import { isValidPhoneNumber } from "@/lib/phoneValidation";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { getClientContract } from "@/lib/clientDataStore";
+import { getClientForPortal, getClients } from "@/lib/clientStore";
+import { loadClientOrganizationByIdFromSupabase } from "@/lib/clientOrganizationsApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 
 const PAYMENT_METHODS = [
   { id: "card",       label: "Credit / Debit Card",  sub: "Visa, Mastercard, Rupay",       icon: CreditCard, badge: null    },
@@ -77,8 +80,20 @@ const PAYMENT_SELECTION_KEY = "nido_payment_selection";
 const PAYMENT_TERMS_KEY = "nido_payment_terms";
 const PAYMENT_TERM_MODE_KEY = "nido_payment_term_mode";
 
+function extractClientPaymentTerm(client: { payment_terms?: unknown; paymentTerms?: unknown } | null | undefined): string {
+  if (!client || typeof client !== "object") return "";
+  const raw = client.payment_terms ?? client.paymentTerms;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : "";
+}
+
 function getClientAgreementPaymentTerm(clientId: string): string {
   if (!clientId) return "";
+
+  const localClient =
+    getClientForPortal(clientId) ||
+    getClients().find((c) => c.id === clientId);
+  const onboardingTerm = extractClientPaymentTerm(localClient as { payment_terms?: unknown; paymentTerms?: unknown } | undefined);
+  if (onboardingTerm) return onboardingTerm;
 
   const contractTerms = getClientContract(clientId)?.data.commercialTerms;
   if (contractTerms && typeof contractTerms === "object" && "paymentTerms" in contractTerms) {
@@ -315,7 +330,9 @@ export default function PaymentPage() {
   const clientId = isClientPortalUser
     ? user?.clientId || cartClientId
     : localStorage.getItem("nido_shop_selected_client") || cartClientId;
-  const agreementPaymentTerm = getClientAgreementPaymentTerm(clientId);
+  const [agreementPaymentTerm, setAgreementPaymentTerm] = useState<string>(() =>
+    getClientAgreementPaymentTerm(clientId),
+  );
   const isPortalFlow = location.pathname.startsWith("/portal/");
   const catalogPath = isPortalFlow ? "/portal/catalog" : "/shop";
   const cartPath = isPortalFlow ? "/portal/shop/cart" : "/shop/cart";
@@ -331,6 +348,30 @@ export default function PaymentPage() {
     return savedMode === "prepaid" || savedTerms === "Prepaid" ? "prepaid" : "postpaid";
   });
   const paymentTerms = agreementPaymentTerm;
+
+  useEffect(() => {
+    const localTerm = getClientAgreementPaymentTerm(clientId);
+    setAgreementPaymentTerm(localTerm);
+
+    if (!isSupabaseUuid(clientId)) return;
+    let cancelled = false;
+    void loadClientOrganizationByIdFromSupabase(clientId)
+      .then((clientOrg) => {
+        if (cancelled || !clientOrg) return;
+        const remoteTerm = extractClientPaymentTerm(
+          clientOrg as unknown as { payment_terms?: unknown; paymentTerms?: unknown },
+        );
+        if (remoteTerm) {
+          setAgreementPaymentTerm(remoteTerm);
+        }
+      })
+      .catch(() => {
+        // Keep local fallback if Supabase lookup fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
 
   useEffect(() => {
     localStorage.setItem(paymentStorageKey(PAYMENT_TERMS_KEY, clientId), paymentTerms);
@@ -415,7 +456,7 @@ export default function PaymentPage() {
                   {
                     value: "postpaid" as const,
                     label: "Postpaid",
-                    description: "Use the payment terms agreed in the client contract.",
+                    description: "Use the payment terms configured in client onboarding details.",
                     icon: Building2,
                   },
                   {
@@ -465,7 +506,7 @@ export default function PaymentPage() {
 
               {paymentTermMode === "postpaid" ? (
                 <div className="mt-3">
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">Contract payment term</label>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">Payment Terms</label>
                   <select
                     value={agreementPaymentTerm}
                     disabled={!agreementPaymentTerm}
@@ -473,12 +514,12 @@ export default function PaymentPage() {
                   >
                     {agreementPaymentTerm
                       ? <option value={agreementPaymentTerm}>{agreementPaymentTerm}</option>
-                      : <option value="">No payment term saved in this client’s contract</option>}
+                      : <option value="">No payment term saved in client onboarding details</option>}
                   </select>
                   <p className="mt-2 text-[11px] text-gray-500">
                     {agreementPaymentTerm
-                      ? "Fetched from this client’s saved contract and cannot be changed here."
-                      : "Add a payment term to this client’s contract to use postpaid billing."}
+                      ? "Fetched from client onboarding Finance details and cannot be changed here."
+                      : "Add a payment term in client onboarding Finance details to use postpaid billing."}
                   </p>
                 </div>
               ) : (
