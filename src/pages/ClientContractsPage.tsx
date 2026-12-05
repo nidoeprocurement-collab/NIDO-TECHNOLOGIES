@@ -220,15 +220,26 @@ function SectionCard({ title, children, onEdit }: { title: string; children: Rea
 
 function getDataSecurityIcon(type: string) {
   const cls = "shrink-0";
-  switch (type) {
-    case "ssl": return <ShieldCheck size={18} className={`text-blue-500 ${cls}`} />;
-    case "backup": return <Database size={18} className={`text-indigo-500 ${cls}`} />;
-    case "disaster": return <Cloud size={18} className={`text-sky-500 ${cls}`} />;
-    case "audit": return <FileText size={18} className={`text-teal-500 ${cls}`} />;
-    case "rbac": return <Users size={18} className={`text-purple-500 ${cls}`} />;
-    case "hosting": return <Lock size={18} className={`text-emerald-500 ${cls}`} />;
-    default: return <ShieldCheck size={18} className={`text-gray-400 ${cls}`} />;
+  const normalized = type.trim().toLowerCase();
+  if (normalized === "ssl" || normalized.includes("ssl") || normalized.includes("tls")) {
+    return <ShieldCheck size={18} className={`text-blue-500 ${cls}`} />;
   }
+  if (normalized === "backup" || normalized.includes("backup")) {
+    return <Database size={18} className={`text-indigo-500 ${cls}`} />;
+  }
+  if (normalized === "disaster" || normalized.includes("disaster") || normalized.includes("recovery")) {
+    return <Cloud size={18} className={`text-sky-500 ${cls}`} />;
+  }
+  if (normalized === "audit" || normalized.includes("audit")) {
+    return <FileText size={18} className={`text-teal-500 ${cls}`} />;
+  }
+  if (normalized === "rbac" || normalized.includes("rbac") || normalized.includes("role") || normalized.includes("access")) {
+    return <Users size={18} className={`text-purple-500 ${cls}`} />;
+  }
+  if (normalized === "hosting" || normalized.includes("hosting")) {
+    return <Lock size={18} className={`text-emerald-500 ${cls}`} />;
+  }
+  return <ShieldCheck size={18} className={`text-gray-400 ${cls}`} />;
 }
 
 function getRenewalIcon(type: string) {
@@ -363,7 +374,7 @@ export function ContractDetailView({
 
   const [servicesCovered, setServicesCovered] = useState<Array<{ service: string; scope: string; badge: string }>>([]);
 
-  const [dataSecurity, setDataSecurity] = useState<Array<{ type: string; label: string; active: boolean }>>([]);
+  const [dataSecurity, setDataSecurity] = useState<Array<{ type: string; label: string; active: boolean; statusText?: string }>>([]);
 
   const [confidentiality, setConfidentiality] = useState({
     text: "",
@@ -709,8 +720,6 @@ export function ContractDetailView({
 
   const openDataSecurityEdit = () => {
     const flat: Record<string, string> = {};
-    const baseTypes = ["ssl", "backup", "disaster", "audit", "rbac", "hosting"];
-    const typeOptions = Array.from(new Set([...baseTypes, ...dataSecurity.map((item) => item.type)]));
     const typeLabels: Record<string, string> = {
       ssl: "SSL / TLS",
       backup: "Backup",
@@ -720,27 +729,24 @@ export function ContractDetailView({
       hosting: "Hosting",
     };
     dataSecurity.forEach((item, i) => {
-      flat[`ds${i}_type`] = item.type;
+      flat[`ds${i}_type`] = typeLabels[item.type] ?? item.type;
       flat[`ds${i}_label`] = item.label;
-      flat[`ds${i}_active`] = item.active ? "Active" : "Inactive";
+      flat[`ds${i}_active`] = item.statusText || (item.active ? "Active" : "Inactive");
     });
     const initialRowCount = Math.max(1, dataSecurity.length);
     const makeRowFields = (i: number): FieldConfig[] => [
       {
         key: `ds${i}_type`,
         label: `Feature ${i + 1} — Type`,
-        type: "select",
-        options: typeOptions,
-        optionLabels: typeLabels,
-        placeholder: "Choose feature type",
+        type: "text",
+        placeholder: "e.g. SSL / TLS, Backup, Encryption",
       },
       { key: `ds${i}_label`, label: `Feature ${i + 1} — Name`, type: "text", placeholder: "Enter security feature" },
       {
         key: `ds${i}_active`,
         label: `Feature ${i + 1} — Status`,
-        type: "select",
-        options: ["Active", "Inactive"],
-        placeholder: "Choose status",
+        type: "text",
+        placeholder: "e.g. Active, Inactive, Compliant",
       },
     ];
     setEditModalConfig({
@@ -753,9 +759,11 @@ export function ContractDetailView({
           const existing = dataSecurity[i];
           const type = (v[`ds${i}_type`] ?? existing?.type ?? "").trim();
           const label = (v[`ds${i}_label`] ?? existing?.label ?? "").trim();
-          const active = v[`ds${i}_active`] ?? (existing?.active ? "Active" : "Inactive");
-          if (!type || !label || !active) return null;
-          return { type, label, active: active === "Active" };
+          const statusText = (v[`ds${i}_active`] ?? existing?.statusText ?? (existing?.active ? "Active" : "Inactive")).trim();
+          if (!type || !label || !statusText) return null;
+          const lowerStatus = statusText.toLowerCase();
+          const active = lowerStatus !== "inactive" && lowerStatus !== "disabled" && lowerStatus !== "no" && lowerStatus !== "false";
+          return { type, label, active, statusText };
         }).filter((item): item is NonNullable<typeof item> => item !== null);
         setDataSecurity(updated);
         closeModal();
