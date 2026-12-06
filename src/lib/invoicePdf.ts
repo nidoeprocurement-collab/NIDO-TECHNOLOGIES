@@ -7,6 +7,7 @@ import type { StoredInvoice } from './invoiceStore';
 import { getCommercialTermsLines } from './productCommercialTerms';
 import { getDocumentProductPresentation, isDigitalDocumentProduct } from './productDocumentRules';
 import { ensurePdfSpace } from './pdfLayout';
+import { downloadDataUri } from './generatePO';
 
 // ── Colour palette (identical to referenceQuotePdfGenerator) ─────────────────
 const BLUE: [number, number, number] = [31, 95, 190];
@@ -499,10 +500,5 @@ export async function generateInvoicePdfBase64(invoice: StoredInvoice): Promise<
 
 export async function downloadInvoicePdf(invoice: StoredInvoice): Promise<void> {
   const dataUri = await generateInvoicePdfBase64(invoice);
-  const link = document.createElement('a');
-  link.href = dataUri;
-  link.download = `${invoice.invoiceNumber}.pdf`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  downloadDataUri(dataUri, `${invoice.invoiceNumber}.pdf`);
 }

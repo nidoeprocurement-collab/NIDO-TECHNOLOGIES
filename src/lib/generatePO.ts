@@ -468,15 +468,44 @@ export async function generatePOPdfBase64(po: StoredPO): Promise<string> {
   return doc.output('datauristring');
 }
 
-/** Trigger a browser download of the PO PDF. */
-export async function downloadPOPdf(po: StoredPO): Promise<void> {
-  const dataUri = await generatePOPdfBase64(po);
+/** Reliably download any data URI or URL via Blob object URL (avoids Chrome data-URI blocks). */
+export function downloadDataUri(sourceUrl: string, fileName: string): void {
   const link = document.createElement('a');
-  link.href = dataUri;
-  link.download = `${po.poNumber}.pdf`;
+  let objectUrl: string | null = null;
+  if (sourceUrl.startsWith('data:')) {
+    try {
+      const commaIdx = sourceUrl.indexOf(',');
+      const header = sourceUrl.slice(0, commaIdx);
+      const mimeMatch = header.match(/^data:([^;]+)/i);
+      const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+      const isBase64 = /;base64/i.test(header);
+      const payload = sourceUrl.slice(commaIdx + 1);
+      const bytes = isBase64
+        ? Uint8Array.from(atob(payload.replace(/\s+/g, '')), (c) => c.charCodeAt(0))
+        : new TextEncoder().encode(decodeURIComponent(payload));
+      const blob = new Blob([bytes], { type: mime });
+      objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
+    } catch {
+      link.href = sourceUrl;
+    }
+  } else {
+    link.href = sourceUrl;
+  }
+  link.download = fileName || 'document';
+  link.rel = 'noopener noreferrer';
   document.body.appendChild(link);
   link.click();
   link.remove();
+  if (objectUrl) {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl!), 3000);
+  }
+}
+
+/** Trigger a browser download of the PO PDF. */
+export async function downloadPOPdf(po: StoredPO): Promise<void> {
+  const dataUri = await generatePOPdfBase64(po);
+  downloadDataUri(dataUri, `${po.poNumber}.pdf`);
 }
 
 /** Return the PDF as a base64 data-URI string. */

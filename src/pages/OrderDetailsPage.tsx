@@ -31,7 +31,7 @@ import { savePO, generatePoNumber, updatePO, getAllPOs, deleteDraftPO, removeSub
 import { raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { convertReservedToAllocated, releaseVendorReservation, restoreAllocatedPhysicalStock } from "@/lib/vendorStore";
-import { attachPOPdfToPO, downloadPOPdf, getPODataUri } from "@/lib/generatePO";
+import { attachPOPdfToPO, downloadDataUri, downloadPOPdf, getPODataUri } from "@/lib/generatePO";
 import { getClientSLA } from "@/lib/slaEngine";
 import { computeSLAStatus, parseLooseDate, type SLAStatus } from "@/lib/slaUtils";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
@@ -2180,39 +2180,6 @@ function DocumentsNotesTab({
     return true;
   };
 
-  const triggerBlobOrUrlDownload = (sourceUrl: string, fileName: string) => {
-    const link = document.createElement("a");
-    let objectUrl: string | null = null;
-    if (sourceUrl.startsWith("data:")) {
-      try {
-        const commaIdx = sourceUrl.indexOf(",");
-        const header = sourceUrl.slice(0, commaIdx);
-        const mimeMatch = header.match(/^data:([^;]+)/i);
-        const mime = mimeMatch ? mimeMatch[1] : "application/octet-stream";
-        const isBase64 = /;base64/i.test(header);
-        const payload = sourceUrl.slice(commaIdx + 1);
-        const bytes = isBase64
-          ? Uint8Array.from(atob(payload), (c) => c.charCodeAt(0))
-          : new TextEncoder().encode(decodeURIComponent(payload));
-        const blob = new Blob([bytes], { type: mime });
-        objectUrl = URL.createObjectURL(blob);
-        link.href = objectUrl;
-      } catch {
-        link.href = sourceUrl;
-      }
-    } else {
-      link.href = sourceUrl;
-    }
-    link.download = fileName || "document";
-    link.rel = "noopener noreferrer";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    if (objectUrl) {
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl!), 1500);
-    }
-  };
-
   const downloadDocument = (doc: any): boolean => {
     const sourceUrl = doc?.dataUrl || doc?.url || doc?.fileUrl || "";
     if (!sourceUrl && (doc?.invoiceId || doc?.type === "Proforma Invoice" || doc?.type === "Invoice")) {
@@ -2231,6 +2198,7 @@ function DocumentsNotesTab({
           onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
         }).catch(() => {
           setDocFeedback({ type: "error", message: "The invoice PDF could not be generated. Please try again." });
+          toast.error("The invoice PDF could not be generated. Please try again.");
         });
         return true;
       }
@@ -2243,15 +2211,17 @@ function DocumentsNotesTab({
           onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
         }).catch(() => {
           setDocFeedback({ type: "error", message: "The purchase order PDF could not be generated. Please try again." });
+          toast.error("The purchase order PDF could not be generated. Please try again.");
         });
         return true;
       }
     }
     if (!sourceUrl) {
       setDocFeedback({ type: "error", message: "This document is not available for download." });
+      toast.error("This document is not available for download.");
       return false;
     }
-    triggerBlobOrUrlDownload(sourceUrl, doc.name || "document");
+    downloadDataUri(sourceUrl, doc.name || "document");
     onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
     return true;
   };
@@ -6797,6 +6767,8 @@ export default function MyOrderPage() {
                                      localStorage.setItem(itemStateKey, JSON.stringify(persistedState));
                                      try {
                                        await attachPOPdfToPO(po.poNumber);
+                                       const latestConfirmedPO = getPOByNumber(po.poNumber) || { ...po, status: "Confirmed" as const, items: updatedLineItems };
+                                       await downloadPOPdf(latestConfirmedPO);
                                      } catch (pdfError) {
                                        console.warn("Confirmed PO PDF generation failed:", pdfError);
                                      }
