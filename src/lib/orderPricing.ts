@@ -24,10 +24,12 @@ export interface OrderPricingSnapshot {
   platformFee?: number;
   platformFeePct?: number;
   subtotal?: number;
+  preSlabDiscountSubtotal?: number;
   totalGst?: number;
   total_gst?: number;
   totalDiscountAmount?: number;
   total_discount?: number;
+  totalDiscountPct?: number;
 }
 
 export interface OrderPricingSource {
@@ -112,8 +114,13 @@ export function calculateRemainingOrderPricing(
       };
     }),
   );
+  const snapshot = order.checkoutPricingSnapshot;
+  const fallbackOrderDiscountPct = snapshot
+    ? Math.max(0, Math.min(99.99, Number(snapshot.totalDiscountPct) || 0))
+    : 0;
   const discountAmount = activeItems.reduce((sum, item) => {
-    const discountPct = Math.max(0, Math.min(99.99, Number(item.cartDiscountPct) || 0));
+    const rawItemPct = Math.max(0, Math.min(99.99, Number(item.cartDiscountPct) || 0));
+    const discountPct = rawItemPct > 0 ? rawItemPct : fallbackOrderDiscountPct;
     if (discountPct <= 0) return sum;
     const rate = hasCheckoutSnapshots
       ? item.checkoutGstRate!
@@ -125,7 +132,6 @@ export function calculateRemainingOrderPricing(
     const discountedLineExclGst = discountedUnitExclGst * Math.max(0, Number(item.quantity) || 0);
     return sum + discountedLineExclGst * discountPct / (100 - discountPct);
   }, 0);
-  const snapshot = order.checkoutPricingSnapshot;
   const isFullOrder = cancelledSubOrderIds.size === 0;
   const resolvedTotalGst =
     gst.totalGst > 0

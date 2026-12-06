@@ -192,4 +192,39 @@ describe("calculateRemainingOrderPricing", () => {
     expect(pricing.platformFee).toBe(0);
     expect(pricing.grandTotal).toBe(0);
   });
+
+  it("matches cart/review discount, GST, shipping, platform fee, and grand total for discounted orders even when item cartDiscountPct was omitted", () => {
+    const pricing = calculateRemainingOrderPricing({
+      id: "ORD-MATCH-CHECKOUT",
+      totalAmountNum: 5810,
+      checkoutPricingSnapshot: {
+        preSlabDiscountSubtotal: 5000,
+        totalDiscountAmount: 500,
+        totalDiscountPct: 10,
+        subtotal: 4500,
+        totalGst: 810,
+        shippingDeliveryFee: 400,
+        platformFee: 100,
+      },
+      cartItems: [{
+        subOrderId: "SO-ORD-MATCH-001",
+        priceNum: 1062,
+        clientSellingPriceExclGst: 900,
+        checkoutUnitPriceExclGst: 900,
+        checkoutUnitPriceInclusive: 1062,
+        checkoutGstRate: 18,
+        cartDiscountPct: 0,
+        quantity: 5,
+        category: "Office Supplies",
+      }],
+    }, new Set());
+
+    expect(pricing.subtotalBeforeDiscount).toBeCloseTo(5000, 2);
+    expect(pricing.discountAmount).toBeCloseTo(500, 2);
+    expect(pricing.preTaxSubtotal).toBeCloseTo(4500, 2);
+    expect(pricing.totalGst).toBeCloseTo(810, 2);
+    expect(pricing.shippingDeliveryFee).toBe(400);
+    expect(pricing.platformFee).toBe(100);
+    expect(pricing.grandTotal).toBeCloseTo(5810, 2);
+  });
 });

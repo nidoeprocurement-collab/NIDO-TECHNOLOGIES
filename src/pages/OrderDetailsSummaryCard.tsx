@@ -76,9 +76,23 @@ export default function OrderDetailsSummaryCard({
 
       <div style={{ paddingTop: 1 }}>
         <div style={rowStyle}>
-          <span style={labelStyle}>Sub-Total (excl. GST)</span>
+          <span style={labelStyle}>Items Sub-Total (excl. GST)</span>
           <span style={valueStyle}>{formatPrice(pricing.subtotalBeforeDiscount)}</span>
         </div>
+        <div style={rowStyle}>
+          <span style={labelStyle}>Consolidated Discount</span>
+          <span style={{ ...valueStyle, color: "#16764a" }}>
+            {pricing.discountAmount > 0
+              ? `-${formatPrice(pricing.discountAmount)}${pricing.subtotalBeforeDiscount > 0 ? ` (${Number(((pricing.discountAmount / pricing.subtotalBeforeDiscount) * 100).toFixed(2))}%)` : ""}`
+              : formatPrice(0)}
+          </span>
+        </div>
+        {pricing.discountAmount > 0 && (
+          <div style={{ ...rowStyle, paddingTop: 5, borderTop: "1px dashed #edf0f3" }}>
+            <span style={labelStyle}>Subtotal after Discounts</span>
+            <span style={valueStyle}>{formatPrice(pricing.preTaxSubtotal)}</span>
+          </div>
+        )}
         <div style={rowStyle}>
           <span style={labelStyle}>GST</span>
           <span style={valueStyle}>{formatPrice(pricing.totalGst)}</span>
@@ -90,17 +104,11 @@ export default function OrderDetailsSummaryCard({
           </div>
         )}
         {pricing.platformFee !== 0 && (
-          <div style={rowStyle}>
+          <div style={{ ...rowStyle, marginBottom: 7 }}>
             <span style={labelStyle}>Platform fee</span>
             <span style={valueStyle}>{formatPrice(pricing.platformFee)}</span>
           </div>
         )}
-        <div style={{ ...rowStyle, marginBottom: 7 }}>
-          <span style={labelStyle}>Consolidated Discount</span>
-          <span style={{ ...valueStyle, color: "#16764a" }}>
-            {pricing.discountAmount > 0 ? `-${formatPrice(pricing.discountAmount)}` : formatPrice(0)}
-          </span>
-        </div>
         {pricing.otherAdjustments !== 0 && (
           <div style={{ ...rowStyle, marginBottom: 7 }}>
             <span style={labelStyle}>Other adjustments</span>

@@ -198,9 +198,15 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
     totalAmountNum: Number(row.total_amount) || 0,
     initialTotalAmountNum: Number(row.initial_total_amount) || Number(row.total_amount) || 0,
     checkoutPricingSnapshot: {
-      shippingDeliveryFee: Number(row.shipping_delivery_fee) || 0,
-      platformFee: Number(row.platform_fee) || 0,
       ...(row.checkout_pricing_snapshot ?? {}),
+      shippingDeliveryFee:
+        Number(row.shipping_delivery_fee) > 0
+          ? Number(row.shipping_delivery_fee)
+          : Number((row.checkout_pricing_snapshot as Record<string, unknown> | null)?.shippingDeliveryFee) || 0,
+      platformFee:
+        Number(row.platform_fee) > 0
+          ? Number(row.platform_fee)
+          : Number((row.checkout_pricing_snapshot as Record<string, unknown> | null)?.platformFee) || 0,
       subtotal: Number(row.subtotal) || (row.checkout_pricing_snapshot as Record<string, unknown> | null)?.subtotal as number | undefined,
       totalGst: Number(row.total_gst) || (row.checkout_pricing_snapshot as Record<string, unknown> | null)?.totalGst as number | undefined,
       totalDiscountAmount:

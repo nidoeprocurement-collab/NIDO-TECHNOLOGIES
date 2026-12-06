@@ -3512,23 +3512,27 @@ function cartItemsToSubOrders(
     const checkoutUnitPriceInclusive = typeof item.checkoutUnitPriceInclusive === "number" && Number.isFinite(item.checkoutUnitPriceInclusive)
       ? Math.max(0, item.checkoutUnitPriceInclusive)
       : null;
-    const originalUnitPriceExclGst = typeof item.clientSellingPriceExclGst === "number" && Number.isFinite(item.clientSellingPriceExclGst)
+    const rawOriginalExclGst = typeof item.clientSellingPriceExclGst === "number" && Number.isFinite(item.clientSellingPriceExclGst) && item.clientSellingPriceExclGst > 0
       ? Math.max(0, item.clientSellingPriceExclGst)
-      : checkoutUnitPriceExclGst !== null && cartDiscountPct > 0
-        ? checkoutUnitPriceExclGst / (1 - cartDiscountPct / 100)
-        : getOrderLineUnitPriceInclusive(item) * 100 / (100 + taxRate);
-    const useDerivedOrderDiscount = rawItemDiscountPct === 0 && cartDiscountPct > 0 && (
-      checkoutUnitPriceExclGst === null || Math.abs(checkoutUnitPriceExclGst - originalUnitPriceExclGst) < 0.01
-    );
-    const unitPriceExclGst = useDerivedOrderDiscount
-      ? originalUnitPriceExclGst * (1 - cartDiscountPct / 100)
-      : (checkoutUnitPriceExclGst ?? originalUnitPriceExclGst * (1 - cartDiscountPct / 100));
-    const unitPriceInclusive = useDerivedOrderDiscount
-      ? unitPriceExclGst * (1 + taxRate / 100)
-      : (checkoutUnitPriceInclusive
-        ?? (checkoutUnitPriceExclGst !== null
-          ? checkoutUnitPriceExclGst * (1 + taxRate / 100)
-          : getOrderLineUnitPriceInclusive(item) * (1 - cartDiscountPct / 100)));
+      : null;
+    // checkoutUnitPriceExclGst is already the post-discount customer unit price.
+    // Never apply cartDiscountPct a second time when checkoutUnitPriceExclGst is present;
+    // instead, if clientSellingPriceExclGst was saved equal to the discounted price
+    // (legacy checkout rows), reconstruct the pre-discount original price from it.
+    const unitPriceExclGst = checkoutUnitPriceExclGst !== null
+      ? checkoutUnitPriceExclGst
+      : rawOriginalExclGst !== null
+        ? rawOriginalExclGst * (1 - cartDiscountPct / 100)
+        : (getOrderLineUnitPriceInclusive(item) * 100 / (100 + taxRate)) * (1 - cartDiscountPct / 100);
+    const originalUnitPriceExclGst =
+      rawOriginalExclGst !== null && (cartDiscountPct <= 0 || rawOriginalExclGst > unitPriceExclGst + 0.005)
+        ? rawOriginalExclGst
+        : cartDiscountPct > 0
+          ? unitPriceExclGst / (1 - cartDiscountPct / 100)
+          : unitPriceExclGst;
+    const unitPriceInclusive = checkoutUnitPriceInclusive !== null
+      ? checkoutUnitPriceInclusive
+      : unitPriceExclGst * (1 + taxRate / 100);
 
     return {
       num: idx + 1,
