@@ -21,6 +21,7 @@ import { getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogSt
 import { getCatalogProducts, type CatalogProduct } from "@/lib/catalogStore";
 import { getEffectiveTaxPctForCategory, getProductCategoryTaxMap, getHsnCodes } from "@/lib/taxEngine";
 import { getCartTaxRate, getCartUnitPriceExclGst, getCartUnitPriceInclusive } from "@/lib/vendorCartPricing";
+import { calculateCartPricing } from "@/lib/cartPricing";
 import { useOrgConfig } from "@/contexts/ConfigContext";
 import { useI18n } from "@/i18n/I18nProvider";
 import OrderSummaryPanel from "./OrderSummaryPanel";
@@ -820,7 +821,10 @@ export default function CartPage() {
                         const itemMoq = item.moq > 0 ? item.moq : 1;
 
                         // Dynamic recalculation when editing
-                        let calculatedUnit = item.clientSellingPriceExclGst || item.priceNum;
+                        const linePricing = calculateCartPricing([item]).lines[0];
+                        const lineDiscountPct = linePricing?.combinedDiscountPct ?? 0;
+                        let originalUnitExcl = item.clientSellingPriceExclGst || item.priceNum;
+                        let calculatedUnit = linePricing?.checkoutUnitPriceExclGst ?? originalUnitExcl;
                         let formulaBreakdown: { label: string; amount: number }[] = [];
 
                         if (isEditing && activeConfigurableFields.length > 0) {
@@ -835,7 +839,10 @@ export default function CartPage() {
 
                           const oldAdj = item.configurationPriceAdjustment || 0;
                           const base = Math.max(0, (item.vendorPrice || item.priceNum) - oldAdj);
-                          calculatedUnit = base > 0 ? base + totalDraftAdj : totalDraftAdj;
+                          originalUnitExcl = base > 0 ? base + totalDraftAdj : totalDraftAdj;
+                          calculatedUnit = lineDiscountPct > 0
+                            ? originalUnitExcl * (1 - lineDiscountPct / 100)
+                            : originalUnitExcl;
                         }
 
                         const inclusiveTotal = calculatedUnit * item.quantity * (1 + taxRate / 100);
@@ -944,9 +951,23 @@ export default function CartPage() {
 
                               {/* Right: Pricing Display */}
                               <div className="text-right shrink-0">
-                                <div className="text-sm font-bold text-gray-900">
-                                  {formatPrice(calculatedUnit)}
-                                </div>
+                                {lineDiscountPct > 0 ? (
+                                  <>
+                                    <div className="text-xs text-gray-400 line-through">
+                                      {formatPrice(originalUnitExcl)}
+                                    </div>
+                                    <div className="text-sm font-bold text-emerald-600">
+                                      {formatPrice(calculatedUnit)}
+                                    </div>
+                                    <div className="text-[11px] font-semibold text-emerald-600">
+                                      {lineDiscountPct}% off
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="text-sm font-bold text-gray-900">
+                                    {formatPrice(calculatedUnit)}
+                                  </div>
+                                )}
                                 <div className="text-base sm:text-lg font-bold text-gray-900 mt-0.5">
                                   {formatPrice(inclusiveTotal)}
                                 </div>

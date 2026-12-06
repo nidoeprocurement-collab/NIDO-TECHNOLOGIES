@@ -19,6 +19,7 @@ import {
   updateWinningVendorMoq,
   getSlabDiscountPct,
   getClientPriceSlabs,
+  getClientCartPricingSettings,
   computeVendorComparisons,
   computeClientSellingPriceExclGst,
   getLandedCost,
@@ -1459,8 +1460,16 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
   // Display values
   const displayMoq = commercialTerms.moqLabel;
   const displayLeadTime = `${commercialTerms.leadTimePrimary}${commercialTerms.leadTimeSecondary ? ` · ${commercialTerms.leadTimeSecondary}` : ''}`;
-  const displayPrice = clientSellingPriceExclGst > 0
-    ? formatCurrency(clientSellingPriceExclGst)
+  const cardSlabDiscountPct = clientId
+    ? getSlabDiscountPct(clientId, product.category, Math.max(1, selectedVendor?.moq ?? product.moq, qty))
+    : 0;
+  const cardClientDiscountPct = clientId ? getClientCartPricingSettings(clientId).discountPct : 0;
+  const cardMultiplier = (1 - cardSlabDiscountPct / 100) * (1 - cardClientDiscountPct / 100);
+  const cardDiscountPct = cardMultiplier < 1 ? Math.round((1 - cardMultiplier) * 10000) / 100 : 0;
+  const cardBasePrice = clientSellingPriceExclGst ?? 0;
+  const cardDiscountedPrice = cardDiscountPct > 0 ? cardBasePrice * (1 - cardDiscountPct / 100) : cardBasePrice;
+  const displayPrice = cardDiscountedPrice > 0
+    ? formatCurrency(cardDiscountedPrice)
     : '--';
 
   // First active slab with a non-zero discount that applies to this product's
@@ -1709,7 +1718,15 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
                 <Tag size={10} className="text-gray-400 shrink-0" />
                 <span className="font-medium">Price</span>
               </div>
-              <p className="text-[15px] font-bold text-gray-900 mt-0.5">{displayPrice}</p>
+              {cardBasePrice > 0 && cardDiscountPct > 0 ? (
+                <>
+                  <p className="text-[11px] text-gray-400 line-through mt-0.5">{formatCurrency(cardBasePrice)}</p>
+                  <p className="text-[15px] font-bold text-emerald-600 leading-tight">{displayPrice}</p>
+                  <p className="text-[10px] font-semibold text-emerald-600 mt-0.5">{cardDiscountPct}% off</p>
+                </>
+              ) : (
+                <p className="text-[15px] font-bold text-gray-900 mt-0.5">{displayPrice}</p>
+              )}
             </div>
             <span className="text-[9px] text-gray-400 text-right">GST {cardGstRate}%<br />added in cart</span>
           </div>
@@ -1860,7 +1877,10 @@ function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product:
     stock: product.totalStock,
   });
   const gstRate = getEffectiveTaxPctForCategory(product.category);
-  const discountPct = clientId ? getSlabDiscountPct(clientId, product.category, Math.max(1, product.moq)) : 0;
+  const slabDiscountPct = clientId ? getSlabDiscountPct(clientId, product.category, Math.max(1, product.moq)) : 0;
+  const clientDiscountPct = clientId ? getClientCartPricingSettings(clientId).discountPct : 0;
+  const multiplier = (1 - slabDiscountPct / 100) * (1 - clientDiscountPct / 100);
+  const discountPct = multiplier < 1 ? Math.round((1 - multiplier) * 10000) / 100 : 0;
   const basePriceExcl = product.priceNum * 100 / (100 + gstRate);
   const displayPrice = discountPct > 0 ? basePriceExcl * (1 - discountPct / 100) : basePriceExcl;
   const isInCart = items.some(item => item.productCode === product.productCode && item.clientId === clientId);
@@ -1938,10 +1958,21 @@ function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product:
         <div className="mb-3 flex items-end justify-between gap-2">
           <div>
             <p className="text-[10px] text-gray-500">Price</p>
-            <p className={`text-[17px] font-bold ${discountPct > 0 ? "text-emerald-600" : "text-gray-900"}`}>
-              {formatPrice(displayPrice)}
-              {product.priceNum > 0 && <span className="ml-1 text-[10px] font-normal text-gray-500">/ unit</span>}
-            </p>
+            {discountPct > 0 && basePriceExcl > 0 ? (
+              <>
+                <p className="text-[11px] text-gray-400 line-through mt-0.5">{formatPrice(basePriceExcl)}</p>
+                <p className="text-[17px] font-bold text-emerald-600 leading-tight">
+                  {formatPrice(displayPrice)}
+                  {product.priceNum > 0 && <span className="ml-1 text-[10px] font-normal text-gray-500">/ unit</span>}
+                </p>
+                <p className="text-[10px] font-semibold text-emerald-600 mt-0.5">{discountPct}% off</p>
+              </>
+            ) : (
+              <p className="text-[17px] font-bold text-gray-900">
+                {formatPrice(displayPrice)}
+                {product.priceNum > 0 && <span className="ml-1 text-[10px] font-normal text-gray-500">/ unit</span>}
+              </p>
+            )}
             <p className="text-[10px] text-gray-400 mt-0.5">GST {gstRate}% added in cart</p>
           </div>
           <span className="text-[10px] font-medium text-emerald-600">{product.inStock ? "Available" : "Unavailable"}</span>
