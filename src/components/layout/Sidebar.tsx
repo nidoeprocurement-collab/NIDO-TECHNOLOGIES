@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { prefetchRoute } from '@/lib/routePrefetch';
 import { useAuth } from '@/contexts/AuthContext';
 import { useOrgConfig } from '@/contexts/ConfigContext';
 import { usePermissions } from '@/contexts/PermissionsContext';
@@ -239,6 +240,8 @@ function NavItemComponent({ item, level = 0, collapsed = false, activePath }: Na
       <Link
         to={item.path || '#'}
         title={item.label}
+        onMouseEnter={() => prefetchRoute(item.path)}
+        onPointerDown={() => prefetchRoute(item.path)}
         className={`flex items-center justify-center px-2 py-2.5 rounded-lg transition-all ${isActive ? 'text-primary bg-primary/10' : 'text-sidebar-foreground hover:bg-sidebar-accent'
           }`}
       >
@@ -250,6 +253,8 @@ function NavItemComponent({ item, level = 0, collapsed = false, activePath }: Na
   return (
     <Link
       to={item.path || '#'}
+      onMouseEnter={() => prefetchRoute(item.path)}
+      onPointerDown={() => prefetchRoute(item.path)}
       className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${isActive ? 'text-primary bg-primary/10' : 'text-sidebar-foreground hover:bg-sidebar-accent'
         }`}
     >

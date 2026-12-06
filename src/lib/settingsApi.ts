@@ -22,45 +22,74 @@ export interface DbDocumentSequence {
   updated_at: string;
 }
 
-export async function loadDefaultNidoOrgSettingsFromSupabase(): Promise<{
+type DefaultOrgSettingsResult = {
   organization: DbNidoOrganization | null;
   settings: Record<string, unknown> | null;
-}> {
+};
+
+const ORG_SETTINGS_CACHE_TTL_MS = 15_000;
+let cachedOrgSettings: { value: DefaultOrgSettingsResult; expiresAt: number } | null = null;
+let inFlightOrgSettingsPromise: Promise<DefaultOrgSettingsResult> | null = null;
+
+export function invalidateDefaultNidoOrgSettingsCache(): void {
+  cachedOrgSettings = null;
+}
+
+export async function loadDefaultNidoOrgSettingsFromSupabase(): Promise<DefaultOrgSettingsResult> {
   const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
   if (typeof fromFn !== 'function') {
     throw new Error('Supabase database client is unavailable.');
   }
 
-  const { data: org, error: orgErr } = await supabase
-    .from('nido_organizations')
-    .select('id,org_code,name,legal_name,tax_id,is_default,status')
-    .order('is_default', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (orgErr) {
-    throw new Error(orgErr.message || 'Unable to load NIDO organization.');
+  if (cachedOrgSettings && cachedOrgSettings.expiresAt > Date.now()) {
+    return cachedOrgSettings.value;
+  }
+  if (inFlightOrgSettingsPromise) {
+    return inFlightOrgSettingsPromise;
   }
 
-  if (!org) {
-    return { organization: null, settings: null };
+  inFlightOrgSettingsPromise = (async () => {
+    const { data: org, error: orgErr } = await supabase
+      .from('nido_organizations')
+      .select('id,org_code,name,legal_name,tax_id,is_default,status')
+      .order('is_default', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (orgErr) {
+      throw new Error(orgErr.message || 'Unable to load NIDO organization.');
+    }
+
+    if (!org) {
+      const emptyResult: DefaultOrgSettingsResult = { organization: null, settings: null };
+      cachedOrgSettings = { value: emptyResult, expiresAt: Date.now() + ORG_SETTINGS_CACHE_TTL_MS };
+      return emptyResult;
+    }
+
+    const { data: settingsRow, error: settingsErr } = await supabase
+      .from('organization_settings')
+      .select('id,settings')
+      .eq('scope_type', 'nido_org')
+      .eq('nido_org_id', org.id)
+      .maybeSingle();
+
+    if (settingsErr) {
+      throw new Error(settingsErr.message || 'Unable to load organization settings.');
+    }
+
+    const result: DefaultOrgSettingsResult = {
+      organization: org as DbNidoOrganization,
+      settings: (settingsRow?.settings as Record<string, unknown> | undefined) ?? null,
+    };
+    cachedOrgSettings = { value: result, expiresAt: Date.now() + ORG_SETTINGS_CACHE_TTL_MS };
+    return result;
+  })();
+
+  try {
+    return await inFlightOrgSettingsPromise;
+  } finally {
+    inFlightOrgSettingsPromise = null;
   }
-
-  const { data: settingsRow, error: settingsErr } = await supabase
-    .from('organization_settings')
-    .select('id,settings')
-    .eq('scope_type', 'nido_org')
-    .eq('nido_org_id', org.id)
-    .maybeSingle();
-
-  if (settingsErr) {
-    throw new Error(settingsErr.message || 'Unable to load organization settings.');
-  }
-
-  return {
-    organization: org as DbNidoOrganization,
-    settings: (settingsRow?.settings as Record<string, unknown> | undefined) ?? null,
-  };
 }
 
 export async function saveDefaultNidoOrgSettingsToSupabase(
@@ -105,6 +134,7 @@ export async function saveDefaultNidoOrgSettingsToSupabase(
       throw new Error(insertErr.message || 'Unable to create organization settings.');
     }
   }
+  invalidateDefaultNidoOrgSettingsCache();
 }
 
 export async function loadPlatformSettingsFromSupabase(

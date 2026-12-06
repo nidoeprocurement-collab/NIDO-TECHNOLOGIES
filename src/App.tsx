@@ -102,8 +102,18 @@ import { PreferencesProvider } from "./store/preferencesStore";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { getPortalModuleForPath } from "@/lib/portalUserStore";
 import { observeNativeSelects } from "@/lib/alphabeticalDropdowns";
+import { prefetchCoreRoutesIdle } from "@/lib/routePrefetch";
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
 
 // ─── FloatingCartButton merged from App.tsx ───────────────────────────────────
 function FloatingCartButton({ count }: { count: number }) {
@@ -1426,7 +1436,12 @@ function AppRoutes() {
 }
 
 function AlphabeticalDropdownOrdering() {
+  const { isAuthenticated, isClientPortalUser } = useAuth();
   useEffect(() => observeNativeSelects(), []);
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return prefetchCoreRoutesIdle(isClientPortalUser);
+  }, [isAuthenticated, isClientPortalUser]);
   return null;
 }
 
@@ -1435,9 +1450,9 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <AlphabeticalDropdownOrdering />
       <BrowserRouter>
         <AuthProvider>
+          <AlphabeticalDropdownOrdering />
           <ConfigProvider>
             <ThemeProvider>
               <I18nProvider>

@@ -25,9 +25,9 @@ interface DbNidoUserRow {
   created_at: string;
   updated_at: string;
   nido_roles?:
-    | { id: string; name: string; is_system_owner: boolean | null }
-    | Array<{ id: string; name: string; is_system_owner: boolean | null }>
-    | null;
+  | { id: string; name: string; is_system_owner: boolean | null }
+  | Array<{ id: string; name: string; is_system_owner: boolean | null }>
+  | null;
 }
 
 export function mapDbUserToNidoUser(row: DbNidoUserRow): NidoUser {
@@ -62,32 +62,56 @@ export function mapDbUserToNidoUser(row: DbNidoUserRow): NidoUser {
   };
 }
 
+const NIDO_USERS_CACHE_TTL_MS = 15_000;
+let cachedNidoUsers: { value: NidoUser[]; expiresAt: number } | null = null;
+let inFlightNidoUsersPromise: Promise<NidoUser[]> | null = null;
+
+export function invalidateNidoUsersCache(): void {
+  cachedNidoUsers = null;
+}
+
 export async function loadNidoUsersFromSupabase(): Promise<NidoUser[]> {
   const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
   if (typeof fromFn !== 'function') {
     throw new Error('Supabase database client is unavailable.');
   }
 
-  const query = supabase
-    .from('nido_users')
-    .select(
-      'id,auth_user_id,employee_id,name,email,phone,role_id,job_title,designation,reporting_manager_name,department,status,date_of_joining,force_password_change,last_login_at,created_at,updated_at,nido_roles(id,name,is_system_owner)',
-    );
-
-  const { data, error } = await (
-    typeof (query as unknown as { order?: unknown }).order === 'function'
-      ? (query as unknown as { order: (col: string, opts: { ascending: boolean }) => Promise<{ data: unknown; error: { message?: string } | null }> }).order('created_at', { ascending: false })
-      : (query as unknown as Promise<{ data: unknown; error: { message?: string } | null }>)
-  );
-
-  if (error) {
-    throw new Error(error.message || 'Unable to load internal users from Supabase.');
+  if (cachedNidoUsers && cachedNidoUsers.expiresAt > Date.now()) {
+    return cachedNidoUsers.value;
+  }
+  if (inFlightNidoUsersPromise) {
+    return inFlightNidoUsersPromise;
   }
 
-  const mapped = (Array.isArray(data) ? (data as DbNidoUserRow[]) : []).map(mapDbUserToNidoUser);
-  localStorage.setItem('nido_users_backend_synced', '1');
-  saveUsers(mapped);
-  return mapped;
+  inFlightNidoUsersPromise = (async () => {
+    const query = supabase
+      .from('nido_users')
+      .select(
+        'id,auth_user_id,employee_id,name,email,phone,role_id,job_title,designation,reporting_manager_name,department,status,date_of_joining,force_password_change,last_login_at,created_at,updated_at,nido_roles(id,name,is_system_owner)',
+      );
+
+    const { data, error } = await (
+      typeof (query as unknown as { order?: unknown }).order === 'function'
+        ? (query as unknown as { order: (col: string, opts: { ascending: boolean }) => Promise<{ data: unknown; error: { message?: string } | null }> }).order('created_at', { ascending: false })
+        : (query as unknown as Promise<{ data: unknown; error: { message?: string } | null }>)
+    );
+
+    if (error) {
+      throw new Error(error.message || 'Unable to load internal users from Supabase.');
+    }
+
+    const mapped = (Array.isArray(data) ? (data as DbNidoUserRow[]) : []).map(mapDbUserToNidoUser);
+    localStorage.setItem('nido_users_backend_synced', '1');
+    saveUsers(mapped);
+    cachedNidoUsers = { value: mapped, expiresAt: Date.now() + NIDO_USERS_CACHE_TTL_MS };
+    return mapped;
+  })();
+
+  try {
+    return await inFlightNidoUsersPromise;
+  } finally {
+    inFlightNidoUsersPromise = null;
+  }
 }
 
 export async function updateNidoUserInSupabase(
@@ -110,6 +134,7 @@ export async function updateNidoUserInSupabase(
     },
     'Unable to update internal user in Supabase.',
   );
+  invalidateNidoUsersCache();
 }
 
 export async function setNidoUserStatusInSupabase(
@@ -125,6 +150,7 @@ export async function setNidoUserStatusInSupabase(
     },
     'Unable to update user status in Supabase.',
   );
+  invalidateNidoUsersCache();
 }
 
 export async function unlockNidoUserInSupabase(userId: string): Promise<void> {
@@ -136,6 +162,7 @@ export async function unlockNidoUserInSupabase(userId: string): Promise<void> {
     },
     'Unable to unlock user in Supabase.',
   );
+  invalidateNidoUsersCache();
 }
 
 export async function deactivateNidoUserInSupabase(userId: string): Promise<void> {
