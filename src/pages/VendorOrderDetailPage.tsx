@@ -1529,8 +1529,8 @@ export default function VendorOrderDetailPage() {
       const derivedStatus = derivePOFulfillmentStatus({ ...po, items: updatedLines });
       updatePO(poKey, {
         items: updatedLines,
-        ...(po.status !== "Draft" && derivedStatus === "Delivered"
-          ? { status: "Delivered" as StoredPO["status"] }
+        ...(po.status !== "Draft"
+          ? { status: derivedStatus as StoredPO["status"] }
           : {}),
       });
       setOrderStatus(derivedStatus);
@@ -1685,8 +1685,8 @@ export default function VendorOrderDetailPage() {
         const derivedStatus = derivePOFulfillmentStatus({ ...po, items: updatedLines });
         updatePO(poKey, {
           items: updatedLines,
-          ...(po.status !== "Draft" && derivedStatus === "Delivered"
-            ? { status: "Delivered" as StoredPO["status"] }
+          ...(po.status !== "Draft"
+            ? { status: derivedStatus as StoredPO["status"] }
             : {}),
         });
         setOrderStatus(derivedStatus);
@@ -2119,8 +2119,10 @@ export default function VendorOrderDetailPage() {
           onSuccess={(grn) => {
             if (grn.status === "Received") {
               setOrderStatus("Delivered");
+              updatePO(poKey, { status: "Delivered" });
             } else if (grn.status === "Partially Received") {
               setOrderStatus("Partially Shipped");
+              updatePO(poKey, { status: "Partially Shipped" });
             }
           }}
         />

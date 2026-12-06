@@ -199,7 +199,7 @@ export function GrnInspectionModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[96vw] max-w-[1280px] p-6">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ClipboardCheck className="w-5 h-5 text-blue-600" />
@@ -241,7 +241,7 @@ export function GrnInspectionModal({
             </div>
           </div>
 
-          <div className="border rounded-lg overflow-x-auto">
+          <div className="border rounded-lg overflow-hidden">
             <table className="w-full text-xs">
               <thead className="bg-slate-50 border-b">
                 <tr>
