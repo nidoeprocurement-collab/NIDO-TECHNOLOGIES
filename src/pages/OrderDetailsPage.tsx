@@ -3450,14 +3450,36 @@ function OrderSlaNotice({ sla }: { sla: SLAStatus }) {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function cartItemsToSubOrders(cartItems: any[], orderId: string, orderDate: string, poNumber: string) {
+function getOrderSnapshotDiscountPct(order?: MyOrder | null): number {
+  const snap = order?.checkoutPricingSnapshot;
+  if (!snap) return 0;
+  const pct = Number(snap.totalDiscountPct);
+  if (Number.isFinite(pct) && pct > 0) return Math.min(99.99, pct);
+  const amount = Number(snap.totalDiscountAmount);
+  const preSub = Number(snap.preSlabDiscountSubtotal);
+  if (Number.isFinite(amount) && amount > 0 && Number.isFinite(preSub) && preSub > 0) {
+    return Math.min(99.99, Math.round((amount / preSub) * 10000) / 100);
+  }
+  return 0;
+}
+
+function cartItemsToSubOrders(
+  cartItems: any[],
+  orderId: string,
+  orderDate: string,
+  poNumber: string,
+  fallbackOrderDiscountPct = 0,
+) {
   return (cartItems || []).map((item: any, idx: number) => {
     const taxRate = typeof item.checkoutGstRate === "number" && Number.isFinite(item.checkoutGstRate)
       ? item.checkoutGstRate
       : getCartTaxRate(item) ?? getEffectiveTaxPctForCategory(item.category || "");
-    const cartDiscountPct = typeof item.cartDiscountPct === "number" && Number.isFinite(item.cartDiscountPct)
+    const rawItemDiscountPct = typeof item.cartDiscountPct === "number" && Number.isFinite(item.cartDiscountPct)
       ? Math.max(0, Math.min(99.99, item.cartDiscountPct))
       : 0;
+    const cartDiscountPct = rawItemDiscountPct > 0
+      ? rawItemDiscountPct
+      : Math.max(0, Math.min(99.99, fallbackOrderDiscountPct));
     const checkoutUnitPriceExclGst = typeof item.checkoutUnitPriceExclGst === "number" && Number.isFinite(item.checkoutUnitPriceExclGst)
       ? Math.max(0, item.checkoutUnitPriceExclGst)
       : null;
@@ -3469,12 +3491,18 @@ function cartItemsToSubOrders(cartItems: any[], orderId: string, orderDate: stri
       : checkoutUnitPriceExclGst !== null && cartDiscountPct > 0
         ? checkoutUnitPriceExclGst / (1 - cartDiscountPct / 100)
         : getOrderLineUnitPriceInclusive(item) * 100 / (100 + taxRate);
-    const unitPriceExclGst = checkoutUnitPriceExclGst
-      ?? originalUnitPriceExclGst * (1 - cartDiscountPct / 100);
-    const unitPriceInclusive = checkoutUnitPriceInclusive
-      ?? (checkoutUnitPriceExclGst !== null
-        ? checkoutUnitPriceExclGst * (1 + taxRate / 100)
-        : getOrderLineUnitPriceInclusive(item) * (1 - cartDiscountPct / 100));
+    const useDerivedOrderDiscount = rawItemDiscountPct === 0 && cartDiscountPct > 0 && (
+      checkoutUnitPriceExclGst === null || Math.abs(checkoutUnitPriceExclGst - originalUnitPriceExclGst) < 0.01
+    );
+    const unitPriceExclGst = useDerivedOrderDiscount
+      ? originalUnitPriceExclGst * (1 - cartDiscountPct / 100)
+      : (checkoutUnitPriceExclGst ?? originalUnitPriceExclGst * (1 - cartDiscountPct / 100));
+    const unitPriceInclusive = useDerivedOrderDiscount
+      ? unitPriceExclGst * (1 + taxRate / 100)
+      : (checkoutUnitPriceInclusive
+        ?? (checkoutUnitPriceExclGst !== null
+          ? checkoutUnitPriceExclGst * (1 + taxRate / 100)
+          : getOrderLineUnitPriceInclusive(item) * (1 - cartDiscountPct / 100)));
 
     return {
       num: idx + 1,
@@ -4026,7 +4054,7 @@ export default function MyOrderPage() {
 
   const [subOrders, setSubOrders] = useState(() =>
     order?.cartItems?.length
-      ? applyItemState(cartItemsToSubOrders(order.cartItems, orderId, order.orderDate, order.poNumber), loadItemState())
+      ? applyItemState(cartItemsToSubOrders(order.cartItems, orderId, order.orderDate, order.poNumber, getOrderSnapshotDiscountPct(order)), loadItemState())
       : []
   );
   const activeOrderSubOrders = subOrders.filter(sub => sub.itemStatus !== "Cancelled");
@@ -5160,7 +5188,7 @@ export default function MyOrderPage() {
     if (!order) return;
     setSubOrders(
       order.cartItems?.length
-        ? applyItemState(cartItemsToSubOrders(order.cartItems, orderId, order.orderDate, order.poNumber), loadItemState())
+        ? applyItemState(cartItemsToSubOrders(order.cartItems, orderId, order.orderDate, order.poNumber, getOrderSnapshotDiscountPct(order)), loadItemState())
         : []
     );
     // Run whenever orderId changes (navigation between orders) or order first resolves
@@ -6033,10 +6061,10 @@ export default function MyOrderPage() {
                   const isMultiVendor = subAllocs && subAllocs.length > 1;
                   const unitPriceContent = hasDiscount ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                       <span style={{ color: "#15803d", fontWeight: 700 }}>
                         {formatCurrency(unitPriceExclGst)} <span style={{ fontSize: 10.5 }}>({Number(discountPct.toFixed(2))}% off)</span>
                       </span>
-                      <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                     </div>
                   ) : formatCurrency(unitPriceExclGst);
                   const digitalDeliveryMode = sub.deliveryMode || sub.commercialTerms?.deliveryMode || "Email";
@@ -6174,10 +6202,10 @@ export default function MyOrderPage() {
                                ? "—"
                                : hasDiscount ? (
                                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                                   <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                                    <span style={{ color: "#15803d", fontWeight: 700 }}>
                                      {formatCurrency(unitPriceExclGst)} <span style={{ fontSize: 10.5 }}>({Number(discountPct.toFixed(2))}% off)</span>
                                    </span>
-                                   <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                                  </div>
                                ) : formatCurrency(unitPriceExclGst)}
                            </div>
