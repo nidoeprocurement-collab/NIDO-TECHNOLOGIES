@@ -187,7 +187,7 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
     assignedColor: '#276749',
     assignedOn: row.assigned_on ?? undefined,
     assignmentNotes: row.assignment_notes ?? undefined,
-    assignmentCompleted: Boolean(row.assignment_completed),
+    assignmentCompleted: Boolean(row.assignment_completed) || row.auto_assignment_status === 'assigned',
     autoAssignmentStatus: row.auto_assignment_status ?? undefined,
     orderDate: row.order_date,
     orderTime: row.order_time || '',

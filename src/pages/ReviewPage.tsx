@@ -355,7 +355,7 @@ export default function ReviewPage() {
                 assignedName: liveAssignment.assignedEmployeeName,
                 assignedRole: liveAssignment.assignedRole,
                 assignedOn,
-                assignmentCompleted: false,
+                assignmentCompleted: true,
                 autoAssignmentStatus: "assigned",
               },
               createdOrder.dbOrderId,
@@ -367,7 +367,7 @@ export default function ReviewPage() {
               assignedInitial: liveAssignment.assignedEmployeeName.charAt(0).toUpperCase() || "U",
               assignedOn,
               autoAssignmentStatus: "assigned",
-              assignmentCompleted: false,
+              assignmentCompleted: true,
             };
           } else if (liveAssignment.status === "disabled" || liveAssignment.status === "unassigned") {
             await updateOrderAssignmentInSupabase(

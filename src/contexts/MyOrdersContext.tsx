@@ -335,7 +335,7 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
       assignedRole: assignedUser?.role || "",
       assignedInitial: assignedName.charAt(0).toUpperCase(),
       autoAssignmentStatus: assignment?.status || "unassigned",
-      assignmentCompleted: false,
+      assignmentCompleted: assignment?.status === "assigned",
       id,
       cartItems,
     } as MyOrder;

@@ -11,6 +11,11 @@ import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore"
 import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
+import {
+  getLiveAssignmentConfig,
+  hydrateLiveAssignmentConfigFromSupabase,
+  LIVE_ASSIGNMENT_UPDATED_EVENT,
+} from "@/lib/liveAssignmentStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { getVendorById } from "@/lib/vendorDataStore";
@@ -3896,8 +3901,36 @@ export default function MyOrderPage() {
   };
   const approvalPending = ["Pending", "In Progress", "Sent Back", "Escalated"].includes(approvalStatus || "");
   const awaitingApproval = Boolean(order?.deferPurchaseOrders && orderPOs.length === 0 && (approvalStatus == null || approvalPending));
+  const [autoAssignmentEnabled, setAutoAssignmentEnabled] = useState<boolean>(() =>
+    Boolean(getLiveAssignmentConfig()?.enabled),
+  );
+  useEffect(() => {
+    let mounted = true;
+    const syncAutoAssign = () => setAutoAssignmentEnabled(Boolean(getLiveAssignmentConfig()?.enabled));
+    window.addEventListener(LIVE_ASSIGNMENT_UPDATED_EVENT, syncAutoAssign);
+    window.addEventListener("storage", syncAutoAssign);
+    void (async () => {
+      try {
+        const hasSession = await hasAuthenticatedSupabaseSession();
+        if (!hasSession) return;
+        const cfg = await hydrateLiveAssignmentConfigFromSupabase();
+        if (mounted && cfg) {
+          setAutoAssignmentEnabled(Boolean(cfg.enabled));
+        }
+      } catch {
+        // Keep local cache
+      }
+    })();
+    return () => {
+      mounted = false;
+      window.removeEventListener(LIVE_ASSIGNMENT_UPDATED_EVENT, syncAutoAssign);
+      window.removeEventListener("storage", syncAutoAssign);
+    };
+  }, []);
+
   const isAssignmentPending = Boolean(
     !isClientPortalUser &&
+    !autoAssignmentEnabled &&
     order &&
     String(order.status || "") !== "Cancelled" &&
     !isOrderAssignmentCompleted(order),
@@ -5134,7 +5167,7 @@ export default function MyOrderPage() {
   // Auto-open the Edit Assignment popup as soon as a newly placed / unassigned
   // order (physical or digital) is opened by a NIDO platform user.
   useEffect(() => {
-    if (!order || isClientPortalUser || isOrderCancelled) return;
+    if (!order || isClientPortalUser || isOrderCancelled || autoAssignmentEnabled) return;
     if (autoPromptedOrderIdRef.current === order.id) return;
     autoPromptedOrderIdRef.current = order.id;
     const isUnassigned =
@@ -5145,7 +5178,7 @@ export default function MyOrderPage() {
     if (isUnassigned || !order.assignmentCompleted) {
       setShowEditAssignment(true);
     }
-  }, [order, isClientPortalUser, isOrderCancelled]);
+  }, [order, isClientPortalUser, isOrderCancelled, autoAssignmentEnabled]);
 
   // Auto-assignment completes asynchronously after checkout. Keep this panel
   // synchronized when MyOrdersContext receives the server assignment result.
@@ -5755,7 +5788,11 @@ export default function MyOrderPage() {
             <div style={card}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
-                <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>✎ Edit</button>
+                {!autoAssignmentEnabled ? (
+                  <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>✎ Edit</button>
+                ) : (
+                  <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
+                )}
               </div>
               <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 6 }}>Assigned To</div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
@@ -6058,7 +6095,19 @@ export default function MyOrderPage() {
                          </div>
                        )}
                       <div style={{ fontSize: 12.5, fontWeight: 600, minWidth: 0, overflowWrap: "break-word" }}>
-                         {formatCurrency(lineTotal)}
+                        {hasDiscount ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                            <del style={{ color: "#9ca3af", fontSize: 11.5, fontWeight: 400 }}>
+                              {formatCurrency(originalUnitPriceExclGst * lineQuantity)}
+                            </del>
+                            <span style={{ color: "#15803d", fontWeight: 700 }}>
+                              {formatCurrency(lineTotal)}{" "}
+                              <span style={{ fontSize: 10.5 }}>({Number(discountPct.toFixed(2))}% off)</span>
+                            </span>
+                          </div>
+                        ) : (
+                          formatCurrency(lineTotal)
+                        )}
                       </div>
                       {isDigitalOrder && (
                         <div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0, fontSize: 11.5, lineHeight: 1.4, overflowWrap: "break-word" }}>
