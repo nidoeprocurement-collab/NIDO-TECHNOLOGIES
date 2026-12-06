@@ -100,11 +100,36 @@ function assertSupabaseFrom() {
 export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOrder {
   const items: OrderCartItem[] = (row.procurement_order_items || []).map((item, idx) => {
     const meta = (item.metadata && typeof item.metadata === 'object' ? item.metadata : {}) as Record<string, unknown>;
+    const clientSellingExcl = Number(item.client_selling_price_excl_gst) || 0;
+    const baseUnitIncl = Number(item.unit_price) || 0;
+    const checkoutIncl =
+      item.checkout_unit_price_inclusive != null && Number.isFinite(Number(item.checkout_unit_price_inclusive))
+        ? Number(item.checkout_unit_price_inclusive)
+        : undefined;
+    const checkoutExcl =
+      item.checkout_unit_price_excl_gst != null && Number.isFinite(Number(item.checkout_unit_price_excl_gst))
+        ? Number(item.checkout_unit_price_excl_gst)
+        : undefined;
+    const rawDiscountPct = Number(item.discount_pct) || 0;
+    const derivedDiscountPct =
+      rawDiscountPct > 0
+        ? rawDiscountPct
+        : clientSellingExcl > 0 && checkoutExcl !== undefined && checkoutExcl > 0 && clientSellingExcl > checkoutExcl + 0.005
+          ? Math.round(((clientSellingExcl - checkoutExcl) / clientSellingExcl) * 10000) / 100
+          : baseUnitIncl > 0 && checkoutIncl !== undefined && checkoutIncl > 0 && baseUnitIncl > checkoutIncl + 0.005
+            ? Math.round(((baseUnitIncl - checkoutIncl) / baseUnitIncl) * 10000) / 100
+            : 0;
+    const rawGstRate = item.gst_rate !== null && item.gst_rate !== undefined ? Number(item.gst_rate) : undefined;
+    const resolvedGstRate =
+      rawGstRate !== undefined && Number.isFinite(rawGstRate) && (rawGstRate > 0 || Number(row.total_gst) === 0)
+        ? rawGstRate
+        : undefined;
+
     return {
       id: typeof meta.legacyId === 'number' ? meta.legacyId : idx + 1,
       name: item.product_name,
       image: item.image || '',
-      priceNum: Number(item.unit_price) || 0,
+      priceNum: baseUnitIncl,
       quantity: item.quantity,
       category: item.category || '',
       specs: Array.isArray(item.specs) ? item.specs : [],
@@ -119,13 +144,13 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
       selectedVendorId: item.vendor_id ?? undefined,
       selectedVendorName: item.selected_vendor_name ?? undefined,
       vendorPrice: Number(item.vendor_price) || 0,
-      clientSellingPriceExclGst: Number(item.client_selling_price_excl_gst) || 0,
+      clientSellingPriceExclGst: clientSellingExcl,
       landedCost: Number(item.landed_cost) || 0,
-      gstSnapshot: item.gst_rate !== null ? Number(item.gst_rate) : undefined,
-      checkoutUnitPriceInclusive: Number(item.checkout_unit_price_inclusive) || 0,
-      checkoutUnitPriceExclGst: Number(item.checkout_unit_price_excl_gst) || 0,
-      checkoutGstRate: item.gst_rate !== null ? Number(item.gst_rate) : undefined,
-      cartDiscountPct: Number(item.discount_pct) || 0,
+      gstSnapshot: resolvedGstRate,
+      checkoutUnitPriceInclusive: checkoutIncl,
+      checkoutUnitPriceExclGst: checkoutExcl,
+      checkoutGstRate: resolvedGstRate,
+      cartDiscountPct: derivedDiscountPct,
       hsnSnapshot: item.hsn_snapshot ?? undefined,
       vendorRating: item.vendor_rating !== null ? Number(item.vendor_rating) : undefined,
       configuration: item.configuration ?? undefined,
@@ -172,7 +197,16 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
     totalAmount: row.total_amount_display || `₹${(Number(row.total_amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
     totalAmountNum: Number(row.total_amount) || 0,
     initialTotalAmountNum: Number(row.initial_total_amount) || Number(row.total_amount) || 0,
-    checkoutPricingSnapshot: row.checkout_pricing_snapshot ?? undefined,
+    checkoutPricingSnapshot: {
+      shippingDeliveryFee: Number(row.shipping_delivery_fee) || 0,
+      platformFee: Number(row.platform_fee) || 0,
+      ...(row.checkout_pricing_snapshot ?? {}),
+      subtotal: Number(row.subtotal) || (row.checkout_pricing_snapshot as Record<string, unknown> | null)?.subtotal as number | undefined,
+      totalGst: Number(row.total_gst) || (row.checkout_pricing_snapshot as Record<string, unknown> | null)?.totalGst as number | undefined,
+      totalDiscountAmount:
+        Number(row.total_discount) ||
+        ((row.checkout_pricing_snapshot as Record<string, unknown> | null)?.totalDiscountAmount as number | undefined),
+    },
     paymentMethod: row.payment_method ?? undefined,
     paymentDetail: row.payment_detail ?? undefined,
     paymentTerms: row.payment_terms ?? undefined,

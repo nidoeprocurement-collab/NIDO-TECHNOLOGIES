@@ -23,6 +23,11 @@ export interface OrderPricingSnapshot {
   shippingDeliveryFee: number;
   platformFee?: number;
   platformFeePct?: number;
+  subtotal?: number;
+  totalGst?: number;
+  total_gst?: number;
+  totalDiscountAmount?: number;
+  total_discount?: number;
 }
 
 export interface OrderPricingSource {
@@ -120,8 +125,22 @@ export function calculateRemainingOrderPricing(
     const discountedLineExclGst = discountedUnitExclGst * Math.max(0, Number(item.quantity) || 0);
     return sum + discountedLineExclGst * discountPct / (100 - discountPct);
   }, 0);
-  const cgstAmount = gst.totalGst / 2;
-  const sgstAmount = gst.totalGst - cgstAmount;
+  const snapshot = order.checkoutPricingSnapshot;
+  const isFullOrder = cancelledSubOrderIds.size === 0;
+  const resolvedTotalGst =
+    gst.totalGst > 0
+      ? gst.totalGst
+      : isFullOrder && snapshot
+        ? Math.max(0, Number(snapshot.totalGst ?? snapshot.total_gst) || 0)
+        : gst.totalGst;
+  const resolvedDiscountAmount =
+    discountAmount > 0
+      ? discountAmount
+      : isFullOrder && snapshot
+        ? Math.max(0, Number(snapshot.totalDiscountAmount ?? snapshot.total_discount) || 0)
+        : discountAmount;
+  const cgstAmount = resolvedTotalGst / 2;
+  const sgstAmount = resolvedTotalGst - cgstAmount;
 
   if (hasCheckoutSnapshots && order.checkoutPricingSnapshot) {
     const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -146,13 +165,13 @@ export function calculateRemainingOrderPricing(
         : !hasFixedPlatformFee || activeItems.length === items.length
           ? totalOrderPlatformFee
           : round2(totalOrderPlatformFee * (activeItems.length / items.length));
-    const grandTotal = gst.preTaxSubtotal + gst.totalGst + shippingDeliveryFee + platformFee;
+    const grandTotal = gst.preTaxSubtotal + resolvedTotalGst + shippingDeliveryFee + platformFee;
     return {
       slabs: gst.slabs,
       preTaxSubtotal: gst.preTaxSubtotal,
-      discountAmount,
-      subtotalBeforeDiscount: gst.preTaxSubtotal + discountAmount,
-      totalGst: gst.totalGst,
+      discountAmount: resolvedDiscountAmount,
+      subtotalBeforeDiscount: gst.preTaxSubtotal + resolvedDiscountAmount,
+      totalGst: resolvedTotalGst,
       cgstAmount,
       sgstAmount,
       shippingDeliveryFee,
