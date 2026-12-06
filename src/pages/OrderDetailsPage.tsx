@@ -11,10 +11,12 @@ import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore"
 import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
+import { supabase } from "@/lib/supabase";
 import {
   getLiveAssignmentConfig,
   hydrateLiveAssignmentConfigFromSupabase,
   LIVE_ASSIGNMENT_UPDATED_EVENT,
+  resolveAndAssignOrderLive,
 } from "@/lib/liveAssignmentStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
@@ -5078,6 +5080,7 @@ export default function MyOrderPage() {
 
   const [showEditAssignment, setShowEditAssignment] = useState(false);
   const autoPromptedOrderIdRef = useRef<string | null>(null);
+  const autoAssignedOrderIdRef = useRef<string | null>(null);
   const [trackingTarget, setTrackingTarget] = useState(null);
   const [pendingShippedTarget, setPendingShippedTarget] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState(null);
@@ -5178,6 +5181,97 @@ export default function MyOrderPage() {
     if (isUnassigned || !order.assignmentCompleted) {
       setShowEditAssignment(true);
     }
+  }, [order, isClientPortalUser, isOrderCancelled, autoAssignmentEnabled]);
+
+  // When Auto Assignment Configuration is enabled and an active order is still
+  // unassigned, automatically assign it using the live tier rotation rules.
+  useEffect(() => {
+    if (!order || isClientPortalUser || isOrderCancelled || !autoAssignmentEnabled) return;
+    const isUnassigned =
+      !order.assigned ||
+      order.assigned === "Unassigned" ||
+      order.assigned === "Assignment pending" ||
+      order.assigned === "—";
+    if (!isUnassigned) return;
+    if (autoAssignedOrderIdRef.current === order.id) return;
+    autoAssignedOrderIdRef.current = order.id;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const localClient = getClients().find(
+          (c) => (order.clientId && c.id === order.clientId) || c.name === order.client,
+        );
+        let clientTier = String(localClient?.client_tier || localClient?.tier || "");
+        if (!clientTier && order.clientId && isSupabaseUuid(order.clientId)) {
+          const { data } = await supabase
+            .from("clients")
+            .select("client_tier")
+            .eq("id", order.clientId)
+            .maybeSingle();
+          clientTier = String((data as { client_tier?: string | null } | null)?.client_tier || "");
+        }
+
+        const result = await resolveAndAssignOrderLive({ clientTier });
+        if (cancelled || result.status !== "assigned" || !result.assignedEmployeeName) return;
+
+        const assignedName = result.assignedEmployeeName;
+        const assignedRole = result.assignedRole || "";
+        const assignedOn = new Date().toISOString().split("T")[0];
+        const updatedAt = new Date().toISOString();
+        const defaultNotes = "Oversees end-to-end execution and vendor coordination for this order.";
+
+        setAssignment({
+          assignedTo: assignedName,
+          role: assignedRole || "—",
+          assignedOn,
+          notes: order.assignmentNotes ?? defaultNotes,
+        });
+        setOrders((prev) =>
+          prev.map((existing) =>
+            existing.id !== order.id
+              ? existing
+              : {
+                  ...existing,
+                  assigned: assignedName,
+                  assignedRole,
+                  assignedInitial: assignedName.charAt(0).toUpperCase() || "U",
+                  assignedOn,
+                  assignmentCompleted: true,
+                  autoAssignmentStatus: "assigned",
+                  updatedAt,
+                },
+          ),
+        );
+        appendOrderActivity(
+          order.id,
+          `Order ${order.id} was auto-assigned to ${assignedName}${assignedRole ? ` (${assignedRole})` : ""}.`,
+          { actor: "Auto Assignment", eventType: "activity" },
+        );
+
+        const dbOrderId = (order as { dbOrderId?: string }).dbOrderId;
+        if (dbOrderId || isSupabaseUuid(user?.id)) {
+          await updateOrderAssignmentInSupabase(
+            order.id,
+            {
+              assignedName,
+              assignedRole,
+              assignedOn,
+              assignmentNotes: order.assignmentNotes ?? defaultNotes,
+              assignmentCompleted: true,
+              autoAssignmentStatus: "assigned",
+            },
+            dbOrderId,
+          ).catch(() => undefined);
+        }
+      } catch {
+        // Leave unassigned if auto-assignment fails
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [order, isClientPortalUser, isOrderCancelled, autoAssignmentEnabled]);
 
   // Auto-assignment completes asynchronously after checkout. Keep this panel

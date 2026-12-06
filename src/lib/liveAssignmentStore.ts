@@ -248,6 +248,10 @@ export async function resolveAndAssignOrderLive(options: {
     // Fallback to local config and roster
   }
 
+  if (roster.length === 0) {
+    roster = getLiveAssignmentConfig()?.employees ?? [];
+  }
+
   const result = assignOrderLocally({
     clientTier: options.clientTier,
     roster,
