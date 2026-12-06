@@ -2514,12 +2514,16 @@ export default function VendorOrderDetailPage() {
                     <span style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>Cancelled</span>
                   ) : item.status === "Shipped" || item.status === "Delivered" ||
                     (isDigitalDocumentProduct(item) && hasDigitalLicenseBeenProvisioned(item.status, item.qty)) ? (
-                    <span
-                      style={{ fontSize: 12, color: "#9ca3af" }}
+                    <button
+                      type="button"
+                      disabled
                       title={isDigitalDocumentProduct(item)
                         ? "Items cannot be cancelled after a license has been provisioned"
                         : "Shipped and delivered items cannot be cancelled here"}
-                    >—</span>
+                      style={{ padding: "5px 12px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#f9fafb", color: "#9ca3af", cursor: "not-allowed", opacity: 0.7, fontSize: 11.5, fontWeight: 600, fontFamily: "inherit" }}
+                    >
+                      Cancel
+                    </button>
                   ) : isCancelled ? (
                     <span style={{ fontSize: 12, color: "#d1d5db" }}>—</span>
                   ) : (

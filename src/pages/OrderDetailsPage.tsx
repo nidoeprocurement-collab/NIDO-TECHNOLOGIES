@@ -3727,14 +3727,19 @@ function hasPOItemShipmentStarted(po: any, subOrderId: string, subOrder?: any): 
       hasDigitalLicenseBeenProvisioned(digitalPOStatus, digitalQuantity)
     )
   ) return true;
-  return lineStatus.includes("shipped") ||
+  const lineStarted =
+    lineStatus.includes("shipped") ||
     lineStatus.includes("dispatched") ||
     lineStatus.includes("delivered") ||
-    lineStatus.includes("in transit") ||
-    poStatus.includes("shipped") ||
-    poStatus.includes("dispatched") ||
-    poStatus.includes("delivered") ||
-    poStatus.includes("in transit");
+    lineStatus.includes("in transit");
+  if (matchingLine) return lineStarted;
+  const poWholeStarted =
+    !poStatus.includes("partially") &&
+    (poStatus.includes("shipped") ||
+      poStatus.includes("dispatched") ||
+      poStatus.includes("delivered") ||
+      poStatus.includes("in transit"));
+  return poWholeStarted;
 }
 
 function isConfirmedPO(po: any): boolean {
@@ -6360,21 +6365,32 @@ export default function MyOrderPage() {
                       {!isClientPortalUser && !isDigitalOrder && (
                         <div style={{ minWidth: 0 }}>
                           {itemCancelled || cancelledPONeedsResolution ? (
-                            previousVendorName ? (
-                              <div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
-                                <div style={{ width: 20, height: 20, borderRadius: "50%", background: "#9ca3af", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700, flexShrink: 0 }}>
-                                  {previousVendorName[0].toUpperCase()}
-                                </div>
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ fontSize: 12, fontWeight: 600, color: "#6b7280", overflowWrap: "break-word" }}>
-                                    {previousVendorName}
+                            <div>
+                              {previousVendorName ? (
+                                <div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+                                  <div style={{ width: 20, height: 20, borderRadius: "50%", background: "#9ca3af", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 700, flexShrink: 0 }}>
+                                    {previousVendorName[0].toUpperCase()}
                                   </div>
-                                  <div style={{ fontSize: 10, color: "#9ca3af" }}>Previous vendor</div>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: "#6b7280", overflowWrap: "break-word" }}>
+                                      {previousVendorName}
+                                    </div>
+                                    <div style={{ fontSize: 10, color: "#9ca3af" }}>Previous vendor</div>
+                                  </div>
                                 </div>
-                              </div>
-                            ) : (
-                              <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>
-                            )
+                              ) : (
+                                <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>
+                              )}
+                              {cancelledPONeedsResolution && !itemCancelled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVendorTarget({ ...sub, previousVendorId: cancelledPO.vendorId })}
+                                  style={{ marginTop: 6, padding: "5px 9px", border: "1px solid #bfdbfe", borderRadius: 6, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 11, fontWeight: 600, fontFamily: "inherit" }}
+                                >
+                                  Select Vendor
+                                </button>
+                              )}
+                            </div>
                           ) : hasPO ? (
                             // Show every vendor covered by this PO. Draft POs
                             // can still be redirected before procurement
