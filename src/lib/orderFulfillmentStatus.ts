@@ -263,9 +263,9 @@ export function derivePOFulfillmentStatus(po: any): FulfillmentStatus {
   }
   const statuses = lines.map(line => {
     const status = lineStatus(line, po);
-    const effectiveStatus = isDigitalDocumentProduct(line)
-      && ["pending", "confirmed"].includes(normalize(status))
+    const effectiveStatus = ["pending", "confirmed"].includes(normalize(status))
       && normalize(po?.status) !== "draft"
+      && !isCancelled(po?.status)
       ? "Processing"
       : status;
     return {

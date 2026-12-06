@@ -316,6 +316,7 @@ export function updatePO(
     all[idx] = { ...all[idx], ...changes };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
     syncPOAsync(() => updatePOInSupabase(poNumber, changes));
+    window.dispatchEvent(new Event("poActivityUpdated"));
 
     // A PO cancellation is recorded globally, but does not itself cancel the
     // customer sub-orders. Active lines return to Pending with the old vendor

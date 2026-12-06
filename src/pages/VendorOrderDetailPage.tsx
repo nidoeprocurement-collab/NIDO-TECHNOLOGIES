@@ -1257,7 +1257,7 @@ function storedPOToDetail(po: StoredPO) {
             ? "Cancelled"
             : (po.status === "Draft"
               ? "Pending"
-              : (po.status === "Confirmed" && (!li.status || li.status === "Pending" || li.status === "Confirmed")
+              : ((!li.status || li.status === "Pending" || li.status === "Confirmed")
                 ? "Processing"
                 : (li.status || getPODisplayStatus(po.status)))),
           expectedDelivery: po.requestedDelivery || "Within 30 days",
