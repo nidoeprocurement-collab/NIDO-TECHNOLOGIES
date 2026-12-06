@@ -34,7 +34,7 @@ interface GrnInspectionModalProps {
   vendorName: string;
   receivedBy: string;
   lines: GrnInspectableLine[];
-  onSuccess?: (grn: DbGoodsReceiptRow) => void;
+  onSuccess?: (grn: DbGoodsReceiptRow, recordedSubOrderIds: string[]) => void;
 }
 
 interface LineDraft {
@@ -196,7 +196,7 @@ export function GrnInspectionModal({
 
       toast.success(`GRN ${saved.grn_number} recorded (${saved.status}). Only accepted quantities entered inventory.`);
       await loadHistory();
-      onSuccess?.(saved);
+      onSuccess?.(saved, items.map((item) => item.sub_order_id));
       onOpenChange(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to record Goods Receipt.';

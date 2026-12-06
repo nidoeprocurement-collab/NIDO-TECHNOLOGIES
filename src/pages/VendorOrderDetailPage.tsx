@@ -794,8 +794,7 @@ function StatusDropdown({ status, onChange, disabled, allowCancel = true, digita
   ])).filter(option =>
     (option !== "Cancelled" || allowCancel) &&
     option !== "Partially Shipped" &&
-    option !== "Partially Delivered" &&
-    !(blockDelivered && option === "Delivered" && status !== "Delivered")
+    option !== "Partially Delivered"
   );
 
   useEffect(() => {
@@ -2184,9 +2183,12 @@ export default function VendorOrderDetailPage() {
               itemName: it.name,
               orderedQty: Math.max(1, Number(it.qty) || 1),
             }))}
-          onSuccess={(grn) => {
+          onSuccess={(grn, recordedSubOrderIds) => {
             setGrnRecordedSubOrderIds((prev) => {
               const next = new Set(prev);
+              for (const subId of recordedSubOrderIds ?? []) {
+                if (subId) next.add(subId);
+              }
               for (const gi of grn.goods_receipt_items ?? []) {
                 if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
                   next.add(gi.sub_order_id);
@@ -2194,6 +2196,20 @@ export default function VendorOrderDetailPage() {
               }
               return next;
             });
+            void loadGoodsReceiptsFromSupabase(initialData.poNumber)
+              .then((grns) => {
+                const recorded = new Set<string>(recordedSubOrderIds ?? []);
+                for (const row of grns) {
+                  if (row.status === "Cancelled") continue;
+                  for (const gi of row.goods_receipt_items ?? []) {
+                    if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
+                      recorded.add(gi.sub_order_id);
+                    }
+                  }
+                }
+                setGrnRecordedSubOrderIds(recorded);
+              })
+              .catch(() => undefined);
           }}
         />
         {isMasterOrderCancelled && (
