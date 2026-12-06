@@ -272,7 +272,9 @@ export function getRoleUserCount(roleName: string): number {
 // ── Users CRUD ────────────────────────────────────────────────────────────────
 
 export function getUsers(): NidoUser[] {
-  importFrontendUsers();
+  if (typeof window !== "undefined" && localStorage.getItem("nido_users_backend_synced") !== "1") {
+    importFrontendUsers();
+  }
   try {
     const raw = localStorage.getItem(USERS_KEY);
     if (!raw) {

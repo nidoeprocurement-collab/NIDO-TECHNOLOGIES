@@ -8,6 +8,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { getClientForPortal, getClients } from "@/lib/clientStore";
 import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
+import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { getVendorById } from "@/lib/vendorDataStore";
@@ -2471,10 +2474,24 @@ function DocumentsNotesTab({
 function EditAssignmentModal({ data, onSave, onClose }) {
   const [nidoUsers, setNidoUsers] = useState<NidoUser[]>(() => getUsers());
   useEffect(() => {
+    let mounted = true;
     const syncUsers = () => setNidoUsers(getUsers());
     window.addEventListener(NIDO_USERS_EVENT, syncUsers);
     window.addEventListener("storage", syncUsers);
+    void (async () => {
+      try {
+        const hasSession = await hasAuthenticatedSupabaseSession();
+        if (!hasSession) return;
+        const remoteUsers = await loadNidoUsersFromSupabase();
+        if (mounted) {
+          setNidoUsers(remoteUsers);
+        }
+      } catch {
+        // Fallback to local users store when offline or in unit tests
+      }
+    })();
     return () => {
+      mounted = false;
       window.removeEventListener(NIDO_USERS_EVENT, syncUsers);
       window.removeEventListener("storage", syncUsers);
     };
@@ -2498,6 +2515,7 @@ function EditAssignmentModal({ data, onSave, onClose }) {
 
   const userOptions = useMemo(() => {
     const list = nidoUsers
+      .filter(u => u.status === "Active")
       .map(u => {
         const name = (u.name || u.email || u.employeeId || "").trim();
         const role = (u.role || "").trim();
@@ -5083,6 +5101,21 @@ export default function MyOrderPage() {
         `Order ${orderId} was assigned to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""}.`,
         { actor, eventType: "activity" },
       );
+    }
+    const dbOrderId = (order as { dbOrderId?: string }).dbOrderId;
+    if (dbOrderId || isSupabaseUuid(user?.id)) {
+      void updateOrderAssignmentInSupabase(
+        orderId,
+        {
+          assignedName: normalizedAssignedTo,
+          assignedRole: normalizedRole === "—" ? "" : normalizedRole,
+          assignedOn: normalizedAssignedOn,
+          assignmentNotes: normalizedNotes,
+          assignmentCompleted: isAssigned,
+          autoAssignmentStatus: isAssigned ? "assigned" : "unassigned",
+        },
+        dbOrderId,
+      ).catch(() => undefined);
     }
   };
 

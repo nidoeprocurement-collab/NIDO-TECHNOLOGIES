@@ -23,10 +23,18 @@ import {
   type Employee,
   type TierConfig,
 } from "./model";
-import { getNidoAssignmentEmployees, NIDO_ROLES_EVENT, NIDO_USERS_EVENT } from "./platformEmployees";
+import {
+  getNidoAssignmentEmployees,
+  loadLiveNidoAssignmentEmployees,
+  NIDO_ROLES_EVENT,
+  NIDO_USERS_EVENT,
+} from "./platformEmployees";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import {
   getLiveAssignmentConfig,
+  hydrateLiveAssignmentConfigFromSupabase,
   saveLiveAssignmentConfig,
+  saveLiveAssignmentConfigToSupabase,
   type AssignmentConfig,
   type AssignmentRosterEmployee,
   type AssignmentTierConfig,
@@ -183,23 +191,67 @@ export default function AutoAssignmentDemo() {
   }, []);
 
   useEffect(() => {
-    const config = getLiveAssignmentConfig();
-    if (config && hasSavedLocalConfig(config)) {
-      setState((current) => fromLocalConfig(config, employeesRef.current, current.history));
-      setDraft((current) => {
-        const local = fromLocalConfig(config, employeesRef.current, []);
-        return { enabled: local.enabled, tiers: { ...local.tiers } };
-      });
-      setSimulationState((current) => fromLocalConfig(config, employeesRef.current, current.history));
-      setNeedsPersistence(false);
-      setNotice("Local assignment rules loaded. They apply only to this browser.");
-      setNoticeKind("success");
-    } else {
-      setNeedsPersistence(true);
-      setNotice("No local assignment rules have been saved yet. Save rules to use them for orders in this browser.");
-      setNoticeKind("warning");
-    }
-    setConfigLoading(false);
+    let active = true;
+    const applyConfig = (config: AssignmentConfig | null, sourceLabel: string) => {
+      if (!active) return;
+      if (config && hasSavedLocalConfig(config)) {
+        setState((current) => fromLocalConfig(config, employeesRef.current, current.history));
+        setDraft(() => {
+          const local = fromLocalConfig(config, employeesRef.current, []);
+          return { enabled: local.enabled, tiers: { ...local.tiers } };
+        });
+        setSimulationState((current) => fromLocalConfig(config, employeesRef.current, current.history));
+        setNeedsPersistence(false);
+        setNotice(sourceLabel);
+        setNoticeKind("success");
+      } else {
+        setNeedsPersistence(true);
+        setNotice("No assignment rules have been saved yet. Save rules to use them for new client orders.");
+        setNoticeKind("warning");
+      }
+    };
+
+    const localConfig = getLiveAssignmentConfig();
+    applyConfig(localConfig, "Local assignment rules loaded.");
+
+    void (async () => {
+      try {
+        const hasSession = await hasAuthenticatedSupabaseSession();
+        if (!hasSession || !active) return;
+
+        const [liveEmployees, liveConfig] = await Promise.all([
+          loadLiveNidoAssignmentEmployees().catch(() => null),
+          hydrateLiveAssignmentConfigFromSupabase().catch(() => null),
+        ]);
+        if (!active) return;
+
+        if (liveEmployees) {
+          employeesRef.current = liveEmployees;
+          setEmployees(liveEmployees);
+          setState((current) => reconcileDemoState(current, liveEmployees));
+          setSimulationState((current) => reconcileDemoState(current, liveEmployees));
+          setDraft((current) => {
+            const normalized = reconcileDemoState({
+              enabled: current.enabled,
+              tiers: current.tiers,
+              history: [],
+            }, liveEmployees);
+            return { enabled: current.enabled, tiers: normalized.tiers };
+          });
+        }
+        if (liveConfig) {
+          applyConfig(liveConfig, "Live assignment rules synced from Supabase.");
+        }
+      } catch {
+        // Keep local fallback
+      } finally {
+        if (active) setConfigLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const configDirty = draft.enabled !== state.enabled || CLIENT_TIERS.some((tier) =>
@@ -239,16 +291,22 @@ export default function AutoAssignmentDemo() {
   const saveConfiguration = async () => {
     setSaving(true);
     try {
-      const saved = saveLiveAssignmentConfig(
-        toLocalConfig(draft.enabled, draft.tiers, employees),
-      );
+      const payload = toLocalConfig(draft.enabled, draft.tiers, employees);
+      const hasSession = await hasAuthenticatedSupabaseSession().catch(() => false);
+      const saved = hasSession
+        ? await saveLiveAssignmentConfigToSupabase(payload)
+        : saveLiveAssignmentConfig(payload);
       const next = fromLocalConfig(saved, employees, simulationState.history);
       const nextDraft = { enabled: next.enabled, tiers: { ...next.tiers } };
       setState(next);
       setDraft(nextDraft);
       setSimulationState((current) => ({ ...current, enabled: next.enabled, tiers: next.tiers }));
       setNeedsPersistence(false);
-      setNotice("Assignment rules saved in this browser. New orders here will use these tier settings.");
+      setNotice(
+        hasSession
+          ? "Live assignment rules saved to Supabase. New client orders will use these tier settings."
+          : "Assignment rules saved in this browser. New orders here will use these tier settings.",
+      );
       setNoticeKind("success");
     } catch (error) {
       setNeedsPersistence(true);

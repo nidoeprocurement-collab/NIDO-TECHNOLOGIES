@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { getPrefix } from "@/lib/configService";
 import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
-import { checkoutCartToOrderInSupabase } from "@/lib/ordersApi";
+import { checkoutCartToOrderInSupabase, updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
+import { resolveAndAssignOrderLive } from "@/lib/liveAssignmentStore";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ChevronRight, ArrowLeft, Pencil, MapPin, CreditCard, Landmark, Wallet, Banknote, Building2, Lock } from "lucide-react";
 import CheckoutStepper from "./CheckoutStepper";
@@ -342,7 +343,52 @@ export default function ReviewPage() {
           totalAmount,
         });
         orderNumber = createdOrder.id;
-        setOrders((prev) => [createdOrder, ...prev.filter((o) => o.id !== createdOrder.id)]);
+        let finalOrder = createdOrder;
+        try {
+          const clientTier = String(selectedClient?.client_tier || selectedClient?.tier || "");
+          const liveAssignment = await resolveAndAssignOrderLive({ clientTier });
+          if (liveAssignment.status === "assigned" && liveAssignment.assignedEmployeeName) {
+            const assignedOn = new Date().toISOString().split("T")[0];
+            await updateOrderAssignmentInSupabase(
+              createdOrder.id,
+              {
+                assignedName: liveAssignment.assignedEmployeeName,
+                assignedRole: liveAssignment.assignedRole,
+                assignedOn,
+                assignmentCompleted: false,
+                autoAssignmentStatus: "assigned",
+              },
+              createdOrder.dbOrderId,
+            ).catch(() => undefined);
+            finalOrder = {
+              ...createdOrder,
+              assigned: liveAssignment.assignedEmployeeName,
+              assignedRole: liveAssignment.assignedRole,
+              assignedInitial: liveAssignment.assignedEmployeeName.charAt(0).toUpperCase() || "U",
+              assignedOn,
+              autoAssignmentStatus: "assigned",
+              assignmentCompleted: false,
+            };
+          } else if (liveAssignment.status === "disabled" || liveAssignment.status === "unassigned") {
+            await updateOrderAssignmentInSupabase(
+              createdOrder.id,
+              {
+                assignedName: createdOrder.assigned || "Unassigned",
+                assignedRole: createdOrder.assignedRole || "",
+                assignmentCompleted: false,
+                autoAssignmentStatus: liveAssignment.status,
+              },
+              createdOrder.dbOrderId,
+            ).catch(() => undefined);
+            finalOrder = {
+              ...createdOrder,
+              autoAssignmentStatus: liveAssignment.status,
+            };
+          }
+        } catch {
+          // Non-blocking: order is already persisted
+        }
+        setOrders((prev) => [finalOrder, ...prev.filter((o) => o.id !== finalOrder.id)]);
       } catch (err) {
         setIsPlacingOrder(false);
         toast.error(err instanceof Error ? err.message : "Unable to place order. Please try again.");

@@ -365,3 +365,48 @@ export async function updateOrderApprovalMetaInSupabase(
     dedupeKey: `ord-approval-${orderNumber}-${approvalStatus}`,
   });
 }
+
+export async function updateOrderAssignmentInSupabase(
+  orderNumberOrUuid: string,
+  payload: {
+    assignedName: string;
+    assignedRole?: string;
+    assignedOn?: string;
+    assignmentNotes?: string;
+    assignmentCompleted: boolean;
+    autoAssignmentStatus: 'pending' | 'assigned' | 'unassigned' | 'disabled';
+  },
+  dbOrderId?: string,
+): Promise<void> {
+  assertSupabaseFrom();
+
+  let targetUuid = dbOrderId && isSupabaseUuid(dbOrderId)
+    ? dbOrderId
+    : (isSupabaseUuid(orderNumberOrUuid) ? orderNumberOrUuid : undefined);
+
+  if (!targetUuid) {
+    const { data } = await supabase
+      .from('procurement_orders')
+      .select('id')
+      .eq('order_number', orderNumberOrUuid)
+      .maybeSingle();
+    targetUuid = (data as { id?: string } | null)?.id;
+  }
+  if (!targetUuid) return;
+
+  const { error } = await supabase
+    .from('procurement_orders')
+    .update({
+      assigned_name: payload.assignedName,
+      assigned_role: payload.assignedRole || null,
+      assigned_on: payload.assignedOn || null,
+      assignment_notes: payload.assignmentNotes ?? null,
+      assignment_completed: payload.assignmentCompleted,
+      auto_assignment_status: payload.autoAssignmentStatus,
+    })
+    .eq('id', targetUuid);
+
+  if (error) {
+    throw new Error(error.message || 'Unable to update order assignment.');
+  }
+}
