@@ -307,11 +307,17 @@ export function updatePO(
   if (idx >= 0) {
     const existing = all[idx];
     if (existing.status === "Delivered" && changes.status && changes.status !== "Delivered") return;
+    const hasShippedOrDeliveredItem = (existing.items || []).some((li) => {
+      const s = String(li.status || "").toLowerCase();
+      return s === "shipped" || s === "partially shipped" || s === "delivered" || s === "partially delivered";
+    });
     if (
       changes.status === "Delivered" &&
       existing.status !== "Shipped" &&
+      existing.status !== "Partially Shipped" &&
       existing.status !== "Partially Delivered" &&
-      existing.status !== "Delivered"
+      existing.status !== "Delivered" &&
+      !hasShippedOrDeliveredItem
     ) return;
     all[idx] = { ...all[idx], ...changes };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
