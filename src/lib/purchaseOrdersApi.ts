@@ -4,6 +4,7 @@ import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { getCatalogProducts } from '@/lib/catalogStore';
 import {
   getAllPOs,
+  replacePOsFromSupabase,
   type PODocument,
   type POLineItem,
   type PONote,
@@ -109,6 +110,7 @@ export interface DbPurchaseOrderRow {
   created_on_display: string;
   requested_delivery: string | null;
   cancel_reason: string | null;
+  metadata?: Record<string, unknown> | null;
   purchase_order_items?: DbPurchaseOrderItemRow[] | null;
   purchase_order_status_history?: DbPurchaseOrderHistoryRow[] | null;
   purchase_order_documents?: DbPurchaseOrderDocRow[] | null;
@@ -118,9 +120,6 @@ export type HydratedStoredPO = StoredPO & {
   dbPoId?: string;
   stockConsumed?: boolean;
 };
-
-const STORAGE_KEY = 'nido_all_purchase_orders';
-const MIGRATED_KEY = 'nido_purchase_orders_supabase_migrated_v1';
 
 function assertSupabaseFrom() {
   if (typeof (supabase as { from?: unknown })?.from !== 'function') {
@@ -218,6 +217,7 @@ export function mapDbPurchaseOrderRow(row: DbPurchaseOrderRow): HydratedStoredPO
     documents,
     notes,
     cancelReason: row.cancel_reason || undefined,
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
   };
 }
 
@@ -235,10 +235,7 @@ export async function loadPurchaseOrdersFromSupabase(): Promise<HydratedStoredPO
   const mapped = (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map(
     mapDbPurchaseOrderRow,
   );
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
-    window.dispatchEvent(new CustomEvent('poCreated', { detail: { synced: true } }));
-  }
+  replacePOsFromSupabase(mapped);
   return mapped;
 }
 
@@ -311,68 +308,130 @@ export async function cancelPOInSupabase(
 
 export async function savePOToSupabase(po: StoredPO): Promise<void> {
   assertSupabaseFrom();
-  if (!isSupabaseUuid(po.vendorId)) return;
+  if (!isSupabaseUuid(po.vendorId)) {
+    throw new Error(
+      `Cannot save Purchase Order ${po.poNumber}: a valid Supabase vendor record is required.`,
+    );
+  }
 
   let orderUuid: string | null = null;
   let clientUuid: string | null = null;
   if (po.orderId) {
-    const { data: ord } = await supabase
+    const { data: ord, error: ordErr } = await supabase
       .from('procurement_orders')
       .select('id,client_id')
       .eq('order_number', po.orderId)
       .maybeSingle();
+    if (ordErr) {
+      throw new Error(ordErr.message || `Unable to resolve linked order ${po.orderId} in Supabase.`);
+    }
     if (ord) {
       orderUuid = (ord as { id: string }).id;
       clientUuid = (ord as { client_id: string }).client_id;
     }
   }
 
+  const poPayload = {
+    po_number: po.poNumber,
+    order_id: orderUuid,
+    order_number: po.orderId || '',
+    client_id: clientUuid,
+    vendor_id: po.vendorId,
+    vendor_name: po.vendorName,
+    vendor_contact: po.vendorContact || null,
+    vendor_email: po.vendorEmail || null,
+    vendor_phone: po.vendorPhone || null,
+    vendor_gstin: po.vendorGstin || null,
+    vendor_address: po.vendorAddress || null,
+    vendor_address_line1: po.vendorAddressLine1 || null,
+    vendor_address_line2: po.vendorAddressLine2 || null,
+    vendor_city: po.vendorCity || null,
+    vendor_state: po.vendorState || null,
+    vendor_pincode: po.vendorPincode || null,
+    sub_order_id: po.subOrderId || '',
+    sub_order_ids: po.subOrderIds || [],
+    primary_item: po.item || null,
+    primary_sku: po.sku || null,
+    category: po.category || null,
+    hsn_code: po.hsnCode || null,
+    specs: po.specs || [],
+    reference_number: po.referenceNumber || null,
+    serial_number: po.serialNumber || null,
+    qty: po.qty || 0,
+    unit_price: po.unitPrice || 0,
+    subtotal: po.subtotal || 0,
+    sgst_pct: po.sgstPct || 0,
+    cgst_pct: po.cgstPct || 0,
+    sgst_amt: po.sgstAmt || 0,
+    cgst_amt: po.cgstAmt || 0,
+    grand_total: po.grandTotal || 0,
+    payment_terms: po.paymentTerms || 'Net 30',
+    status: po.status || 'Draft',
+    created_on: po.createdOn,
+    created_on_display: po.createdOnDisplay,
+    requested_delivery: po.requestedDelivery || null,
+    cancel_reason: po.cancelReason || null,
+    metadata: po.metadata && typeof po.metadata === 'object' ? po.metadata : {},
+  };
+
+  const catalog = getCatalogProducts();
+  const byCode = new Map(
+    catalog
+      .filter((c) => isSupabaseUuid(c.id) && c.masterProductCode)
+      .map((c) => [c.masterProductCode.trim().toLowerCase(), c.id]),
+  );
+
+  const itemPayloads = (po.items || []).map((li) => ({
+    sub_order_id: li.subOrderId,
+    master_catalogue_item_id: li.productCode
+      ? byCode.get(li.productCode.trim().toLowerCase()) ?? null
+      : null,
+    item_name: li.item,
+    sku: li.sku || null,
+    product_code: li.productCode || null,
+    category: li.category || null,
+    hsn_code: li.hsnCode || null,
+    specs: li.specs || [],
+    reference_number: li.referenceNumber || null,
+    serial_number: li.serialNumber || null,
+    qty: li.qty,
+    unit_price: li.unitPrice,
+    line_subtotal: li.lineSubtotal,
+    gst_pct: li.gstPct ?? 18,
+    product_type: li.productType || null,
+    commercial_terms: li.commercialTerms || {},
+    configuration: li.configuration || {},
+    configuration_price_adjustment: li.configurationPriceAdjustment || 0,
+    item_status: li.status || 'Pending',
+    cancel_reason: li.cancelReason || null,
+    cancel_source: li.cancelSource || null,
+    provisioning_details: li.provisioningDetails || null,
+    tracking: li.tracking || null,
+  }));
+
+  // Prefer the atomic PostgreSQL RPC when deployed so header, stale line pruning,
+  // and line-item upserts commit in a single transaction.
+  if (typeof (supabase as { rpc?: unknown })?.rpc === 'function') {
+    const { error: rpcErr } = await supabase.rpc('upsert_purchase_order_atomic', {
+      p_po: poPayload,
+      p_items: itemPayloads,
+    });
+    if (!rpcErr) {
+      return;
+    }
+    const errCode = (rpcErr as { code?: string }).code || '';
+    const errMsg = rpcErr.message || '';
+    const rpcMissing =
+      errCode === 'PGRST202' ||
+      /upsert_purchase_order_atomic|Could not find the function|does not exist/i.test(errMsg);
+    if (!rpcMissing) {
+      throw new Error(errMsg || 'Unable to save Purchase Order.');
+    }
+  }
+
   const { data: savedPo, error: poErr } = await supabase
     .from('purchase_orders')
-    .upsert(
-      {
-        po_number: po.poNumber,
-        order_id: orderUuid,
-        order_number: po.orderId,
-        client_id: clientUuid,
-        vendor_id: po.vendorId,
-        vendor_name: po.vendorName,
-        vendor_contact: po.vendorContact || null,
-        vendor_email: po.vendorEmail || null,
-        vendor_phone: po.vendorPhone || null,
-        vendor_gstin: po.vendorGstin || null,
-        vendor_address: po.vendorAddress || null,
-        vendor_address_line1: po.vendorAddressLine1 || null,
-        vendor_address_line2: po.vendorAddressLine2 || null,
-        vendor_city: po.vendorCity || null,
-        vendor_state: po.vendorState || null,
-        vendor_pincode: po.vendorPincode || null,
-        sub_order_id: po.subOrderId || '',
-        sub_order_ids: po.subOrderIds || [],
-        primary_item: po.item || null,
-        primary_sku: po.sku || null,
-        category: po.category || null,
-        hsn_code: po.hsnCode || null,
-        specs: po.specs || [],
-        reference_number: po.referenceNumber || null,
-        serial_number: po.serialNumber || null,
-        qty: po.qty || 0,
-        unit_price: po.unitPrice || 0,
-        subtotal: po.subtotal || 0,
-        sgst_pct: po.sgstPct || 0,
-        cgst_pct: po.cgstPct || 0,
-        sgst_amt: po.sgstAmt || 0,
-        cgst_amt: po.cgstAmt || 0,
-        grand_total: po.grandTotal || 0,
-        payment_terms: po.paymentTerms || 'Net 30',
-        status: po.status || 'Draft',
-        created_on: po.createdOn,
-        created_on_display: po.createdOnDisplay,
-        requested_delivery: po.requestedDelivery || null,
-        cancel_reason: po.cancelReason || null,
-      },
-      { onConflict: 'po_number' },
-    )
+    .upsert(poPayload, { onConflict: 'po_number' })
     .select('id')
     .single();
 
@@ -381,45 +440,43 @@ export async function savePOToSupabase(po: StoredPO): Promise<void> {
   }
 
   const poId = (savedPo as { id: string }).id;
-  const catalog = getCatalogProducts();
-  const byCode = new Map(
-    catalog
-      .filter((c) => isSupabaseUuid(c.id) && c.masterProductCode)
-      .map((c) => [c.masterProductCode.trim().toLowerCase(), c.id]),
-  );
 
-  if (po.items?.length) {
-    await supabase.from('purchase_order_items').upsert(
-      po.items.map((li) => ({
+  // Prune any line items that were removed during an edit before upserting current items.
+  const keepSubOrderIds = new Set(itemPayloads.map((item) => item.sub_order_id));
+  const { data: existingItems, error: existingItemsErr } = await supabase
+    .from('purchase_order_items')
+    .select('id,sub_order_id')
+    .eq('purchase_order_id', poId);
+
+  if (existingItemsErr) {
+    throw new Error(existingItemsErr.message || 'Unable to verify existing Purchase Order line items.');
+  }
+
+  const staleIds = (Array.isArray(existingItems) ? existingItems : [])
+    .filter((row: { id: string; sub_order_id: string }) => !keepSubOrderIds.has(row.sub_order_id))
+    .map((row: { id: string }) => row.id);
+
+  if (staleIds.length > 0) {
+    const { error: pruneErr } = await supabase
+      .from('purchase_order_items')
+      .delete()
+      .in('id', staleIds);
+    if (pruneErr) {
+      throw new Error(pruneErr.message || 'Unable to remove deleted Purchase Order line items.');
+    }
+  }
+
+  if (itemPayloads.length > 0) {
+    const { error: itemsErr } = await supabase.from('purchase_order_items').upsert(
+      itemPayloads.map((item) => ({
+        ...item,
         purchase_order_id: poId,
-        sub_order_id: li.subOrderId,
-        master_catalogue_item_id: li.productCode
-          ? byCode.get(li.productCode.trim().toLowerCase()) ?? null
-          : null,
-        item_name: li.item,
-        sku: li.sku || null,
-        product_code: li.productCode || null,
-        category: li.category || null,
-        hsn_code: li.hsnCode || null,
-        specs: li.specs || [],
-        reference_number: li.referenceNumber || null,
-        serial_number: li.serialNumber || null,
-        qty: li.qty,
-        unit_price: li.unitPrice,
-        line_subtotal: li.lineSubtotal,
-        gst_pct: li.gstPct ?? 18,
-        product_type: li.productType || null,
-        commercial_terms: li.commercialTerms || {},
-        configuration: li.configuration || {},
-        configuration_price_adjustment: li.configurationPriceAdjustment || 0,
-        item_status: li.status || 'Pending',
-        cancel_reason: li.cancelReason || null,
-        cancel_source: li.cancelSource || null,
-        provisioning_details: li.provisioningDetails || null,
-        tracking: li.tracking || null,
       })),
       { onConflict: 'purchase_order_id,sub_order_id' },
     );
+    if (itemsErr) {
+      throw new Error(itemsErr.message || 'Unable to save Purchase Order line items.');
+    }
   }
 }
 
@@ -450,20 +507,14 @@ export async function deleteDraftPOInSupabase(poNumber: string): Promise<void> {
   if (error) {
     throw new Error(error.message || 'Unable to delete Draft Purchase Order.');
   }
+  await loadPurchaseOrdersFromSupabase();
 }
 
+/**
+ * Disabled intentionally: stale browser localStorage Purchase Orders must never
+ * be automatically re-uploaded or restored into Supabase. Supabase is the single
+ * source of truth for all Purchase Orders.
+ */
 export async function migrateLocalPOsToSupabaseIfNeeded(): Promise<void> {
-  if (typeof window === 'undefined') return;
-  if (localStorage.getItem(MIGRATED_KEY) === 'done') return;
-
-  const localPOs = getAllPOs();
-  for (const po of localPOs) {
-    if (!isSupabaseUuid(po.vendorId)) continue;
-    try {
-      await savePOToSupabase(po);
-    } catch {
-      // Skip invalid/legacy records safely
-    }
-  }
-  localStorage.setItem(MIGRATED_KEY, 'done');
+  return;
 }

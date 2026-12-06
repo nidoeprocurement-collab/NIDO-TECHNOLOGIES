@@ -3,6 +3,7 @@ import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS } from "@/li
 import { useNavigate } from "react-router-dom";
 import { POLink, OrderLink } from "@/components/shared/IdLinks";
 import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePO, type StoredPO } from "@/lib/purchaseOrderStore";
+import { loadPurchaseOrdersFromSupabase } from "@/lib/purchaseOrdersApi";
 import { derivePOFulfillmentStatus } from "@/lib/orderFulfillmentStatus";
 import { getProcurementSLA } from "@/lib/slaEngine";
 import { computeSLAStatus } from "@/lib/slaUtils";
@@ -199,10 +200,9 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   const navigate = useNavigate();
   const orderStatusConfig = useOrderStatusConfig();
 
-  // The shared PO store is the only source of records for this page.
-  const loadOrders = () => {
+  const mapPOsToOrders = (pos: StoredPO[]) => {
     const ordersById = new Map(getSavedMasterOrders().map(order => [order.id, order]));
-    return getAllPOs()
+    return pos
       .map(po => {
         const masterOrder = ordersById.get(po.orderId);
         return {
@@ -214,25 +214,35 @@ export default function VendorOrderList(scope: VendorScope = {}) {
       .filter(order => !hasVendorScope(scope) || belongsToVendor(order, scope));
   };
 
-  const [orders, setOrders] = useState<Order[]>(loadOrders);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Refresh for same-tab edits, cross-tab edits, and when the page is resumed.
+  const syncOrdersFromSupabase = async () => {
+    setLoadError(null);
+    try {
+      const loaded = await loadPurchaseOrdersFromSupabase();
+      setOrders(mapPOsToOrders(loaded));
+    } catch (err) {
+      setOrders([]);
+      setLoadError(err instanceof Error ? err.message : "Unable to load vendor purchase orders from Supabase.");
+    }
+  };
+
+  // Load exclusively from Supabase on mount and refresh when resumed or updated.
   useEffect(() => {
-    const refresh = () => setOrders(loadOrders());
+    void syncOrdersFromSupabase();
+    const refreshFromStore = () => setOrders(mapPOsToOrders(getAllPOs()));
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") void syncOrdersFromSupabase();
     };
-    refresh();
-    window.addEventListener("poCreated", refresh);
-    window.addEventListener("poActivityUpdated", refresh);
-    window.addEventListener("storage", refresh);
-    window.addEventListener("focus", refresh);
+    window.addEventListener("poCreated", refreshFromStore);
+    window.addEventListener("poActivityUpdated", refreshFromStore);
+    window.addEventListener("focus", onVisibilityChange);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.removeEventListener("poCreated", refresh);
-      window.removeEventListener("poActivityUpdated", refresh);
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("poCreated", refreshFromStore);
+      window.removeEventListener("poActivityUpdated", refreshFromStore);
+      window.removeEventListener("focus", onVisibilityChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [scope.vendorId, scope.vendorName]);
@@ -544,6 +554,18 @@ export default function VendorOrderList(scope: VendorScope = {}) {
       {toast.visible && (
         <div style={{ position: "fixed", bottom: 24, right: 24, background: "#1a1a2e", color: "#fff", padding: "10px 18px", borderRadius: 8, fontSize: 13, zIndex: 999 }}>
           {toast.msg}
+        </div>
+      )}
+
+      {loadError && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 16, padding: "12px 16px", borderRadius: 10, border: "1px solid #fecaca", background: "#fef2f2", color: "#991b1b", fontSize: 13 }}>
+          <span>Failed to load purchase orders from Supabase: {loadError}</span>
+          <button
+            onClick={() => void syncOrdersFromSupabase()}
+            style={{ padding: "6px 12px", borderRadius: 6, border: "1px solid #fca5a5", background: "#fff", color: "#b91c1c", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+          >
+            Retry
+          </button>
         </div>
       )}
 

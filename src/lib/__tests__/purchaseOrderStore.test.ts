@@ -3,6 +3,7 @@ import {
   cancelDraftPOsForOrder,
   getAllPOs,
   removeSubOrderFromDraftPOs,
+  resetAuthoritativePOsCache,
   savePO,
   updatePO,
   type POLineItem,
@@ -79,6 +80,7 @@ const makePO = (
 describe("purchaseOrderStore cancellation", () => {
   beforeEach(() => {
     localStorage.clear();
+    resetAuthoritativePOsCache();
   });
 
   it("returns an active order item to Pending when its Draft PO is cancelled", () => {

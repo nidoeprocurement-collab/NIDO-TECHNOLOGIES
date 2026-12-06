@@ -7,10 +7,11 @@ import {
   createDraftPOsForOrderInSupabase,
   deleteDraftPOInSupabase,
   loadPurchaseOrdersFromSupabase,
+  migrateLocalPOsToSupabaseIfNeeded,
   raisePOAndConsumeStockInSupabase,
   savePOToSupabase,
 } from "@/lib/purchaseOrdersApi";
-import type { StoredPO } from "@/lib/purchaseOrderStore";
+import { getAllPOs, resetAuthoritativePOsCache, type StoredPO } from "@/lib/purchaseOrderStore";
 
 describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", () => {
   const vendorUuid1 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -99,6 +100,7 @@ describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", 
 
   beforeEach(() => {
     localStorage.clear();
+    resetAuthoritativePOsCache();
     vi.clearAllMocks();
   });
 
@@ -118,7 +120,8 @@ describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", 
       .fn()
       .mockResolvedValueOnce({ data: [draft1, draft2], error: null })
       .mockResolvedValueOnce({ data: [confirmed1, draft2], error: null })
-      .mockResolvedValueOnce({ data: [confirmed1, cancelled2], error: null });
+      .mockResolvedValueOnce({ data: [confirmed1, cancelled2], error: null })
+      .mockResolvedValueOnce({ data: [confirmed1], error: null });
 
     (supabase as unknown as { from: unknown }).from = vi.fn(() => ({
       select: vi.fn(() => ({ order: orderMock })),
@@ -167,7 +170,12 @@ describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", 
     await expect(raisePOAndConsumeStockInSupabase("PO-1001")).rejects.toThrow(/below vendor MOQ/i);
   });
 
-  it("persists manual/edited POs via savePOToSupabase", async () => {
+  it("persists manual/edited POs via savePOToSupabase (fallback path when atomic RPC is unavailable)", async () => {
+    (supabase as unknown as { rpc: unknown }).rpc = vi.fn().mockResolvedValue({
+      data: null,
+      error: { code: "PGRST202", message: "Could not find the function public.upsert_purchase_order_atomic" },
+    });
+
     const upsertMock = vi.fn(() => ({
       select: vi.fn(() => ({ single: vi.fn().mockResolvedValue({ data: { id: poUuid1 }, error: null }) })),
     }));
@@ -184,7 +192,12 @@ describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", 
         };
       }
       if (table === "purchase_order_items") {
-        return { upsert: itemsUpsertMock };
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+          })),
+          upsert: itemsUpsertMock,
+        };
       }
       return { upsert: upsertMock };
     });
@@ -267,5 +280,186 @@ describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", 
     expect(sql).toContain("raise_purchase_order_and_consume_stock");
     expect(sql).toContain("cancel_purchase_order_and_release");
     expect(sql).toContain("REVOKE ALL ON TABLE public.purchase_orders FROM PUBLIC, anon");
+  });
+
+  it("saves POs atomically via upsert_purchase_order_atomic RPC when deployed", async () => {
+    const rpcMock = vi.fn().mockResolvedValue({ data: poUuid1, error: null });
+    (supabase as unknown as { rpc: unknown }).rpc = rpcMock;
+    (supabase as unknown as { from: unknown }).from = vi.fn(() => ({
+      select: vi.fn(() => ({
+        eq: vi.fn(() => ({
+          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+        })),
+      })),
+    }));
+
+    const manualPo: StoredPO = {
+      poNumber: "PO-00999",
+      orderId: "",
+      subOrderId: "PO-00999-1",
+      subOrderIds: ["PO-00999-1"],
+      items: [
+        {
+          subOrderId: "PO-00999-1",
+          item: "Office Chair",
+          sku: "",
+          category: "Furniture",
+          hsnCode: "9401",
+          specs: [],
+          referenceNumber: "REF-1",
+          qty: 3,
+          unitPrice: 5000,
+          lineSubtotal: 15000,
+          gstPct: 18,
+          status: "Pending",
+        },
+      ],
+      vendorId: vendorUuid1,
+      vendorName: "Apex Supplies",
+      vendorContact: "",
+      vendorEmail: "",
+      vendorPhone: "",
+      vendorGstin: "",
+      vendorAddress: "Bengaluru",
+      vendorAddressLine1: "",
+      vendorAddressLine2: "",
+      vendorCity: "",
+      vendorState: "",
+      vendorPincode: "",
+      item: "Office Chair",
+      sku: "",
+      category: "Furniture",
+      hsnCode: "9401",
+      specs: [],
+      referenceNumber: "REF-1",
+      qty: 3,
+      unitPrice: 5000,
+      subtotal: 15000,
+      sgstPct: 9,
+      cgstPct: 9,
+      sgstAmt: 1350,
+      cgstAmt: 1350,
+      grandTotal: 17700,
+      paymentTerms: "Due on Receipt",
+      status: "Draft",
+      createdOn: "2026-12-06T00:00:00Z",
+      createdOnDisplay: "06/12/2026",
+      requestedDelivery: "10/12/2026",
+      documents: [],
+      notes: [],
+      metadata: { source: "manual", manualStatus: "DRAFT" },
+    };
+
+    await savePOToSupabase(manualPo);
+    expect(rpcMock).toHaveBeenCalledWith(
+      "upsert_purchase_order_atomic",
+      expect.objectContaining({
+        p_po: expect.objectContaining({
+          po_number: "PO-00999",
+          vendor_id: vendorUuid1,
+          metadata: { source: "manual", manualStatus: "DRAFT" },
+        }),
+        p_items: expect.arrayContaining([
+          expect.objectContaining({ sub_order_id: "PO-00999-1", item_name: "Office Chair" }),
+        ]),
+      }),
+    );
+  });
+
+  it("never silently skips save when vendorId is not a valid Supabase UUID and surfaces line-item errors", async () => {
+    (supabase as unknown as { rpc: unknown }).rpc = vi.fn().mockResolvedValue({
+      data: null,
+      error: { code: "PGRST202", message: "Could not find the function public.upsert_purchase_order_atomic" },
+    });
+    (supabase as unknown as { from: unknown }).from = vi.fn((table: string) => {
+      if (table === "purchase_order_items") {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+          })),
+          upsert: vi.fn().mockResolvedValue({ error: { message: "line item constraint failed" } }),
+        };
+      }
+      return {
+        upsert: vi.fn(() => ({
+          select: vi.fn(() => ({ single: vi.fn().mockResolvedValue({ data: { id: poUuid1 }, error: null }) })),
+        })),
+      };
+    });
+
+    const invalidVendorPo = {
+      poNumber: "PO-BAD-VENDOR",
+      orderId: "",
+      vendorId: "not-a-uuid",
+      vendorName: "Local Vendor",
+      items: [],
+    } as unknown as StoredPO;
+
+    await expect(savePOToSupabase(invalidVendorPo)).rejects.toThrow(/valid Supabase vendor record is required/i);
+
+    const validVendorPo = {
+      ...invalidVendorPo,
+      poNumber: "PO-ITEM-ERR",
+      vendorId: vendorUuid1,
+      items: [
+        {
+          subOrderId: "PO-ITEM-ERR-1",
+          item: "Monitor",
+          sku: "",
+          category: "",
+          hsnCode: "",
+          specs: [],
+          referenceNumber: "",
+          qty: 1,
+          unitPrice: 1000,
+          lineSubtotal: 1000,
+          gstPct: 18,
+        },
+      ],
+    } as unknown as StoredPO;
+
+    await expect(savePOToSupabase(validVendorPo)).rejects.toThrow(/line item constraint failed/i);
+  });
+
+  it("ensures deleted Supabase POs never reappear and stale browser POs are not auto-migrated", async () => {
+    // Seed stale localStorage PO that no longer exists in Supabase
+    localStorage.setItem(
+      "nido_all_purchase_orders",
+      JSON.stringify([{ poNumber: "PO-STALE-DELETED", vendorId: vendorUuid1, status: "Draft" }]),
+    );
+
+    // Even before Supabase loads, getAllPOs() must never read stale browser localStorage POs
+    expect(getAllPOs()).toEqual([]);
+
+    const rpcSpy = vi.fn();
+    const fromSpy = vi.fn(() => ({
+      select: vi.fn(() => ({
+        order: vi.fn().mockResolvedValue({ data: [], error: null }),
+      })),
+    }));
+    (supabase as unknown as { rpc: unknown }).rpc = rpcSpy;
+    (supabase as unknown as { from: unknown }).from = fromSpy;
+
+    // Auto-migration must be a no-op so stale local POs are never re-uploaded
+    await migrateLocalPOsToSupabaseIfNeeded();
+    expect(rpcSpy).not.toHaveBeenCalled();
+    expect(fromSpy).not.toHaveBeenCalled();
+
+    // Loading from Supabase replaces the authoritative store; deleted PO does not reappear
+    const loaded = await loadPurchaseOrdersFromSupabase();
+    expect(loaded).toEqual([]);
+    expect(getAllPOs()).toEqual([]);
+  });
+
+  it("defines SECURITY INVOKER atomic PO upsert RPC in migration SQL", () => {
+    const migrationPath = path.resolve(
+      process.cwd(),
+      "supabase/migrations/20261206000049_atomic_purchase_order_upsert.sql",
+    );
+    const sql = fs.readFileSync(migrationPath, "utf8");
+
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.upsert_purchase_order_atomic");
+    expect(sql).toContain("SECURITY INVOKER");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.upsert_purchase_order_atomic(jsonb, jsonb) TO authenticated");
   });
 });

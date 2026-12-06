@@ -13,11 +13,13 @@ function syncPOAsync(fn: () => Promise<void>): void {
     if (typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession !== "function") return;
     void supabase.auth.getSession().then(({ data }) => {
       if (data?.session?.user?.id) {
-        void fn().catch(() => {});
+        void fn().catch((err) => {
+          console.error("[purchaseOrderStore] Supabase PO sync failed:", err);
+        });
       }
     });
-  } catch {
-    // ignore in offline/test mode
+  } catch (err) {
+    console.error("[purchaseOrderStore] Supabase session check failed:", err);
   }
 }
 
@@ -149,6 +151,7 @@ export interface StoredPO {
   documents: PODocument[];
   notes: PONote[];
   cancelReason?: string;
+  metadata?: Record<string, unknown>;
 }
 
 /** A PO locks its order only after it has left the editable Draft state. */
@@ -268,14 +271,24 @@ function syncPOIdentifiersToClientOrder(po: StoredPO): void {
   }
 }
 
-const STORAGE_KEY = "nido_all_purchase_orders";
+// Authoritative in-memory cache populated by loadPurchaseOrdersFromSupabase().
+// Purchase Orders are persisted exclusively in Supabase; browser localStorage
+// (nido_all_purchase_orders) is never read from or written to as a source of truth.
+let authoritativePOs: StoredPO[] = [];
+
+export function replacePOsFromSupabase(pos: StoredPO[]): void {
+  authoritativePOs = [...pos];
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("poCreated", { detail: { synced: true } }));
+  }
+}
+
+export function resetAuthoritativePOsCache(): void {
+  authoritativePOs = [];
+}
 
 export function getAllPOs(): StoredPO[] {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-  } catch {
-    return [];
-  }
+  return authoritativePOs;
 }
 
 export function getPOByNumber(poNumber: string): StoredPO | undefined {
@@ -283,14 +296,14 @@ export function getPOByNumber(poNumber: string): StoredPO | undefined {
 }
 
 export function savePO(po: StoredPO): void {
-  const all = getAllPOs();
+  const all = [...getAllPOs()];
   const idx = all.findIndex((p) => p.poNumber === po.poNumber);
   if (idx >= 0) {
     all[idx] = po;
   } else {
     all.unshift(po);
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+  authoritativePOs = all;
   syncPOIdentifiersToClientOrder(po);
   syncPOAsync(() => savePOToSupabase(po));
   // Notify any listening page (e.g. PurchaseOrdersPage) to refresh
@@ -302,7 +315,7 @@ export function updatePO(
   changes: Partial<StoredPO>,
   options: { cancelLinkedItems?: boolean } = {},
 ): void {
-  const all = getAllPOs();
+  const all = [...getAllPOs()];
   const idx = all.findIndex((p) => p.poNumber === poNumber);
   if (idx >= 0) {
     const existing = all[idx];
@@ -320,7 +333,7 @@ export function updatePO(
       !hasShippedOrDeliveredItem
     ) return;
     all[idx] = { ...all[idx], ...changes };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    authoritativePOs = all;
     syncPOAsync(() => updatePOInSupabase(poNumber, changes));
     window.dispatchEvent(new Event("poActivityUpdated"));
 
@@ -474,7 +487,8 @@ export function deleteDraftPO(poNumber: string): void {
   const po = all.find((candidate) => candidate.poNumber === poNumber);
   if (!po || po.status !== "Draft") return;
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(all.filter((candidate) => candidate.poNumber !== poNumber)));
+  const remaining = all.filter((candidate) => candidate.poNumber !== poNumber);
+  authoritativePOs = remaining;
   try {
     window.dispatchEvent(new CustomEvent("poCreated", {
       detail: { poNumber, action: "deleted" },
@@ -550,7 +564,7 @@ export function removeSubOrderFromDraftPOs(orderId: string, subOrderId: string):
   });
 
   if (!changed) return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  authoritativePOs = next;
 
   // Keep the legacy per-order PO projection in sync where older flows created it.
   try {

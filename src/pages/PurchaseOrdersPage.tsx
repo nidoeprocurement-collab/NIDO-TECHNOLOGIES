@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePageMeta } from "@/contexts/PageMetaContext";
 import { toast } from "@/hooks/use-toast";
 import { validateRequiredDocumentFields } from "@/lib/documentValidation";
-import { safeReadJson } from "@/lib/utils";
 import { getPaginationItems } from "@/lib/pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,11 +23,24 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { getAllPOs, getPODisplayStatus, type StoredPO, type POStatus } from "@/lib/purchaseOrderStore";
-import { loadPurchaseOrdersFromSupabase, migrateLocalPOsToSupabaseIfNeeded, savePOToSupabase } from "@/lib/purchaseOrdersApi";
-import { hasAuthenticatedSupabaseSession, resolveAuthoritativeDocumentNumber, saveVendorBillInSupabase } from "@/lib/financeApi";
+import { getPODisplayStatus, type StoredPO, type POStatus } from "@/lib/purchaseOrderStore";
+import {
+  cancelPOInSupabase,
+  deleteDraftPOInSupabase,
+  loadPurchaseOrdersFromSupabase,
+  savePOToSupabase,
+  type HydratedStoredPO,
+} from "@/lib/purchaseOrdersApi";
+import {
+  hasAuthenticatedSupabaseSession,
+  loadVendorBillsFromSupabase,
+  resolveAuthoritativeDocumentNumber,
+  saveVendorBillInSupabase,
+} from "@/lib/financeApi";
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
-import { getVendors } from "@/lib/vendorDataStore";
+import type { StoredVendor } from "@/lib/vendorDataStore";
+import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { getVendorProducts, type VendorProduct } from "@/lib/vendorStore";
 import { loadConfig } from "@/lib/configService";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -39,6 +51,7 @@ import { generateManualPOPdf, downloadPOPdf } from "@/lib/generatePO";
 import { createApprovalRequest, getApprovalRequest } from "@/lib/approvalEngine";
 import { getUsers } from "@/lib/nidoUsersStore";
 import {
+  AlertCircle,
   ArrowLeft,
   Download,
   Ellipsis,
@@ -52,6 +65,7 @@ import {
   Save,
   Search,
   ShieldAlert,
+  Trash2,
   Truck,
   X,
 } from "lucide-react";
@@ -81,6 +95,7 @@ export interface PurchaseOrderEntry {
   poNumber: string;
   sourceOrderNumber?: string;
   referenceNumber: string;
+  vendorId?: string;
   vendorName: string;
   vendorAddress: string;
   deliveryAddressType: "Organization" | "Customer";
@@ -122,10 +137,6 @@ interface PurchaseOrderForm {
   attachmentType: string;
   items: PurchaseOrderItem[];
 }
-
-// ── Constants ─────────────────────────────────────────────────────────────────
-const STORAGE_KEY = "nido_purchase_orders_v1";
-const BILLS_STORAGE_KEY = "nido_purchase_bills_v1";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const toNumber = (v: unknown, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
@@ -186,31 +197,191 @@ const getOverdueDays = (deliveryDate: string) => {
   return days > 0 ? days : 0;
 };
 
-const getVendorAddress = (vendorName: string) => {
-  const vendor = getVendors().find((v) => v.name === vendorName);
+const getVendorAddressFromList = (vendors: StoredVendor[], vendorName: string) => {
+  const vendor = vendors.find((v) => v.name === vendorName);
   const parts = [vendor?.addressLine1, vendor?.addressLine2, vendor?.city, vendor?.state].filter(Boolean);
-  return parts.length ? parts.join(", ") : "No. 6, 4th Main Road\nGKW Layout, Peenya 2nd Stage\nBangalore Karnataka\nIndia";
+  return parts.length ? parts.join(", ") : "";
 };
 
 const newItem = (id: string): PurchaseOrderItem => ({ id, itemName: "", description: "", account: "", hsnSac: "", quantity: 1, rate: 0, taxPercent: 18 });
 
-const readStoredManualOrders = (): PurchaseOrderEntry[] => {
-  const parsed = safeReadJson<unknown>(STORAGE_KEY, []);
-  if (!Array.isArray(parsed)) return [];
-  return parsed
-    .filter((e): e is PurchaseOrderEntry =>
-      !!e && typeof e === "object" &&
-      typeof (e as PurchaseOrderEntry).id === "string" &&
-      typeof (e as PurchaseOrderEntry).poNumber === "string" &&
-      Array.isArray((e as PurchaseOrderEntry).items),
-    )
-    .map((e) => ({
-      ...e,
-      shippingCharges: (e as PurchaseOrderEntry).shippingCharges ?? 0,
-    }));
-};
+const MANUAL_STATUS_VALUES: PurchaseOrderStatus[] = [
+  "DRAFT",
+  "ISSUED",
+  "PENDING_APPROVAL",
+  "APPROVED",
+  "REJECTED",
+  "CANCELLED",
+];
 
-const nextPoNumber = (entries: PurchaseOrderEntry[]) => {
+function isManualPurchaseOrder(po: HydratedStoredPO): boolean {
+  const meta = po.metadata as Record<string, unknown> | undefined;
+  return meta?.source === "manual";
+}
+
+function storedPOToManualEntry(po: HydratedStoredPO): PurchaseOrderEntry {
+  const meta = (po.metadata && typeof po.metadata === "object" ? po.metadata : {}) as Record<string, any>;
+  const itemMetaMap = (meta.itemMeta && typeof meta.itemMeta === "object" ? meta.itemMeta : {}) as Record<string, any>;
+
+  let status: PurchaseOrderStatus;
+  if (po.status === "Cancelled") {
+    status = "CANCELLED";
+  } else if (MANUAL_STATUS_VALUES.includes(meta.manualStatus)) {
+    status = meta.manualStatus;
+  } else if (po.status === "Draft") {
+    status = "DRAFT";
+  } else {
+    status = "ISSUED";
+  }
+
+  const dateStr = po.createdOnDisplay || isoToIndian((po.createdOn || "").slice(0, 10));
+  const items: PurchaseOrderItem[] = (po.items || []).map((li, idx) => {
+    const itemMeta = itemMetaMap[li.subOrderId] || {};
+    return {
+      id: li.subOrderId || `${po.poNumber}-${idx + 1}`,
+      itemName: li.item || "",
+      description: String(itemMeta.description ?? li.category ?? ""),
+      account: String(itemMeta.account ?? ""),
+      hsnSac: li.hsnCode || "",
+      quantity: Number(li.qty) || 1,
+      rate: Number(li.unitPrice) || 0,
+      taxPercent: Number(li.gstPct) || 0,
+      productType: li.productType || itemMeta.productType || undefined,
+      physicalType: itemMeta.physicalType || undefined,
+      fulfillmentType: itemMeta.fulfillmentType || undefined,
+    };
+  });
+
+  return {
+    id: po.dbPoId || po.poNumber,
+    poNumber: po.poNumber,
+    sourceOrderNumber: po.orderId && po.orderId !== po.poNumber ? po.orderId : undefined,
+    referenceNumber: po.referenceNumber || "",
+    vendorId: po.vendorId,
+    vendorName: po.vendorName,
+    vendorAddress: po.vendorAddress || "",
+    deliveryAddressType: meta.deliveryAddressType === "Customer" ? "Customer" : "Organization",
+    deliveryAddress: String(meta.deliveryAddress ?? ""),
+    date: dateStr,
+    deliveryDate: po.requestedDelivery || "",
+    paymentTerms: po.paymentTerms || "Due on Receipt",
+    shipmentPreference: String(meta.shipmentPreference ?? "Any"),
+    includeInterStateGst: Boolean(meta.includeInterStateGst),
+    status,
+    approvalRequestId: typeof meta.approvalRequestId === "string" ? meta.approvalRequestId : undefined,
+    billedStatus: meta.billedStatus === "BILLED" ? "BILLED" : "YET TO BE BILLED",
+    receiveStatus: meta.receiveStatus === "RECEIVED" ? "RECEIVED" : "YET TO BE RECEIVED",
+    discountPercent: toNumber(meta.discountPercent, 0),
+    shippingCharges: toNumber(meta.shippingCharges, 0),
+    adjustment: toNumber(meta.adjustment, 0),
+    notes: String(meta.notes ?? ""),
+    termsAndConditions: String(meta.termsAndConditions ?? ""),
+    attachmentType: String(meta.attachmentType ?? "Upload File"),
+    items: items.length > 0 ? items : [newItem(`${po.poNumber}-1`)],
+  };
+}
+
+function manualEntryToStoredPO(order: PurchaseOrderEntry, vendorId: string): StoredPO {
+  const totals = getTotals(order);
+  const mappedStatus: POStatus =
+    order.status === "CANCELLED"
+      ? "Cancelled"
+      : order.status === "ISSUED" || order.status === "APPROVED"
+        ? "Confirmed"
+        : "Draft";
+
+  const itemMeta: Record<string, Record<string, unknown>> = {};
+  const mappedItems = order.items.map((it, idx) => {
+    const subOrderId = `${order.poNumber}-${idx + 1}`;
+    const qty = Math.max(1, Number(it.quantity) || 1);
+    const unitPrice = Math.max(0, Number(it.rate) || 0);
+    itemMeta[subOrderId] = {
+      description: it.description || "",
+      account: it.account || "",
+      productType: it.productType || undefined,
+      physicalType: it.physicalType || undefined,
+      fulfillmentType: it.fulfillmentType || undefined,
+    };
+    return {
+      subOrderId,
+      item: it.itemName,
+      sku: "",
+      category: it.description || "",
+      hsnCode: it.hsnSac || "",
+      specs: [],
+      referenceNumber: order.referenceNumber || "",
+      qty,
+      unitPrice,
+      lineSubtotal: Math.round(qty * unitPrice * 100) / 100,
+      gstPct: Number(it.taxPercent) || 0,
+      productType: it.productType,
+      status: mappedStatus === "Cancelled" ? "Cancelled" : "Pending",
+    };
+  });
+
+  const isoDate = indianToIso(order.date) || todayIso();
+
+  return {
+    poNumber: order.poNumber,
+    orderId: order.sourceOrderNumber || "",
+    subOrderId: mappedItems[0]?.subOrderId || `${order.poNumber}-1`,
+    subOrderIds: mappedItems.map((it) => it.subOrderId),
+    items: mappedItems,
+    vendorId,
+    vendorName: order.vendorName,
+    vendorContact: "",
+    vendorEmail: "",
+    vendorPhone: "",
+    vendorGstin: "",
+    vendorAddress: order.vendorAddress,
+    vendorAddressLine1: "",
+    vendorAddressLine2: "",
+    vendorCity: "",
+    vendorState: "",
+    vendorPincode: "",
+    item: mappedItems[0]?.item || "Manual PO Item",
+    sku: "",
+    category: mappedItems[0]?.category || "",
+    hsnCode: mappedItems[0]?.hsnCode || "",
+    specs: [],
+    referenceNumber: order.referenceNumber || "",
+    qty: mappedItems.reduce((s, it) => s + it.qty, 0),
+    unitPrice: mappedItems[0]?.unitPrice || 0,
+    subtotal: Math.round(totals.subtotal * 100) / 100,
+    sgstPct: order.includeInterStateGst ? 0 : 9,
+    cgstPct: order.includeInterStateGst ? 0 : 9,
+    sgstAmt: order.includeInterStateGst ? 0 : Math.round((totals.taxAmount / 2) * 100) / 100,
+    cgstAmt: order.includeInterStateGst ? 0 : Math.round((totals.taxAmount / 2) * 100) / 100,
+    grandTotal: Math.round(totals.total * 100) / 100,
+    paymentTerms: order.paymentTerms || "Due on Receipt",
+    status: mappedStatus,
+    createdOn: `${isoDate}T00:00:00Z`,
+    createdOnDisplay: order.date || isoToIndian(isoDate),
+    requestedDelivery: order.deliveryDate || "",
+    documents: [],
+    notes: [],
+    metadata: {
+      source: "manual",
+      manualStatus: order.status,
+      deliveryAddressType: order.deliveryAddressType,
+      deliveryAddress: order.deliveryAddress,
+      shipmentPreference: order.shipmentPreference,
+      includeInterStateGst: order.includeInterStateGst,
+      discountPercent: order.discountPercent,
+      shippingCharges: order.shippingCharges,
+      adjustment: order.adjustment,
+      notes: order.notes,
+      termsAndConditions: order.termsAndConditions,
+      attachmentType: order.attachmentType,
+      billedStatus: order.billedStatus,
+      receiveStatus: order.receiveStatus,
+      approvalRequestId: order.approvalRequestId || null,
+      itemMeta,
+    },
+  };
+}
+
+const nextPoNumber = (entries: Array<{ poNumber: string }>) => {
   const prefix = loadConfig().prefixes.find((p) => p.key === "purchaseOrder")?.value ?? "PO-";
   const max = entries.reduce((c, e) => {
     const n = Number(e.poNumber.replace(/\D/g, ""));
@@ -219,10 +390,10 @@ const nextPoNumber = (entries: PurchaseOrderEntry[]) => {
   return `${prefix}${String(max + 1).padStart(5, "0")}`;
 };
 
-const nextBillNumber = (entries: any[]) => {
+const nextBillNumberFromList = (entries: Array<{ bill_number?: string }>) => {
   const prefix = loadConfig().prefixes.find((p) => p.key === "bill")?.value ?? "BL-";
   const max = entries.reduce((c, e) => {
-    const raw = String(e.billNumber ?? "").replace(/\D/g, "");
+    const raw = String(e.bill_number ?? "").replace(/\D/g, "");
     const n = Number(raw);
     return Number.isFinite(n) && n > 0 ? Math.max(c, n) : c;
   }, 0);
@@ -319,14 +490,18 @@ export default function PurchaseOrdersPage() {
   const isFormMode = createMode || editMode;
   const detailId = !isFormMode ? params.id : null;
 
-  const [manualOrders, setManualOrders] = useState<PurchaseOrderEntry[]>(readStoredManualOrders);
-  const [systemOrders, setSystemOrders] = useState<StoredPO[]>([]);
+  const [manualOrders, setManualOrders] = useState<PurchaseOrderEntry[]>([]);
+  const [systemOrders, setSystemOrders] = useState<HydratedStoredPO[]>([]);
+  const [liveVendors, setLiveVendors] = useState<StoredVendor[]>([]);
+  const [loadingPOs, setLoadingPOs] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<PurchaseOrderForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [showPdfView, setShowPdfView] = useState(true);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
   const [confirmConvert, setConfirmConvert] = useState(false);
   const [grnModalOpen, setGrnModalOpen] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
@@ -336,28 +511,47 @@ export default function PurchaseOrdersPage() {
     setCurrentPage(1);
   }, [search]);
 
-  // Load system POs
-  const syncPOsFromSupabase = async () => {
+  // Load all Purchase Orders exclusively from Supabase (single source of truth)
+  const syncPOsFromSupabase = async (): Promise<HydratedStoredPO[]> => {
+    setLoadingPOs(true);
+    setLoadError(null);
     try {
-      await migrateLocalPOsToSupabaseIfNeeded();
       const loaded = await loadPurchaseOrdersFromSupabase();
-      setSystemOrders(loaded);
-    } catch {
-      // Keep cached POs if offline/unavailable
+      const manual: PurchaseOrderEntry[] = [];
+      const system: HydratedStoredPO[] = [];
+      for (const po of loaded) {
+        if (isManualPurchaseOrder(po)) {
+          manual.push(storedPOToManualEntry(po));
+        } else {
+          system.push(po);
+        }
+      }
+      setManualOrders(manual);
+      setSystemOrders(system);
+      return loaded;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to load purchase orders from Supabase.";
+      setLoadError(message);
+      return [];
+    } finally {
+      setLoadingPOs(false);
     }
   };
 
   useEffect(() => {
-    const load = () => setSystemOrders(getAllPOs());
-    load();
     void syncPOsFromSupabase();
-    window.addEventListener("storage", load);
-    window.addEventListener("poCreated", load);
-    return () => { window.removeEventListener("storage", load); window.removeEventListener("poCreated", load); };
+    void loadVendorsFromSupabase()
+      .then((vendorsList) => setLiveVendors(vendorsList))
+      .catch((err) => {
+        console.error("[PurchaseOrdersPage] Failed to load vendors from Supabase:", err);
+      });
   }, []);
 
   // Set page meta
-  const selectedManual = useMemo(() => manualOrders.find((o) => o.id === detailId) || null, [manualOrders, detailId]);
+  const selectedManual = useMemo(
+    () => manualOrders.find((o) => o.id === detailId || o.poNumber === detailId) || null,
+    [manualOrders, detailId],
+  );
   const selectedSystem = useMemo(() => systemOrders.find((o) => o.poNumber === detailId) || null, [systemOrders, detailId]);
 
   useEffect(() => {
@@ -369,7 +563,7 @@ export default function PurchaseOrdersPage() {
   useEffect(() => {
     if (createMode) { setEditingId(null); setForm(emptyForm()); return; }
     if (editMode && params.id) {
-      const target = manualOrders.find((o) => o.id === params.id);
+      const target = manualOrders.find((o) => o.id === params.id || o.poNumber === params.id);
       if (!target) return;
       setEditingId(target.id);
       setForm({
@@ -384,6 +578,7 @@ export default function PurchaseOrdersPage() {
         shipmentPreference: target.shipmentPreference,
         includeInterStateGst: target.includeInterStateGst,
         discountPercent: target.discountPercent,
+        shippingCharges: target.shippingCharges,
         adjustment: target.adjustment,
         notes: target.notes,
         termsAndConditions: target.termsAndConditions,
@@ -391,27 +586,35 @@ export default function PurchaseOrdersPage() {
         items: target.items.map((i) => ({ ...i })),
       });
     }
-  }, [createMode, editMode, params.id]);
+  }, [createMode, editMode, params.id, manualOrders]);
 
-  // Reset cancel confirm when navigating away
-  useEffect(() => { setConfirmCancel(false); setConfirmConvert(false); }, [params.id]);
+  // Reset confirm states when navigating away
+  useEffect(() => { setConfirmCancel(false); setConfirmDeleteDraft(false); setConfirmConvert(false); }, [params.id]);
+
+  const resolveVendorIdForManualOrder = (order: Pick<PurchaseOrderEntry, "vendorId" | "vendorName">): string | null => {
+    if (order.vendorId && isSupabaseUuid(order.vendorId)) return order.vendorId;
+    const matched = liveVendors.find(
+      (v) => v.name.trim().toLowerCase() === order.vendorName.trim().toLowerCase(),
+    );
+    return matched?.id && isSupabaseUuid(matched.id) ? matched.id : null;
+  };
 
   useEffect(() => {
     if (!selectedManual?.approvalRequestId) return;
     let active = true;
-    getApprovalRequest(selectedManual.approvalRequestId).then((request) => {
+    getApprovalRequest(selectedManual.approvalRequestId).then(async (request) => {
       if (!active || !["Approved", "Rejected"].includes(request.status)) return;
-      const nextStatus = request.status === "Approved" ? "APPROVED" : "REJECTED";
+      const nextStatus: PurchaseOrderStatus = request.status === "Approved" ? "APPROVED" : "REJECTED";
       if (selectedManual.status === nextStatus) return;
-      persist(manualOrders.map((order) => order.id === selectedManual.id ? { ...order, status: nextStatus } : order));
-    }).catch(() => undefined);
+      const vendorId = resolveVendorIdForManualOrder(selectedManual);
+      if (!vendorId) return;
+      await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, status: nextStatus }, vendorId));
+      if (active) await syncPOsFromSupabase();
+    }).catch((err) => {
+      console.error("[PurchaseOrdersPage] Approval status sync failed:", err);
+    });
     return () => { active = false; };
-  }, [selectedManual?.id, selectedManual?.approvalRequestId, selectedManual?.status]);
-
-  const persist = (next: PurchaseOrderEntry[]) => {
-    setManualOrders(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  };
+  }, [selectedManual?.id, selectedManual?.approvalRequestId, selectedManual?.status, liveVendors]);
 
   const setF = <K extends keyof PurchaseOrderForm>(key: K, value: PurchaseOrderForm[K]) =>
     setForm((c) => ({ ...c, [key]: value }));
@@ -471,104 +674,78 @@ export default function PurchaseOrdersPage() {
     }
     setSaving(true);
     try {
-      const syncManualPoToSupabase = async (order: PurchaseOrderEntry) => {
-        try {
-          if (!(await hasAuthenticatedSupabaseSession())) return;
-          const matchedVendor = vendors.find(
-            (v) => v.name.trim().toLowerCase() === order.vendorName.trim().toLowerCase(),
-          );
-          if (!matchedVendor?.id || !/^[0-9a-f-]{36}$/i.test(matchedVendor.id)) return;
-          const totals = getTotals(order);
-          const mappedStatus: POStatus =
-            order.status === "CANCELLED"
-              ? "Cancelled"
-              : order.status === "ISSUED"
-                ? "Confirmed"
-                : "Draft";
-          await savePOToSupabase({
-            poNumber: order.poNumber,
-            orderId: order.referenceNumber || order.poNumber,
-            vendorId: matchedVendor.id,
-            vendorName: order.vendorName,
-            vendorAddress: order.vendorAddress,
-            subOrderId: `${order.poNumber}-1`,
-            subOrderIds: order.items.map((_, idx) => `${order.poNumber}-${idx + 1}`),
-            item: order.items[0]?.itemName || "Manual PO Item",
-            qty: order.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0),
-            unitPrice: order.items[0]?.rate || 0,
-            subtotal: totals.subtotal,
-            sgstPct: order.includeInterStateGst ? 0 : 9,
-            cgstPct: order.includeInterStateGst ? 0 : 9,
-            sgstAmt: order.includeInterStateGst ? 0 : totals.tax / 2,
-            cgstAmt: order.includeInterStateGst ? 0 : totals.tax / 2,
-            grandTotal: totals.total,
-            paymentTerms: order.paymentTerms,
-            status: mappedStatus,
-            createdOn: order.date,
-            createdOnDisplay: order.date,
-            requestedDelivery: order.deliveryDate,
-            items: order.items.map((it, idx) => ({
-              subOrderId: `${order.poNumber}-${idx + 1}`,
-              item: it.itemName,
-              qty: Math.max(1, Number(it.quantity) || 1),
-              unitPrice: Math.max(0, Number(it.rate) || 0),
-              gstPct: Number(it.taxPercent) || 0,
-              hsnCode: it.hsnSac || undefined,
-              status: mappedStatus === "Cancelled" ? "Cancelled" : "Pending",
-            })),
-          } as StoredPO);
-        } catch (err) {
-          toast({
-            title: "PO saved locally, Supabase sync warning",
-            description: err instanceof Error ? err.message : "Unable to sync manual PO to Supabase.",
-          });
-        }
-      };
+      const authenticated = await hasAuthenticatedSupabaseSession();
+      if (!authenticated) {
+        throw new Error("You must be signed in to save Purchase Orders to Supabase.");
+      }
+
+      const vendorList = liveVendors.length > 0 ? liveVendors : await loadVendorsFromSupabase();
+      if (liveVendors.length === 0 && vendorList.length > 0) {
+        setLiveVendors(vendorList);
+      }
+
+      const matchedVendor = vendorList.find(
+        (v) => v.name.trim().toLowerCase() === form.vendorName.trim().toLowerCase(),
+      );
+      if (!matchedVendor?.id || !isSupabaseUuid(matchedVendor.id)) {
+        throw new Error("Please select a valid vendor stored in Supabase before saving this Purchase Order.");
+      }
+
+      const cleanedItems = form.items.filter((i) => i.itemName.trim());
 
       if (editingId) {
-        const updated = manualOrders.map((o) => {
-          if (o.id !== editingId) return o;
-          return {
-            ...o,
-            vendorName: form.vendorName,
-            vendorAddress: form.vendorAddress,
-            deliveryAddressType: form.deliveryAddressType,
-            deliveryAddress: form.deliveryAddress,
-            referenceNumber: form.referenceNumber,
-            date: isoToIndian(form.date),
-            deliveryDate: isoToIndian(form.deliveryDate),
-            paymentTerms: form.paymentTerms,
-            shipmentPreference: form.shipmentPreference,
-            includeInterStateGst: form.includeInterStateGst,
-            discountPercent: form.discountPercent,
-            shippingCharges: form.shippingCharges,
-            adjustment: form.adjustment,
-            notes: form.notes,
-            termsAndConditions: form.termsAndConditions,
-            attachmentType: form.attachmentType,
-            items: form.items,
-            status: send ? "ISSUED" as const : o.status,
-          };
-        });
-        const updatedOrder = updated.find((order) => order.id === editingId);
-        if (send && updatedOrder) {
+        const existing = manualOrders.find((o) => o.id === editingId || o.poNumber === editingId);
+        if (!existing) {
+          throw new Error("Purchase Order could not be found in Supabase.");
+        }
+        const updatedOrder: PurchaseOrderEntry = {
+          ...existing,
+          vendorId: matchedVendor.id,
+          vendorName: form.vendorName,
+          vendorAddress: form.vendorAddress,
+          deliveryAddressType: form.deliveryAddressType,
+          deliveryAddress: form.deliveryAddress,
+          referenceNumber: form.referenceNumber,
+          date: isoToIndian(form.date),
+          deliveryDate: isoToIndian(form.deliveryDate),
+          paymentTerms: form.paymentTerms,
+          shipmentPreference: form.shipmentPreference,
+          includeInterStateGst: form.includeInterStateGst,
+          discountPercent: form.discountPercent,
+          shippingCharges: form.shippingCharges,
+          adjustment: form.adjustment,
+          notes: form.notes,
+          termsAndConditions: form.termsAndConditions,
+          attachmentType: form.attachmentType,
+          items: cleanedItems,
+          status: send ? "ISSUED" : existing.status,
+        };
+        if (send) {
           const approval = await requestApprovalIfNeeded(updatedOrder, "PO modification");
           if (approval) {
             updatedOrder.status = "PENDING_APPROVAL";
             updatedOrder.approvalRequestId = approval.id;
           }
         }
-        persist(updated);
-        if (updatedOrder) await syncManualPoToSupabase(updatedOrder);
-        toast({ title: send ? (updatedOrder?.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order updated and issued") : "Purchase order updated" });
-        navigate(`/transactions/purchase/purchase-orders/${editingId}`, { replace: true });
+        await savePOToSupabase(manualEntryToStoredPO(updatedOrder, matchedVendor.id));
+        const reloaded = await syncPOsFromSupabase();
+        const savedRecord = reloaded.find((po) => po.poNumber === updatedOrder.poNumber);
+        toast({
+          title: send
+            ? (updatedOrder.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order updated and issued")
+            : "Purchase order updated",
+        });
+        navigate(`/transactions/purchase/purchase-orders/${savedRecord?.dbPoId || updatedOrder.id}`, { replace: true });
       } else {
-        const id = `po-${Date.now()}`;
-        const poNumber = await resolveAuthoritativeDocumentNumber("PO", nextPoNumber(manualOrders));
+        const poNumber = await resolveAuthoritativeDocumentNumber(
+          "PO",
+          () => nextPoNumber([...manualOrders, ...systemOrders]),
+        );
         const created: PurchaseOrderEntry = {
-          id,
+          id: poNumber,
           poNumber,
           referenceNumber: form.referenceNumber,
+          vendorId: matchedVendor.id,
           vendorName: form.vendorName,
           vendorAddress: form.vendorAddress,
           deliveryAddressType: form.deliveryAddressType,
@@ -587,7 +764,7 @@ export default function PurchaseOrdersPage() {
           notes: form.notes,
           termsAndConditions: form.termsAndConditions,
           attachmentType: form.attachmentType,
-          items: form.items,
+          items: cleanedItems,
         };
         if (send) {
           const approval = await requestApprovalIfNeeded(created, "PO created");
@@ -596,13 +773,22 @@ export default function PurchaseOrdersPage() {
             created.approvalRequestId = approval.id;
           }
         }
-        persist([created, ...manualOrders]);
-        await syncManualPoToSupabase(created);
-        toast({ title: send ? (created.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order issued") : "Draft saved" });
-        navigate(`/transactions/purchase/purchase-orders/${id}`, { replace: true });
+        await savePOToSupabase(manualEntryToStoredPO(created, matchedVendor.id));
+        const reloaded = await syncPOsFromSupabase();
+        const savedRecord = reloaded.find((po) => po.poNumber === created.poNumber);
+        toast({
+          title: send
+            ? (created.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order issued")
+            : "Draft saved",
+        });
+        navigate(`/transactions/purchase/purchase-orders/${savedRecord?.dbPoId || created.poNumber}`, { replace: true });
       }
     } catch (error: any) {
-      toast({ title: "Purchase order was not submitted", description: error?.message || "Approval service unavailable." });
+      toast({
+        variant: "destructive",
+        title: "Purchase order was not saved",
+        description: error?.message || "Unable to persist Purchase Order in Supabase.",
+      });
     } finally {
       setSaving(false);
     }
@@ -618,14 +804,6 @@ export default function PurchaseOrdersPage() {
       toast({ title: "Approval required", description: "This purchase order must be approved before it can be converted to a bill." });
       return;
     }
-    const existingBills = safeReadJson<any[]>(BILLS_STORAGE_KEY, []);
-    const already = existingBills.find((b) => b.sourcePurchaseOrderId === selectedManual.id);
-    if (already) {
-      persist(manualOrders.map((o) => o.id === selectedManual.id ? { ...o, billedStatus: "BILLED" as const } : o));
-      toast({ title: "Bill already exists. Opening linked bill." });
-      navigate(`/transactions/purchase/bills/${already.id}`);
-      return;
-    }
 
     const toIso = (d?: string) => {
       if (!d) return new Date().toISOString().slice(0, 10);
@@ -637,17 +815,26 @@ export default function PurchaseOrdersPage() {
     setSaving(true);
     try {
       const authenticated = await hasAuthenticatedSupabaseSession();
-      const billNo = await resolveAuthoritativeDocumentNumber("BILL", () => nextBillNumber(existingBills));
-      const billItems = selectedManual.items.map((item) => ({
-        id: `bill-item-${item.id}`,
-        itemDetails: `${item.itemName}${item.description ? `\n${item.description}` : ""}`,
-        account: item.account,
-        quantity: item.quantity,
-        rate: item.rate,
-        discount: selectedManual.discountPercent,
-        taxPercent: item.taxPercent / 2,
-        customerName: "",
-      }));
+      if (!authenticated) {
+        throw new Error("You must be signed in to convert a Purchase Order to a Vendor Bill.");
+      }
+
+      const existingBills = await loadVendorBillsFromSupabase();
+      const already = existingBills.find(
+        (b) => b.po_number === selectedManual.poNumber || b.purchase_order_id === selectedManual.id,
+      );
+      if (already) {
+        const vendorId = resolveVendorIdForManualOrder(selectedManual);
+        if (vendorId && selectedManual.billedStatus !== "BILLED") {
+          await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, billedStatus: "BILLED" }, vendorId));
+          await syncPOsFromSupabase();
+        }
+        toast({ title: "Bill already exists. Opening linked bill." });
+        navigate(`/transactions/purchase/bills/${already.id}`);
+        return;
+      }
+
+      const billNo = await resolveAuthoritativeDocumentNumber("BILL", () => nextBillNumberFromList(existingBills));
 
       const subtotal = selectedManual.items.reduce(
         (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.rate) || 0),
@@ -662,73 +849,50 @@ export default function PurchaseOrdersPage() {
       }, 0);
       const grandTotal = Math.round((taxableAmount + totalTax + (Number(selectedManual.adjustment) || 0)) * 100) / 100;
 
-      let billId = `bill-${Date.now()}`;
-      if (authenticated) {
-        const saved = await saveVendorBillInSupabase(
-          {
-            bill_number: billNo,
-            vendor_id: selectedManual.vendorId,
-            vendor_name: selectedManual.vendorName,
-            vendor_invoice_number: selectedManual.referenceNumber || undefined,
-            po_number: selectedManual.poNumber,
-            purchase_order_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedManual.id)
-              ? selectedManual.id
-              : undefined,
-            bill_date: toIso(selectedManual.date),
-            due_date: toIso(selectedManual.deliveryDate || selectedManual.date),
-            payment_terms: selectedManual.paymentTerms,
-            notes: selectedManual.notes,
-            status: "Pending Approval",
-            subtotal: Math.round(subtotal * 100) / 100,
-            total_discount: Math.round(totalDiscount * 100) / 100,
-            taxable_amount: Math.round(taxableAmount * 100) / 100,
-            total_tax: Math.round(totalTax * 100) / 100,
-            additional_charges: Number(selectedManual.adjustment) || 0,
-            grand_total: grandTotal,
-          },
-          selectedManual.items.map((item) => {
-            const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
-            const lineDisc = (lineSub * (Number(selectedManual.discountPercent) || 0)) / 100;
-            const lineTax = ((lineSub - lineDisc) * (Number(item.taxPercent) || 0)) / 100;
-            return {
-              description: `${item.itemName}${item.description ? ` — ${item.description}` : ""}`,
-              hsn_sac: item.hsnSac || null,
-              quantity: Number(item.quantity) || 0,
-              unit_price: Number(item.rate) || 0,
-              discount: Math.round(lineDisc * 100) / 100,
-              gst_rate: Number(item.taxPercent) || 0,
-              tax_amount: Math.round(lineTax * 100) / 100,
-              total_amount: Math.round((lineSub - lineDisc + lineTax) * 100) / 100,
-            };
-          }),
-        );
-        billId = saved.id;
-      }
+      const resolvedVendorId = resolveVendorIdForManualOrder(selectedManual);
+      const saved = await saveVendorBillInSupabase(
+        {
+          bill_number: billNo,
+          vendor_id: resolvedVendorId || undefined,
+          vendor_name: selectedManual.vendorName,
+          vendor_invoice_number: selectedManual.referenceNumber || undefined,
+          po_number: selectedManual.poNumber,
+          purchase_order_id: isSupabaseUuid(selectedManual.id) ? selectedManual.id : undefined,
+          bill_date: toIso(selectedManual.date),
+          due_date: toIso(selectedManual.deliveryDate || selectedManual.date),
+          payment_terms: selectedManual.paymentTerms,
+          notes: selectedManual.notes,
+          status: "Pending Approval",
+          subtotal: Math.round(subtotal * 100) / 100,
+          total_discount: Math.round(totalDiscount * 100) / 100,
+          taxable_amount: Math.round(taxableAmount * 100) / 100,
+          total_tax: Math.round(totalTax * 100) / 100,
+          additional_charges: Number(selectedManual.adjustment) || 0,
+          grand_total: grandTotal,
+        },
+        selectedManual.items.map((item) => {
+          const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
+          const lineDisc = (lineSub * (Number(selectedManual.discountPercent) || 0)) / 100;
+          const lineTax = ((lineSub - lineDisc) * (Number(item.taxPercent) || 0)) / 100;
+          return {
+            description: `${item.itemName}${item.description ? ` — ${item.description}` : ""}`,
+            hsn_sac: item.hsnSac || null,
+            quantity: Number(item.quantity) || 0,
+            unit_price: Number(item.rate) || 0,
+            discount: Math.round(lineDisc * 100) / 100,
+            gst_rate: Number(item.taxPercent) || 0,
+            tax_amount: Math.round(lineTax * 100) / 100,
+            total_amount: Math.round((lineSub - lineDisc + lineTax) * 100) / 100,
+          };
+        }),
+      );
 
-      const created = {
-        id: billId,
-        billNumber: billNo,
-        orderNumber: selectedManual.poNumber,
-        sourcePurchaseOrderId: selectedManual.id,
-        referenceNumber: selectedManual.referenceNumber,
-        vendorName: selectedManual.vendorName,
-        vendorAddress: selectedManual.vendorAddress,
-        billDate: selectedManual.date,
-        dueDate: selectedManual.deliveryDate || selectedManual.date,
-        paymentTerms: selectedManual.paymentTerms,
-        reverseCharge: false,
-        status: "OPEN",
-        notes: selectedManual.notes,
-        attachmentType: selectedManual.attachmentType,
-        paymentMade: 0,
-        items: billItems,
-        tdsType: "TDS",
-        adjustment: selectedManual.adjustment,
-      };
-      localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify([created, ...existingBills]));
-      persist(manualOrders.map((o) => o.id === selectedManual.id ? { ...o, billedStatus: "BILLED" as const } : o));
+      if (resolvedVendorId) {
+        await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, billedStatus: "BILLED" }, resolvedVendorId));
+        await syncPOsFromSupabase();
+      }
       toast({ title: "Converted to bill", description: `Bill ${billNo} created with status Pending Approval.` });
-      navigate(`/transactions/purchase/bills/${created.id}`);
+      navigate(`/transactions/purchase/bills/${saved.id}`);
     } catch (error: any) {
       toast({
         variant: "destructive",
@@ -740,11 +904,51 @@ export default function PurchaseOrdersPage() {
     }
   };
 
-  const cancelOrder = () => {
+  const cancelOrder = async () => {
     if (!selectedManual) return;
-    persist(manualOrders.map((o) => o.id === selectedManual.id ? { ...o, status: "CANCELLED" as const, receiveStatus: "YET TO BE RECEIVED" } : o));
-    toast({ title: "Purchase order cancelled" });
-    setConfirmCancel(false);
+    setSaving(true);
+    try {
+      const authenticated = await hasAuthenticatedSupabaseSession();
+      if (!authenticated) {
+        throw new Error("You must be signed in to cancel a Purchase Order.");
+      }
+      await cancelPOInSupabase(selectedManual.poNumber, "Cancelled by user");
+      await syncPOsFromSupabase();
+      toast({ title: "Purchase order cancelled" });
+      setConfirmCancel(false);
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to cancel purchase order",
+        description: error?.message || "Unable to cancel Purchase Order in Supabase.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteDraftOrder = async () => {
+    if (!selectedManual || selectedManual.status !== "DRAFT") return;
+    setSaving(true);
+    try {
+      const authenticated = await hasAuthenticatedSupabaseSession();
+      if (!authenticated) {
+        throw new Error("You must be signed in to delete a Draft Purchase Order.");
+      }
+      await deleteDraftPOInSupabase(selectedManual.poNumber);
+      await syncPOsFromSupabase();
+      toast({ title: "Draft purchase order deleted" });
+      setConfirmDeleteDraft(false);
+      backToList();
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Failed to delete draft",
+        description: error?.message || "Unable to delete Draft Purchase Order in Supabase.",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -768,15 +972,18 @@ export default function PurchaseOrdersPage() {
     }
   };
 
-  const vendorNames = useMemo(() => getVendors().filter((v) => !v.archived).map((v) => v.name), []);
+  const vendorNames = useMemo(
+    () => liveVendors.filter((v) => !v.archived && isSupabaseUuid(v.id)).map((v) => v.name),
+    [liveVendors],
+  );
 
   // Products belonging to the currently-selected vendor
   const vendorProducts = useMemo<VendorProduct[]>(() => {
     if (!form.vendorName) return [];
-    const vendor = getVendors().find((v) => v.name === form.vendorName);
+    const vendor = liveVendors.find((v) => v.name === form.vendorName);
     if (!vendor) return [];
     return getVendorProducts(vendor.id).filter((p) => p.status === "Active");
-  }, [form.vendorName]);
+  }, [form.vendorName, liveVendors]);
 
   // Build HSN lookup map by category (same logic as CartPage)
   const hsnByCategory = useMemo(() => {
@@ -801,16 +1008,16 @@ export default function PurchaseOrdersPage() {
     setF("items", form.items.map((item) =>
       item.id === itemId
         ? {
-            ...item,
-            itemName: product.productName,
-            description: category,
-            hsnSac,
-            rate: parseFloat(product.price) || 0,
-            quantity: parseFloat(product.moq) || 1,
-            taxPercent: taxPercent || 18,
-            productType: product.productType,
-            physicalType: product.physicalType,
-          }
+          ...item,
+          itemName: product.productName,
+          description: category,
+          hsnSac,
+          rate: parseFloat(product.price) || 0,
+          quantity: parseFloat(product.moq) || 1,
+          taxPercent: taxPercent || 18,
+          productType: product.productType,
+          physicalType: product.physicalType,
+        }
         : item
     ));
   };
@@ -862,7 +1069,7 @@ export default function PurchaseOrdersPage() {
                     onChange={(e) => {
                       const v = e.target.value;
                       setF("vendorName", v);
-                      setF("vendorAddress", getVendorAddress(v));
+                      setF("vendorAddress", getVendorAddressFromList(liveVendors, v));
                     }}
                   >
                     <option value="">Select a Vendor</option>
@@ -1100,8 +1307,24 @@ export default function PurchaseOrdersPage() {
                   <p className="text-sm font-bold text-gray-900">Cancel {selectedManual.poNumber}?</p>
                   <p className="text-xs text-gray-500 mt-0.5">This will stop further billing actions. The record is preserved in history.</p>
                   <div className="flex gap-3 mt-4">
-                    <Button variant="destructive" size="sm" onClick={cancelOrder}>Confirm Cancel</Button>
+                    <Button variant="destructive" size="sm" disabled={saving} onClick={() => void cancelOrder()}>Confirm Cancel</Button>
                     <Button variant="outline" size="sm" onClick={() => setConfirmCancel(false)}>Keep Purchase Order</Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {confirmDeleteDraft && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+              <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6 flex gap-4">
+                <Trash2 size={20} className="text-red-500 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-gray-900">Delete Draft {selectedManual.poNumber}?</p>
+                  <p className="text-xs text-gray-500 mt-0.5">This permanently removes the Draft Purchase Order from Supabase. Confirmed POs cannot be deleted.</p>
+                  <div className="flex gap-3 mt-4">
+                    <Button variant="destructive" size="sm" disabled={saving} onClick={() => void deleteDraftOrder()}>Delete Draft</Button>
+                    <Button variant="outline" size="sm" onClick={() => setConfirmDeleteDraft(false)}>Keep Draft</Button>
                   </div>
                 </div>
               </div>
@@ -1140,6 +1363,11 @@ export default function PurchaseOrdersPage() {
                       <DropdownMenuItem onSelect={() => setConfirmCancel(true)} disabled={selectedManual.status === "CANCELLED"} className="text-red-600 focus:text-red-600">
                         Cancel Purchase Order
                       </DropdownMenuItem>
+                      {selectedManual.status === "DRAFT" && (
+                        <DropdownMenuItem onSelect={() => setConfirmDeleteDraft(true)} className="text-red-600 focus:text-red-600">
+                          <Trash2 size={13} className="mr-2" /> Delete Draft
+                        </DropdownMenuItem>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
@@ -1160,13 +1388,20 @@ export default function PurchaseOrdersPage() {
               itemName: it.itemName || `Item ${idx + 1}`,
               orderedQty: Math.max(1, Number(it.quantity) || 1),
             }))}
-            onSuccess={(grn) => {
-              const nextReceive = grn.status === "Received" ? "RECEIVED" : "PARTIALLY RECEIVED";
-              persist(
-                manualOrders.map((o) =>
-                  o.id === selectedManual.id ? { ...o, receiveStatus: nextReceive as PurchaseOrderEntry["receiveStatus"] } : o,
-                ),
-              );
+            onSuccess={async (grn) => {
+              const nextReceive: ReceiveStatus = grn.status === "Received" ? "RECEIVED" : "YET TO BE RECEIVED";
+              const vendorId = resolveVendorIdForManualOrder(selectedManual);
+              if (!vendorId) return;
+              try {
+                await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, receiveStatus: nextReceive }, vendorId));
+                await syncPOsFromSupabase();
+              } catch (err: any) {
+                toast({
+                  variant: "destructive",
+                  title: "Failed to update PO receive status",
+                  description: err?.message || "Unable to persist GRN status to Supabase.",
+                });
+              }
             }}
           />
           {!["CANCELLED", "PENDING_APPROVAL", "REJECTED"].includes(selectedManual.status) && selectedManual.billedStatus === "YET TO BE BILLED" && (
@@ -1315,7 +1550,7 @@ export default function PurchaseOrdersPage() {
                   <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search PO, vendor…" className="pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg outline-none focus:border-blue-400 bg-white w-52" />
                 </div>
-                <Button variant="outline" size="sm" onClick={() => { setSystemOrders(getAllPOs()); void syncPOsFromSupabase(); }} title="Refresh"><RefreshCw className="h-4 w-4" /></Button>
+                <Button variant="outline" size="sm" onClick={() => void syncPOsFromSupabase()} disabled={loadingPOs} title="Refresh"><RefreshCw className={`h-4 w-4 ${loadingPOs ? "animate-spin" : ""}`} /></Button>
                 <Button className="bg-blue-600 hover:bg-blue-700 text-white" onClick={() => navigate("/transactions/purchase/purchase-orders/create")}>
                   <Plus className="mr-2 h-4 w-4" /> New
                 </Button>
@@ -1323,6 +1558,18 @@ export default function PurchaseOrdersPage() {
             </div>
           </CardContent>
         </Card>
+
+        {loadError && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-3.5 text-red-800">
+            <div className="flex items-center gap-2.5 text-sm">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>Failed to load purchase orders from Supabase: {loadError}</span>
+            </div>
+            <Button size="sm" variant="outline" className="border-red-300 bg-white text-red-700 hover:bg-red-100" onClick={() => void syncPOsFromSupabase()}>
+              Retry
+            </Button>
+          </div>
+        )}
 
         {/* Table */}
         <Card className="border-gray-200 shadow-sm">
@@ -1418,9 +1665,8 @@ export default function PurchaseOrdersPage() {
                     key={item}
                     onClick={() => setCurrentPage(item)}
                     aria-current={safePage === item ? "page" : undefined}
-                    className={`h-8 min-w-8 rounded-md px-2 text-sm font-medium ${
-                      safePage === item ? "bg-blue-600 text-white" : "border border-gray-200 text-gray-700 hover:bg-gray-50"
-                    }`}
+                    className={`h-8 min-w-8 rounded-md px-2 text-sm font-medium ${safePage === item ? "bg-blue-600 text-white" : "border border-gray-200 text-gray-700 hover:bg-gray-50"
+                      }`}
                   >
                     {item}
                   </button>
