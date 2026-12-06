@@ -804,7 +804,9 @@ function StatusDropdown({ status, onChange, disabled, allowCancel = true, digita
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  if (disabled) {
+  const hasActionableOption = itemStatuses.some(opt => opt !== status);
+
+  if (disabled || !hasActionableOption) {
     return (
       <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: 1, padding: "4px 10px", borderRadius: 14, fontSize: 12.5, fontWeight: 500, background: s.bg, color: s.color, border: `1px solid ${s.border}`, opacity: 0.7 }}>
         <span>{status}</span>
@@ -831,23 +833,48 @@ function StatusDropdown({ status, onChange, disabled, allowCancel = true, digita
       </button>
       {open && (
         <div style={{ position: "absolute", left: 0, top: "calc(100% + 4px)", background: "#fff", border: "1px solid #e5e7eb", borderRadius: 9, boxShadow: "0 4px 16px rgba(0,0,0,0.12)", zIndex: 200, minWidth: 190, overflow: "hidden" }}>
-          {itemStatuses.map(opt => (
-            <button
-              key={opt}
-              onClick={() => { onChange(opt); setOpen(false); }}
-              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, width: "100%", padding: "9px 14px", border: "none", background: opt === status ? "#eff6ff" : "none", textAlign: "left", cursor: "pointer", fontSize: 13, fontFamily: "inherit", color: opt === status ? "#2563eb" : "#374151", fontWeight: opt === status ? 600 : 400 }}
-            >
-              <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.25 }}>
-                <span>{opt}</span>
-                {digital && opt === "Validated" && (
-                  <span style={{ fontSize: 10.5, fontWeight: 400, color: opt === status ? "#2563eb" : "#6b7280" }}>
-                    (Ready to move for clients)
-                  </span>
-                )}
-              </span>
-              {opt === status && <span>✓</span>}
-            </button>
-          ))}
+          {itemStatuses.map(opt => {
+            const isCurrent = opt === status;
+            return (
+              <button
+                key={opt}
+                type="button"
+                disabled={isCurrent}
+                onClick={() => {
+                  if (isCurrent) return;
+                  onChange(opt);
+                  setOpen(false);
+                }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  width: "100%",
+                  padding: "9px 14px",
+                  border: "none",
+                  background: isCurrent ? "#f9fafb" : "none",
+                  textAlign: "left",
+                  cursor: isCurrent ? "not-allowed" : "pointer",
+                  opacity: isCurrent ? 0.55 : 1,
+                  fontSize: 13,
+                  fontFamily: "inherit",
+                  color: isCurrent ? "#9ca3af" : "#374151",
+                  fontWeight: isCurrent ? 600 : 400,
+                }}
+              >
+                <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.25 }}>
+                  <span>{opt}</span>
+                  {digital && opt === "Validated" && (
+                    <span style={{ fontSize: 10.5, fontWeight: 400, color: isCurrent ? "#9ca3af" : "#6b7280" }}>
+                      (Ready to move for clients)
+                    </span>
+                  )}
+                </span>
+                {isCurrent && <span>✓</span>}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -1481,7 +1508,13 @@ export default function VendorOrderDetailPage() {
   const handleItemStatusChange = (id: string, status: string) => {
     if (isCancelled || isAssignmentPending) return; // PO is cancelled or master order assignment pending
     const currentItem = items.find(item => item.id === id);
-    if (currentItem?.status === "Validated") return;
+    if (
+      !currentItem ||
+      currentItem.status === status ||
+      currentItem.status === "Delivered" ||
+      currentItem.status === "Validated" ||
+      currentItem.status === "Cancelled"
+    ) return;
     const digital = Boolean(currentItem && isDigitalDocumentProduct(currentItem));
     if (digital && (status === "Shipped" || status === "Delivered")) return;
     if (!digital && status === "Delivered") {
@@ -2463,7 +2496,7 @@ export default function VendorOrderDetailPage() {
                   <StatusDropdown
                     status={item.status}
                     onChange={s => handleItemStatusChange(item.id, s)}
-                    disabled={isCancelled || item.status === "Cancelled" || item.status === "Validated"}
+                    disabled={isCancelled || item.status === "Cancelled" || item.status === "Validated" || item.status === "Delivered"}
                     allowCancel={false}
                     digital={isDigitalDocumentProduct(item)}
                     quantity={item.qty}
