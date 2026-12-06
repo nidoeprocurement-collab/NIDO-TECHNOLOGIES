@@ -26,7 +26,8 @@ import { appendOrderActivity, createActivityNote, getActivityActor } from "@/lib
 import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { recordDeliveryTrackingUpdateInSupabase } from "@/lib/deliveryTrackingApi";
-import { processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
+import { loadGoodsReceiptsFromSupabase, processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 
 // ── Mock Data ─────────────────────────────────────────────────────────────────
@@ -758,7 +759,7 @@ function ProvisionedDetailsModal({
     </div>
   );
 }
-function StatusDropdown({ status, onChange, disabled, allowCancel = true, digital = false, quantity }: { status: string; onChange: (s: string) => void; disabled?: boolean; allowCancel?: boolean; digital?: boolean; quantity?: number | string }) {
+function StatusDropdown({ status, onChange, disabled, allowCancel = true, digital = false, quantity, blockDelivered = false }: { status: string; onChange: (s: string) => void; disabled?: boolean; allowCancel?: boolean; digital?: boolean; quantity?: number | string; blockDelivered?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const baseStatus = String(status || "").replace(/\s+\([^)]*\)$/, "");
@@ -793,7 +794,8 @@ function StatusDropdown({ status, onChange, disabled, allowCancel = true, digita
   ])).filter(option =>
     (option !== "Cancelled" || allowCancel) &&
     option !== "Partially Shipped" &&
-    option !== "Partially Delivered"
+    option !== "Partially Delivered" &&
+    !(blockDelivered && option === "Delivered" && status !== "Delivered")
   );
 
   useEffect(() => {
@@ -1322,6 +1324,30 @@ export default function VendorOrderDetailPage() {
   const [search, setSearch] = useState("");
   const [showCancelPO, setShowCancelPO] = useState(false);
   const [grnModalOpen, setGrnModalOpen] = useState(false);
+  const [grnRecordedSubOrderIds, setGrnRecordedSubOrderIds] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (!initialData.poNumber || !(await hasAuthenticatedSupabaseSession())) return;
+        const grns = await loadGoodsReceiptsFromSupabase(initialData.poNumber);
+        if (!active) return;
+        const recorded = new Set<string>();
+        for (const grn of grns) {
+          if (grn.status === "Cancelled") continue;
+          for (const gi of grn.goods_receipt_items ?? []) {
+            if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
+              recorded.add(gi.sub_order_id);
+            }
+          }
+        }
+        setGrnRecordedSubOrderIds(recorded);
+      } catch {
+        // Ignore when offline
+      }
+    })();
+    return () => { active = false; };
+  }, [initialData.poNumber]);
   const [showEditAssignment, setShowEditAssignment] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [noteVisibility, setNoteVisibility] = useState("Internal Note");
@@ -1458,6 +1484,13 @@ export default function VendorOrderDetailPage() {
     if (currentItem?.status === "Validated") return;
     const digital = Boolean(currentItem && isDigitalDocumentProduct(currentItem));
     if (digital && (status === "Shipped" || status === "Delivered")) return;
+    if (!digital && status === "Delivered") {
+      const subId = currentItem?.subOrderId || currentItem?.id || id;
+      if (!grnRecordedSubOrderIds.has(subId)) {
+        toast.error("Record Goods Receipt & Inspection for this item before marking it Delivered.");
+        return;
+      }
+    }
     const currentIndex = currentItem
       ? digital
         ? getVendorDigitalFulfillmentStatusIndex(currentItem.status, currentItem.qty)
@@ -2119,13 +2152,15 @@ export default function VendorOrderDetailPage() {
               orderedQty: Math.max(1, Number(it.qty) || 1),
             }))}
           onSuccess={(grn) => {
-            if (grn.status === "Received") {
-              setOrderStatus("Delivered");
-              updatePO(poKey, { status: "Delivered" });
-            } else if (grn.status === "Partially Received") {
-              setOrderStatus("Partially Shipped");
-              updatePO(poKey, { status: "Partially Shipped" });
-            }
+            setGrnRecordedSubOrderIds((prev) => {
+              const next = new Set(prev);
+              for (const gi of grn.goods_receipt_items ?? []) {
+                if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
+                  next.add(gi.sub_order_id);
+                }
+              }
+              return next;
+            });
           }}
         />
         {isMasterOrderCancelled && (
@@ -2432,7 +2467,13 @@ export default function VendorOrderDetailPage() {
                     allowCancel={false}
                     digital={isDigitalDocumentProduct(item)}
                     quantity={item.qty}
+                    blockDelivered={!isDigitalDocumentProduct(item) && !grnRecordedSubOrderIds.has(item.subOrderId || item.id)}
                   />
+                  {!isDigitalDocumentProduct(item) && item.status === "Shipped" && !grnRecordedSubOrderIds.has(item.subOrderId || item.id) && (
+                    <div style={{ fontSize: 10.5, color: "#92400e", marginTop: 4 }}>
+                      Record GRN / Inspect to unlock Delivered
+                    </div>
+                  )}
                   {item.status === "Cancelled" && (item as any).cancelReason && (
                     <div style={{ fontSize: 11, color: "#991b1b", marginTop: 5, lineHeight: 1.4, fontStyle: "italic" }}>
                       Reason: {(item as any).cancelReason}

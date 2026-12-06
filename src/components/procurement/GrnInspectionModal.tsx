@@ -57,6 +57,13 @@ export function GrnInspectionModal({
   lines,
   onSuccess,
 }: GrnInspectionModalProps) {
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const sevenDaysAgoIso = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return d.toISOString().slice(0, 10);
+  }, []);
+
   const [existingGrns, setExistingGrns] = useState<DbGoodsReceiptRow[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -120,6 +127,9 @@ export function GrnInspectionModal({
   };
 
   const validationError = useMemo(() => {
+    if (!deliveryDate || deliveryDate < sevenDaysAgoIso || deliveryDate > todayIso) {
+      return `Delivery Date must be between ${sevenDaysAgoIso} and ${todayIso} (within 7 days before today).`;
+    }
     let anyReceived = false;
     for (const row of drafts) {
       const rec = Math.max(0, Number(row.receivedQty) || 0);
@@ -142,7 +152,7 @@ export function GrnInspectionModal({
       return 'Enter newly received quantity for at least one item.';
     }
     return null;
-  }, [drafts, previouslyReceivedBySubOrder]);
+  }, [drafts, previouslyReceivedBySubOrder, deliveryDate, sevenDaysAgoIso, todayIso]);
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -199,7 +209,7 @@ export function GrnInspectionModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="left-0 top-0 translate-x-0 translate-y-0 w-screen h-screen max-w-none max-h-none rounded-none sm:rounded-none border-0 p-6 sm:p-8 flex flex-col justify-between overflow-y-auto">
+      <DialogContent className="fixed inset-0 left-0 top-0 right-0 bottom-0 translate-x-0 translate-y-0 !w-screen !h-screen !max-w-none !max-h-none rounded-none sm:rounded-none border-0 p-6 sm:p-8 flex flex-col justify-between overflow-y-auto bg-white">
         <div className="w-full space-y-5">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -217,6 +227,8 @@ export function GrnInspectionModal({
               <Label className="text-xs">Delivery Date</Label>
               <Input
                 type="date"
+                min={sevenDaysAgoIso}
+                max={todayIso}
                 value={deliveryDate}
                 onChange={(e) => setDeliveryDate(e.target.value)}
                 className="h-8 text-xs mt-1"
@@ -249,6 +261,7 @@ export function GrnInspectionModal({
                   <th className="text-left px-3 py-2 font-semibold text-slate-600">Item</th>
                   <th className="text-center px-2 py-2 font-semibold text-slate-600">Ordered</th>
                   <th className="text-center px-2 py-2 font-semibold text-slate-600">Prev. Recv</th>
+                  <th className="text-center px-2 py-2 font-semibold text-blue-700">Remaining</th>
                   <th className="text-center px-2 py-2 font-semibold text-slate-600">Received</th>
                   <th className="text-center px-2 py-2 font-semibold text-emerald-700">Accepted</th>
                   <th className="text-center px-2 py-2 font-semibold text-amber-700">Rejected</th>
@@ -259,19 +272,31 @@ export function GrnInspectionModal({
               <tbody className="divide-y">
                 {drafts.map((row, idx) => {
                   const prev = previouslyReceivedBySubOrder.get(row.subOrderId) ?? 0;
+                  const remaining = Math.max(0, row.orderedQty - prev);
+                  const fullyReceived = remaining <= 0;
                   return (
-                    <tr key={row.subOrderId}>
-                      <td className="px-3 py-2 font-medium text-slate-800">{row.itemName}</td>
+                    <tr key={row.subOrderId} className={fullyReceived ? 'bg-emerald-50/40' : ''}>
+                      <td className="px-3 py-2 font-medium text-slate-800">
+                        <div>{row.itemName}</div>
+                        {fullyReceived && (
+                          <span className="inline-block mt-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                            Fully Received
+                          </span>
+                        )}
+                      </td>
                       <td className="px-2 py-2 text-center">{row.orderedQty}</td>
                       <td className="px-2 py-2 text-center text-slate-500">{prev}</td>
+                      <td className="px-2 py-2 text-center font-semibold text-blue-700">{remaining}</td>
                       <td className="px-2 py-2">
                         <Input
                           type="number"
                           min={0}
+                          max={remaining}
+                          disabled={fullyReceived}
                           aria-label={`Received qty for ${row.itemName}`}
                           value={row.receivedQty}
                           onChange={(e) => {
-                            const val = Math.max(0, Number(e.target.value) || 0);
+                            const val = Math.min(remaining, Math.max(0, Number(e.target.value) || 0));
                             updateDraft(idx, { receivedQty: val, acceptedQty: val, rejectedQty: 0, damagedQty: 0 });
                           }}
                           className="h-7 w-16 text-center text-xs mx-auto"
@@ -281,6 +306,8 @@ export function GrnInspectionModal({
                         <Input
                           type="number"
                           min={0}
+                          max={remaining}
+                          disabled={fullyReceived}
                           aria-label={`Accepted qty for ${row.itemName}`}
                           value={row.acceptedQty}
                           onChange={(e) => updateDraft(idx, { acceptedQty: Math.max(0, Number(e.target.value) || 0) })}
@@ -291,6 +318,8 @@ export function GrnInspectionModal({
                         <Input
                           type="number"
                           min={0}
+                          max={remaining}
+                          disabled={fullyReceived}
                           aria-label={`Rejected qty for ${row.itemName}`}
                           value={row.rejectedQty}
                           onChange={(e) => updateDraft(idx, { rejectedQty: Math.max(0, Number(e.target.value) || 0) })}
@@ -301,6 +330,8 @@ export function GrnInspectionModal({
                         <Input
                           type="number"
                           min={0}
+                          max={remaining}
+                          disabled={fullyReceived}
                           aria-label={`Damaged qty for ${row.itemName}`}
                           value={row.damagedQty}
                           onChange={(e) => updateDraft(idx, { damagedQty: Math.max(0, Number(e.target.value) || 0) })}
@@ -310,6 +341,7 @@ export function GrnInspectionModal({
                       <td className="px-2 py-2">
                         <Input
                           placeholder="Reason..."
+                          disabled={fullyReceived}
                           value={row.reason}
                           onChange={(e) => updateDraft(idx, { reason: e.target.value })}
                           className="h-7 text-xs min-w-[130px]"
