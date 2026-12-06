@@ -569,8 +569,13 @@ export default function ReviewPage() {
       items: orderItemRows.map((row) => ({
         name: row.item.name,
         quantity: row.item.quantity,
+        image: row.item.image,
         productCode: row.item.productCode,
+        baseUnitPrice: row.baseUnitPrice,
+        discountPct: row.discountPct,
+        discountAmount: row.discountAmount,
         unitPriceExclTax: row.unitPriceExclTax,
+        taxableAmount: row.taxableAmount,
         taxRate: row.taxRate,
         taxAmount: row.taxAmount,
         lineTotal: row.totalAmount,

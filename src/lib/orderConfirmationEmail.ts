@@ -78,8 +78,13 @@ export function resolveOrderConfirmationRecipient(input: {
 export interface OrderConfirmationEmailItem {
   name: string;
   quantity: number;
+  image?: string;
   productCode?: string;
+  baseUnitPrice?: number;
+  discountPct?: number;
+  discountAmount?: number;
   unitPriceExclTax?: number;
+  taxableAmount?: number;
   taxRate?: number;
   taxAmount?: number;
   lineTotal: number;
@@ -129,25 +134,98 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
   const safePaymentTerms = escapeHtml(params.paymentTerms?.trim() || '—');
   const safeAddress = escapeHtml(params.deliveryAddress?.trim() || '—');
 
-  const itemRowsHtml = params.items
+  const normalizedItems = params.items.map((item) => {
+    const qty = Number(item.quantity) || 0;
+    const unitExcl = item.unitPriceExclTax != null ? Number(item.unitPriceExclTax) || 0 : null;
+    const baseUnit = item.baseUnitPrice != null ? Number(item.baseUnitPrice) || 0 : unitExcl;
+    const discountPct = Number(item.discountPct) || 0;
+    const discountAmount = Number(item.discountAmount) || 0;
+    const taxableAmount =
+      item.taxableAmount != null
+        ? Number(item.taxableAmount) || 0
+        : unitExcl != null
+          ? unitExcl * qty
+          : Math.max(0, (Number(item.lineTotal) || 0) - (Number(item.taxAmount) || 0));
+    const taxAmount = Number(item.taxAmount) || 0;
+    const lineTotal = Number(item.lineTotal) || 0;
+    return {
+      ...item,
+      qty,
+      unitExcl,
+      baseUnit,
+      discountPct,
+      discountAmount,
+      taxableAmount,
+      taxAmount,
+      lineTotal,
+    };
+  });
+
+  const tableTotals = normalizedItems.reduce(
+    (acc, row) => ({
+      qty: acc.qty + row.qty,
+      discountAmount: acc.discountAmount + row.discountAmount,
+      taxableAmount: acc.taxableAmount + row.taxableAmount,
+      taxAmount: acc.taxAmount + row.taxAmount,
+      lineTotal: acc.lineTotal + row.lineTotal,
+    }),
+    { qty: 0, discountAmount: 0, taxableAmount: 0, taxAmount: 0, lineTotal: 0 },
+  );
+
+  const itemRowsHtml = normalizedItems
     .map((item) => {
       const safeName = escapeHtml(item.name);
-      const safeCode = item.productCode ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">Code: ${escapeHtml(item.productCode)}</div>` : '';
-      const unitExcl = item.unitPriceExclTax != null ? fmtMoney(item.unitPriceExclTax) : '—';
-      const gstCell = item.taxRate != null ? `${Number(item.taxRate)}% (${fmtMoney(item.taxAmount ?? 0)})` : fmtMoney(item.taxAmount ?? 0);
+      const safeCode = item.productCode
+        ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">Code: ${escapeHtml(item.productCode)}</div>`
+        : '';
+      const hasHttpImage = typeof item.image === 'string' && /^https?:\/\//i.test(item.image.trim());
+      const thumbHtml = hasHttpImage
+        ? `<td style="padding:0 10px 0 0;vertical-align:middle;width:38px;"><img src="${escapeHtml(item.image!.trim())}" alt="${safeName}" width="36" height="36" style="display:block;width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;" /></td>`
+        : '';
+      const baseUnitCell = item.baseUnit != null ? escapeHtml(fmtMoney(item.baseUnit)) : '—';
+      const hasDiscount = item.discountPct > 0 || item.discountAmount > 0;
+      const discountCell = hasDiscount
+        ? `<div style="color:#15803d;font-weight:600;line-height:1.35;">${Number(item.discountPct.toFixed(2))}%<br/><span style="font-weight:500;">(${escapeHtml(fmtMoney(item.discountAmount))})</span></div>`
+        : '<span style="color:#94a3b8;">—</span>';
+      const unitExclCell = item.unitExcl != null ? escapeHtml(fmtMoney(item.unitExcl)) : '—';
+      const taxRateCell = item.taxRate != null ? `${Number(item.taxRate)}%` : '—';
       return `
         <tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;">
-            <div style="font-weight:600;">${safeName}</div>
-            ${safeCode}
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#0f172a;vertical-align:middle;">
+            <table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+              <tr>
+                ${thumbHtml}
+                <td style="vertical-align:middle;">
+                  <div style="font-weight:600;color:#0f172a;line-height:1.35;">${safeName}</div>
+                  ${safeCode}
+                </td>
+              </tr>
+            </table>
           </td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#334155;text-align:center;">${item.quantity}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#334155;text-align:right;white-space:nowrap;">${escapeHtml(unitExcl)}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#334155;text-align:right;white-space:nowrap;">${escapeHtml(gstCell)}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;text-align:right;white-space:nowrap;">${escapeHtml(fmtMoney(item.lineTotal))}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#334155;text-align:center;white-space:nowrap;vertical-align:middle;">${baseUnitCell}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;text-align:center;white-space:nowrap;vertical-align:middle;">${discountCell}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#334155;text-align:center;white-space:nowrap;vertical-align:middle;">${unitExclCell}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#334155;text-align:center;vertical-align:middle;">${item.qty}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#334155;text-align:center;white-space:nowrap;vertical-align:middle;">${escapeHtml(fmtMoney(item.taxableAmount))}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#334155;text-align:center;white-space:nowrap;vertical-align:middle;">${escapeHtml(taxRateCell)}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;font-size:12px;color:#334155;text-align:center;white-space:nowrap;vertical-align:middle;">${escapeHtml(fmtMoney(item.taxAmount))}</td>
+          <td style="padding:10px 8px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#0f172a;font-weight:700;text-align:right;white-space:nowrap;vertical-align:middle;">${escapeHtml(fmtMoney(item.lineTotal))}</td>
         </tr>`;
     })
     .join('');
+
+  const itemFooterRowHtml = `
+        <tr style="background:#f8fafc;">
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#0f172a;border-right:1px solid #f1f5f9;">Total</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#64748b;text-align:center;border-right:1px solid #f1f5f9;">—</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#0f172a;text-align:center;white-space:nowrap;border-right:1px solid #f1f5f9;">${tableTotals.discountAmount > 0 ? escapeHtml(fmtMoney(tableTotals.discountAmount)) : '—'}</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#64748b;text-align:center;border-right:1px solid #f1f5f9;">—</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#0f172a;text-align:center;border-right:1px solid #f1f5f9;">${tableTotals.qty}</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#0f172a;text-align:center;white-space:nowrap;border-right:1px solid #f1f5f9;">${escapeHtml(fmtMoney(tableTotals.taxableAmount))}</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#64748b;text-align:center;border-right:1px solid #f1f5f9;">—</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#0f172a;text-align:center;white-space:nowrap;border-right:1px solid #f1f5f9;">${escapeHtml(fmtMoney(tableTotals.taxAmount))}</td>
+          <td style="padding:10px 8px;font-size:12px;font-weight:700;color:#0f172a;text-align:right;white-space:nowrap;">${escapeHtml(fmtMoney(tableTotals.lineTotal))}</td>
+        </tr>`;
 
   const discountRowHtml =
     (params.discountAmount ?? 0) > 0
@@ -180,7 +258,7 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
     <meta name="viewport" content="width=device-width,initial-scale=1" />
   </head>
   <body style="margin:0;padding:24px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
       <tr>
         <td style="background:linear-gradient(135deg,#1d4ed8 0%,#2563eb 100%);padding:24px 28px;color:#ffffff;">
           <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.9;">NIDO Technologies</div>
@@ -214,15 +292,20 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
           <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;border-collapse:collapse;margin-bottom:20px;">
             <thead>
               <tr style="background:#f8fafc;">
-                <th style="padding:10px 12px;text-align:left;font-size:11px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;">Product</th>
-                <th style="padding:10px 12px;text-align:center;font-size:11px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;">Qty</th>
-                <th style="padding:10px 12px;text-align:right;font-size:11px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;">Unit Price</th>
-                <th style="padding:10px 12px;text-align:right;font-size:11px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;">GST</th>
-                <th style="padding:10px 12px;text-align:right;font-size:11px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;">Total</th>
+                <th style="padding:10px 8px;text-align:left;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Item</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Base Unit<br/>Price</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Discount</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Unit Price<br/>(Excl. Tax)</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Qty</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Taxable<br/>Amount</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Tax<br/>Rate</th>
+                <th style="padding:10px 8px;text-align:center;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;">Tax<br/>Amount</th>
+                <th style="padding:10px 8px;text-align:right;font-size:10px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #e2e8f0;">Total<br/>Amount</th>
               </tr>
             </thead>
             <tbody>
               ${itemRowsHtml}
+              ${itemFooterRowHtml}
             </tbody>
           </table>
 

@@ -202,4 +202,57 @@ describe('Order Confirmation Email Reliability & Diagnostics', () => {
       }),
     ).toBe('portal.buyer@gamma.com');
   });
+
+  it('H. renders 9-column Order Items table with totals row and preserves summary breakdown', () => {
+    const { htmlBody } = buildOrderConfirmationEmail(
+      makeOrderParams({
+        items: [
+          {
+            name: 'Apple iPhone 18 Pro Glacier 256GB',
+            quantity: 3,
+            baseUnitPrice: 35400,
+            discountPct: 1,
+            discountAmount: 1062,
+            unitPriceExclTax: 35046,
+            taxableAmount: 105138,
+            taxRate: 18,
+            taxAmount: 18924.84,
+            lineTotal: 124062.84,
+          },
+          {
+            name: 'Kobra Box File Heavy Duty Lever Arch File',
+            quantity: 5,
+            baseUnitPrice: 560,
+            discountPct: 1,
+            discountAmount: 28,
+            unitPriceExclTax: 554.4,
+            taxableAmount: 2772,
+            taxRate: 12,
+            taxAmount: 332.64,
+            lineTotal: 3104.64,
+          },
+        ],
+        subtotal: 107910,
+        discountAmount: 1090,
+        totalGst: 19257.48,
+        shippingFee: 400,
+        platformFee: 100,
+        totalAmount: 127667.48,
+      }),
+    );
+
+    expect(htmlBody).toContain('Base Unit<br/>Price');
+    expect(htmlBody).toContain('Discount');
+    expect(htmlBody).toContain('Unit Price<br/>(Excl. Tax)');
+    expect(htmlBody).toContain('Taxable<br/>Amount');
+    expect(htmlBody).toContain('Tax<br/>Rate');
+    expect(htmlBody).toContain('Tax<br/>Amount');
+    expect(htmlBody).toContain('Total<br/>Amount');
+    expect(htmlBody).toContain('1%');
+    expect(htmlBody).toContain('Subtotal (Excl. Tax)');
+    expect(htmlBody).toContain('Total GST');
+    expect(htmlBody).toContain('Shipping &amp; Delivery');
+    expect(htmlBody).toContain('Platform Fee');
+    expect(htmlBody).toContain('Grand Total');
+  });
 });
