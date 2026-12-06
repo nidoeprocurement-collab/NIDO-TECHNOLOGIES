@@ -8,6 +8,8 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import { getRoles, getUsers } from "@/lib/nidoUsersStore";
+import { loadNidoRolesAndPermissionsFromSupabase } from "@/lib/nidoRolesApi";
+import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import {
   actOnApprovalRequest, deleteApprovalWorkflow, duplicateApprovalWorkflow,
   getApprovalRequest, getApprovalWorkflowHistory, loadApprovalBootstrap, saveApprovalWorkflow, setApprovalWorkflowStatus,
@@ -155,7 +157,7 @@ export function ApprovalWorkflowBuilder({
              <label className="text-sm">Minimum Approvers<input type="number" min={1} value={level.minimumApprovers || 1} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, minimumApprovers: Math.max(1, Number(e.target.value)) } : l))} className="mt-1 w-full rounded-md border bg-background px-2 py-2" /></label>
              <label className="text-sm">Approval Mode<select value={level.approvalMode} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, approvalMode: e.target.value } : l))} className="mt-1 w-full rounded-md border bg-background px-2 py-2">{APPROVAL_MODES.map(v => <option key={v}>{v}</option>)}</select></label>
              <label className="text-sm">SLA (hours)<input type="number" min={1} value={level.slaHours} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, slaHours: Number(e.target.value) } : l))} className="mt-1 w-full rounded-md border bg-background px-2 py-2" /></label>
-           </div><div className="mt-3 flex flex-wrap items-center gap-2 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={level.escalationEnabled} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, escalationEnabled: e.target.checked } : l))} /> Enable escalation after</label><input type="number" min={1} value={level.escalationAfterHours || 24} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, escalationAfterHours: Number(e.target.value) } : l))} className="w-20 rounded-md border bg-background px-2 py-1" /><span>hours</span>{level.escalationEnabled && <><span className="text-muted-foreground">to</span><select value={level.escalationApprover || ""} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, escalationApprover: e.target.value } : l))} className="rounded-md border bg-background px-2 py-1"><option value="">Select escalation approver</option>{getRoles().filter(r => r.status === "Active").map(r => <option key={r.id} value={r.name}>{r.name}</option>)}</select></>}</div></div>)}</div>
+           </div><div className="mt-3 flex flex-wrap items-center gap-2 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={level.escalationEnabled} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, escalationEnabled: e.target.checked } : l))} /> Enable escalation after</label><input type="number" min={1} value={level.escalationAfterHours || 24} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, escalationAfterHours: Number(e.target.value) } : l))} className="w-20 rounded-md border bg-background px-2 py-1" /><span>hours</span>{level.escalationEnabled && <><span className="text-muted-foreground">to</span><select value={level.escalationApprover || ""} onChange={e => update("levels", form.levels.map((l: any, i: number) => i === index ? { ...l, escalationApprover: e.target.value } : l))} className="rounded-md border bg-background px-2 py-1"><option value="">Select escalation approver</option>{availableRoles.map(role => <option key={role} value={role}>{role}</option>)}</select></>}</div></div>)}</div>
         </section>
         {error && <p className="rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       </div>
@@ -202,9 +204,34 @@ export default function ApprovalWorkflowsPage() {
   const [selectedWorkflow, setSelectedWorkflow] = useState<ApprovalWorkflow | null>(null);
   const [historyWorkflow, setHistoryWorkflow] = useState<ApprovalWorkflow | null>(null);
   const [history, setHistory] = useState<any[]>([]);
+  const [approverRoles, setApproverRoles] = useState<string[]>(() =>
+    getRoles().filter((r) => r.status === "Active").map((r) => r.name)
+  );
+  const [approverUsers, setApproverUsers] = useState<Array<{ id: string; name: string; role?: string; status?: string }>>(() =>
+    ACTIVE_USERS()
+  );
   const refresh = async () => {
     setLoading(true); setError("");
-    try { const data = await loadApprovalBootstrap(); setWorkflows(data.workflows); setRequests(data.requests); setStats(data.stats || {}); }
+    try {
+      const [data, rolesResult, usersResult] = await Promise.all([
+        loadApprovalBootstrap(),
+        loadNidoRolesAndPermissionsFromSupabase().catch(() => null),
+        loadNidoUsersFromSupabase().catch(() => null),
+      ]);
+      setWorkflows(data.workflows); setRequests(data.requests); setStats(data.stats || {});
+      if (rolesResult?.roles?.length) {
+        const activeRoles = rolesResult.roles.filter((r) => r.status === "Active").map((r) => r.name);
+        if (activeRoles.length) setApproverRoles(activeRoles);
+      }
+      if (usersResult?.length) {
+        setApproverUsers(usersResult.filter((u) => u.status === "Active").map((u) => ({
+          id: u.id,
+          name: u.name,
+          role: u.role,
+          status: u.status,
+        })));
+      }
+    }
     catch (e: any) { setError(e.message); } finally { setLoading(false); }
   };
   useEffect(() => { refresh(); }, []);
@@ -245,7 +272,7 @@ export default function ApprovalWorkflowsPage() {
      {(tab === "Approval Requests" || tab === "Pending Approvals") && <>{tab === "Pending Approvals" && <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{pendingCards.map(([label, value, Icon]) => <div key={label} className="rounded-xl border bg-card p-4"><div className="flex items-center justify-between"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p><Icon size={17} className="text-primary" /></div><p className="mt-2 text-2xl font-bold">{value}</p></div>)}</div>}<div className="overflow-x-auto rounded-xl border"><table className="w-full min-w-[1060px] text-sm"><thead className="bg-muted/40 text-left text-xs uppercase text-muted-foreground"><tr>{["Request ID", "Workflow", "Module", "Reference", "Requested By", "Current Approver", "Level", "Amount", "Status", "Created", "Due Date", "Actions"].map(h => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead><tbody>{shownRequests.filter(r => tab === "Approval Requests" || ["Pending", "In Progress", "Escalated"].includes(r.status)).map(r => <tr key={r.id} className="border-t"><td className="px-4 py-3 font-medium">{r.id}</td><td className="px-4 py-3">{r.workflow}</td><td className="px-4 py-3">{r.module}</td><td className="px-4 py-3">{r.reference || "—"}</td><td className="px-4 py-3">{r.requestedByName}</td><td className="px-4 py-3">{r.currentApprover}</td><td className="px-4 py-3">{r.currentLevel}</td><td className="px-4 py-3">{money(r.amount)}</td><td className="px-4 py-3"><Pill>{r.status}</Pill></td><td className="px-4 py-3 text-muted-foreground">{date(r.createdAt)}</td><td className={`px-4 py-3 ${r.dueAt && new Date(r.dueAt).getTime() < Date.now() ? "font-medium text-red-600" : "text-muted-foreground"}`}>{date(r.dueAt)}</td><td className="px-4 py-3"><Button onClick={() => getApprovalRequest(r.id).then(setSelectedRequest).catch(() => setSelectedRequest(r))}>Review</Button></td></tr>)}</tbody></table>{shownRequests.filter(r => tab === "Approval Requests" || ["Pending", "In Progress", "Escalated"].includes(r.status)).length === 0 && <div className="p-10 text-center text-sm text-muted-foreground">No approval requests found.</div>}</div></>}
      {tab === "History" && <div className="space-y-3">{historyWorkflow && <div className="rounded-xl border bg-muted/20 p-4"><p className="text-xs uppercase tracking-wide text-muted-foreground">Selected workflow</p><p className="mt-1 font-semibold">{historyWorkflow.name}</p><p className="text-sm text-muted-foreground">{historyWorkflow.module} · Current version v{historyWorkflow.currentVersion}</p></div>}{history.length ? history.map((h, index) => <div key={h.version} className="rounded-lg border p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-medium">Version {h.version}</p><p className="text-sm text-muted-foreground">Changed by {h.changed_by} · {date(h.date)}</p></div><Pill>{h.status}</Pill></div><div className="mt-3 flex flex-wrap gap-2">{changeSummary(h.snapshot, history[index + 1]?.snapshot).map(change => <span key={change} className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">{change}</span>)}</div></div>) : <div className="rounded-xl border p-10 text-center text-sm text-muted-foreground">Select a workflow’s history action to view versions.</div>}</div>}
     {tab === "Settings" && <div className="rounded-xl border p-6"><div className="flex items-start gap-3"><Settings2 className="mt-1 text-primary" /><div><h2 className="font-semibold">Central approval settings</h2><p className="mt-1 text-sm text-muted-foreground">Workflow configuration is centralized here. Modules should submit matching transactions to the approval engine and display the resulting request status.</p><p className="mt-3 text-sm text-muted-foreground">Active workflows execute only when their module, trigger, and conditions match. Existing requests retain their workflow version.</p></div></div></div>}
-     {builder && <ApprovalWorkflowBuilder initial={builder} editingId={editingId} actor={actor.name} onClose={() => setBuilder(null)} onSaved={refresh} />}
+     {builder && <ApprovalWorkflowBuilder initial={builder} editingId={editingId} actor={actor.name} approverRoles={approverRoles} approverUsers={approverUsers} onClose={() => setBuilder(null)} onSaved={refresh} />}
      {selectedWorkflow && <WorkflowDetailsDialog workflow={selectedWorkflow} onClose={() => setSelectedWorkflow(null)} />}
     {selectedRequest && <RequestDialog request={selectedRequest} actor={actor} onClose={() => setSelectedRequest(null)} onChanged={refresh} />}
   </div>;

@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ArrowLeft, Truck, Users, ClipboardList, Wrench, CheckSquare, AlertTriangle, CalendarDays, LayoutDashboard, FileBarChart, Gauge } from "lucide-react";
 import { Link } from "react-router-dom";
+import { hydrateSlaEngineFromSupabase } from "@/lib/slaEngine";
 import VendorSLATab       from "@/components/configuration/sla/VendorSLATab";
 import ClientSLATab       from "@/components/configuration/sla/ClientSLATab";
 import ProcurementSLATab  from "@/components/configuration/sla/ProcurementSLATab";
@@ -25,6 +27,10 @@ const TABS = [
 ];
 
 export default function SLASettingsPage() {
+  useEffect(() => {
+    void hydrateSlaEngineFromSupabase().catch(() => undefined);
+  }, []);
+
   return (
     <div className="min-h-screen bg-white">
       <div className="w-full px-2 sm:px-4 md:px-6 py-4 md:py-6">

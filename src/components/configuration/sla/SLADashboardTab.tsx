@@ -1,6 +1,8 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle, AlertTriangle, XCircle, Clock, TrendingUp, Layers, Wrench, ClipboardList, Users, Truck } from "lucide-react";
 import { getVendorSLA, getClientSLA, getProcurementSLA, getServiceSLA, getApprovalSLA, getEscalationRules } from "@/lib/slaEngine";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { fetchSlaAlertsFromSupabase, type DbSlaAlertRow } from "@/lib/stage6bModulesApi";
 
 function KPICard({ label, value, sub, color, Icon }: { label: string; value: string | number; sub: string; color: string; Icon: React.ElementType }) {
   const colors: Record<string, string> = {
@@ -43,6 +45,46 @@ function SLABar({ label, pct, color }: { label: string; pct: number; color: stri
 }
 
 export default function SLADashboardTab() {
+  const [slaVersion, setSlaVersion] = useState(0);
+  const [alerts, setAlerts] = useState<DbSlaAlertRow[]>([]);
+  const [alertsLoading, setAlertsLoading] = useState(true);
+
+  useEffect(() => {
+    const onUpdated = () => setSlaVersion((v) => v + 1);
+    window.addEventListener("slaEngineUpdated", onUpdated);
+    return () => window.removeEventListener("slaEngineUpdated", onUpdated);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const hasSession = await hasAuthenticatedSupabaseSession();
+        if (!hasSession) {
+          if (active) setAlertsLoading(false);
+          return;
+        }
+        const rows = await fetchSlaAlertsFromSupabase();
+        if (active) setAlerts(rows);
+      } catch {
+        // Fallback silently to empty live alerts if backend is unreachable
+      } finally {
+        if (active) setAlertsLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const alertSummary = useMemo(() => {
+    const total = alerts.length;
+    const open = alerts.filter((a) => a.status === "open" || a.status === "acknowledged" || a.status === "escalated").length;
+    const critical = alerts.filter((a) => (a.severity === "critical" || a.severity === "high") && a.status !== "resolved").length;
+    const resolved = alerts.filter((a) => a.status === "resolved").length;
+    return { total, open, critical, resolved };
+  }, [alerts]);
+
   const stats = useMemo(() => {
     const vendor   = getVendorSLA();
     const clients  = getClientSLA();
@@ -61,7 +103,7 @@ export default function SLADashboardTab() {
     const totalActive = activeVendor + activeClients + activeProc + activeServices + activeApprovals + activeEscl;
 
     return { vendor, clients, proc, services, approvals, escalations, activeVendor, activeClients, activeProc, activeServices, activeApprovals, activeEscl, totalActive };
-  }, []);
+  }, [slaVersion]);
 
   return (
     <div className="space-y-6">
@@ -167,6 +209,36 @@ export default function SLADashboardTab() {
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Live SLA Alerts Summary */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+        <div className="flex items-center justify-between mb-3">
+          <h4 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+            <AlertTriangle size={14} className="text-amber-600" /> Live SLA Alerts
+          </h4>
+          <span className="text-[11px] text-gray-500">
+            {alertsLoading ? "Syncing live alerts..." : "Synced from Supabase"}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="rounded-lg border border-gray-100 bg-slate-50 p-3">
+            <p className="text-[11px] font-medium text-gray-500">Total Alerts</p>
+            <p className="text-lg font-bold text-gray-900 mt-0.5">{alertsLoading ? "—" : alertSummary.total}</p>
+          </div>
+          <div className="rounded-lg border border-amber-100 bg-amber-50/50 p-3">
+            <p className="text-[11px] font-medium text-amber-700">Open / Escalated</p>
+            <p className="text-lg font-bold text-amber-700 mt-0.5">{alertsLoading ? "—" : alertSummary.open}</p>
+          </div>
+          <div className="rounded-lg border border-red-100 bg-red-50/50 p-3">
+            <p className="text-[11px] font-medium text-red-700">Critical / High</p>
+            <p className="text-lg font-bold text-red-700 mt-0.5">{alertsLoading ? "—" : alertSummary.critical}</p>
+          </div>
+          <div className="rounded-lg border border-green-100 bg-green-50/50 p-3">
+            <p className="text-[11px] font-medium text-green-700">Resolved</p>
+            <p className="text-lg font-bold text-green-700 mt-0.5">{alertsLoading ? "—" : alertSummary.resolved}</p>
+          </div>
         </div>
       </div>
     </div>
