@@ -200,7 +200,7 @@ export function GrnInspectionModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="left-0 top-0 translate-x-0 translate-y-0 w-screen h-screen max-w-none max-h-none rounded-none sm:rounded-none border-0 p-6 sm:p-8 flex flex-col justify-between overflow-y-auto">
-        <div className="w-full max-w-7xl mx-auto space-y-5">
+        <div className="w-full space-y-5">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ClipboardCheck className="w-5 h-5 text-blue-600" />
@@ -372,7 +372,7 @@ export function GrnInspectionModal({
 
         </div>
 
-        <DialogFooter className="w-full max-w-7xl mx-auto pt-4 border-t">
+        <DialogFooter className="w-full pt-4 border-t">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>

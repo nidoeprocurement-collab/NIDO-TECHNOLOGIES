@@ -2111,11 +2111,13 @@ export default function VendorOrderDetailPage() {
           poNumber={initialData.poNumber}
           vendorName={initialData.vendorName}
           receivedBy="Warehouse Team"
-          lines={items.map((it) => ({
-            subOrderId: it.subOrderId || it.id,
-            itemName: it.name,
-            orderedQty: Math.max(1, Number(it.qty) || 1),
-          }))}
+          lines={items
+            .filter((it) => String(it.status || "").toLowerCase() !== "cancelled")
+            .map((it) => ({
+              subOrderId: it.subOrderId || it.id,
+              itemName: it.name,
+              orderedQty: Math.max(1, Number(it.qty) || 1),
+            }))}
           onSuccess={(grn) => {
             if (grn.status === "Received") {
               setOrderStatus("Delivered");
