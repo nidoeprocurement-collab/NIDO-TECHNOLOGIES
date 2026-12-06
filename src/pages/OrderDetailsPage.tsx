@@ -2180,19 +2180,62 @@ function DocumentsNotesTab({
     return true;
   };
 
+  const triggerBlobOrUrlDownload = (sourceUrl: string, fileName: string) => {
+    const link = document.createElement("a");
+    let objectUrl: string | null = null;
+    if (sourceUrl.startsWith("data:")) {
+      try {
+        const commaIdx = sourceUrl.indexOf(",");
+        const header = sourceUrl.slice(0, commaIdx);
+        const mimeMatch = header.match(/^data:([^;]+)/i);
+        const mime = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+        const isBase64 = /;base64/i.test(header);
+        const payload = sourceUrl.slice(commaIdx + 1);
+        const bytes = isBase64
+          ? Uint8Array.from(atob(payload), (c) => c.charCodeAt(0))
+          : new TextEncoder().encode(decodeURIComponent(payload));
+        const blob = new Blob([bytes], { type: mime });
+        objectUrl = URL.createObjectURL(blob);
+        link.href = objectUrl;
+      } catch {
+        link.href = sourceUrl;
+      }
+    } else {
+      link.href = sourceUrl;
+    }
+    link.download = fileName || "document";
+    link.rel = "noopener noreferrer";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    if (objectUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl!), 1500);
+    }
+  };
+
   const downloadDocument = (doc: any): boolean => {
-    if (!doc?.dataUrl && doc?.invoiceId) {
-      const linkedInvoice = getInvoiceById(doc.invoiceId);
+    const sourceUrl = doc?.dataUrl || doc?.url || doc?.fileUrl || "";
+    if (!sourceUrl && (doc?.invoiceId || doc?.type === "Proforma Invoice" || doc?.type === "Invoice")) {
+      const baseName = String(doc?.name || "").replace(/\.pdf$/i, "");
+      const linkedInvoice =
+        (doc?.invoiceId ? getInvoiceById(doc.invoiceId) : undefined) ||
+        getInvoices().find(
+          (inv) =>
+            inv.status !== "Cancelled" &&
+            ((baseName && inv.invoiceNumber === baseName) ||
+              (inv.originatingOrderId === orderId &&
+                (doc?.type === "Proforma Invoice" ? inv.status === "Proforma Invoice" : true))),
+        );
       if (linkedInvoice) {
         void downloadInvoicePdf(linkedInvoice).then(() => {
           onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
         }).catch(() => {
-          setDocFeedback({ type: "error", message: "The proforma invoice PDF could not be generated. Please try again." });
+          setDocFeedback({ type: "error", message: "The invoice PDF could not be generated. Please try again." });
         });
         return true;
       }
     }
-    if (!doc?.dataUrl && (doc?.poNumber || doc?.type === "Purchase Order")) {
+    if (!sourceUrl && (doc?.poNumber || doc?.type === "Purchase Order")) {
       const poKey = doc.poNumber || String(doc.name || "").replace(/\.pdf$/i, "");
       const linkedPO = poKey ? getPOByNumber(poKey) : undefined;
       if (linkedPO) {
@@ -2204,16 +2247,11 @@ function DocumentsNotesTab({
         return true;
       }
     }
-    if (!doc?.dataUrl) {
+    if (!sourceUrl) {
       setDocFeedback({ type: "error", message: "This document is not available for download." });
       return false;
     }
-    const link = document.createElement("a");
-    link.href = doc.dataUrl;
-    link.download = doc.name || "document";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    triggerBlobOrUrlDownload(sourceUrl, doc.name || "document");
     onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
     return true;
   };
@@ -2329,7 +2367,16 @@ function DocumentsNotesTab({
                   <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 10 }}>
                     <DocTypeIcon ext={doc.ext} />
                     <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                      <a href="#" onClick={e => e.preventDefault()} style={{ color: "#2563eb", textDecoration: "none", fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>{doc.name}</a>
+                      <a
+                        href="#"
+                        onClick={e => {
+                          e.preventDefault();
+                          handleDownloadDocument(doc);
+                        }}
+                        style={{ color: "#2563eb", textDecoration: "none", fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere", cursor: "pointer" }}
+                      >
+                        {doc.name}
+                      </a>
                       <div style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 1 }}>{doc.size}</div>
                     </div>
                   </div>
@@ -2343,7 +2390,16 @@ function DocumentsNotesTab({
                   {isClientPortalUser ? (
                     <button onClick={() => handleDownloadDocument(doc)} style={{ justifySelf: "center", background: "none", border: "none", cursor: "pointer", color: "#2563eb", fontSize: 16 }} title="Download">⬇</button>
                   ) : (
-                    <div style={{ justifySelf: "center" }}>
+                    <div style={{ justifySelf: "center", display: "flex", alignItems: "center", gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadDocument(doc)}
+                        style={{ background: "none", border: "none", cursor: "pointer", color: "#2563eb", fontSize: 15, padding: "2px 4px" }}
+                        title="Download Document"
+                        aria-label={`Download ${doc.name}`}
+                      >
+                        ⬇
+                      </button>
                       <DocRowMenu onDownload={() => handleDownloadDocument(doc)} onRemove={locked ? undefined : () => handleRemoveDocument(doc.id)} />
                     </div>
                   )}
