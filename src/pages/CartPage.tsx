@@ -823,7 +823,7 @@ export default function CartPage() {
                         // Dynamic recalculation when editing
                         const linePricing = calculateCartPricing([item]).lines[0];
                         const lineDiscountPct = linePricing?.combinedDiscountPct ?? 0;
-                        let originalUnitExcl = item.clientSellingPriceExclGst || item.priceNum;
+                        let originalUnitExcl = getCartUnitPriceExclGst(item, taxRate);
                         let calculatedUnit = linePricing?.checkoutUnitPriceExclGst ?? originalUnitExcl;
                         let formulaBreakdown: { label: string; amount: number }[] = [];
 
@@ -960,7 +960,7 @@ export default function CartPage() {
                                       {formatPrice(calculatedUnit)}
                                     </div>
                                     <div className="text-[11px] font-semibold text-emerald-600">
-                                      {lineDiscountPct}% off
+                                      {Number(lineDiscountPct.toFixed(2))}% off
                                     </div>
                                   </>
                                 ) : (

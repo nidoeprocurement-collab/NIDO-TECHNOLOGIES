@@ -67,4 +67,32 @@ describe("cart pricing discount breakdown", () => {
 
     expect(getClientCommonSettings("client-legacy").platformFee).toBe(7);
   });
+
+  it("keeps exact 1% discount percentage without floating-point drift", () => {
+    localStorage.setItem("nido_price_engine_client_settings", JSON.stringify({
+      "client-1pct": { discountPct: 1, platformFee: 10 },
+    }));
+
+    const pricing = calculateCartPricing([{
+      id: 1,
+      name: "Precision test product",
+      image: "",
+      specs: [],
+      moq: 1,
+      totalStock: 10,
+      priceNum: 1456.12,
+      quantity: 3,
+      clientId: "client-1pct",
+      category: "Hardware",
+      selectedVendorId: "vendor-1",
+      vendorPrice: 1234,
+      clientSellingPriceExclGst: 1234,
+      gstSnapshot: 18,
+      vendorAllocations: [],
+    }]);
+
+    expect(pricing.lines[0].clientDiscountPct).toBe(1);
+    expect(pricing.lines[0].combinedDiscountPct).toBe(1);
+    expect(pricing.totalDiscountPct).toBeCloseTo(1, 10);
+  });
 });

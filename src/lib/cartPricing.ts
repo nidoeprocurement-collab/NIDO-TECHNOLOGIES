@@ -84,9 +84,10 @@ export function calculateCartPricing(items: CartPricingItem[]): CartPricingSumma
       checkoutUnitPriceExclGst,
       slabDiscountPerUnitExclGst: Math.max(0, baseUnitPriceExclGst - preClientDiscountUnitPriceExclGst),
       clientDiscountPerUnitExclGst: Math.max(0, preClientDiscountUnitPriceExclGst - checkoutUnitPriceExclGst),
-      combinedDiscountPct: baseUnitPriceExclGst > 0
-        ? Math.max(0, (baseUnitPriceExclGst - checkoutUnitPriceExclGst) / baseUnitPriceExclGst * 100)
-        : 0,
+      combinedDiscountPct:
+        slabDiscountPct > 0 || clientDiscountPct > 0
+          ? Math.round((1 - (1 - slabDiscountPct / 100) * (1 - clientDiscountPct / 100)) * 10000) / 100
+          : 0,
       combinedDiscountPerUnitExclGst: Math.max(0, baseUnitPriceExclGst - checkoutUnitPriceExclGst),
     };
   });
