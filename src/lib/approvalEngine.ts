@@ -1,6 +1,7 @@
 export type ApprovalStatus = "Pending" | "In Progress" | "Approved" | "Rejected" | "Sent Back" | "Cancelled" | "Escalated";
 
 import { createDraftPOsForStoredOrder } from "./orderPurchaseOrderService";
+import { createDraftPOsForOrderInSupabase } from "./purchaseOrdersApi";
 import { appendOrderActivity } from "./orderActivityStore";
 import { supabase } from "./supabase";
 import { isSupabaseUuid } from "./nidoRolesApi";
@@ -589,9 +590,12 @@ export async function actOnApprovalRequest(id: string, payload: Record<string, u
     );
   }
   if (request.status === "Approved" && request.module === "Order") {
-    createDraftPOsForStoredOrder(request.reference);
     if (await hasAuthenticatedSupabaseSession()) {
-      void updateOrderApprovalMetaInSupabase(request.reference, "Approved", false).catch(() => {});
+      void updateOrderApprovalMetaInSupabase(request.reference, "Approved", false)
+        .then(() => createDraftPOsForOrderInSupabase(request.reference))
+        .catch(() => {});
+    } else {
+      createDraftPOsForStoredOrder(request.reference);
     }
   } else if (["Rejected", "Cancelled"].includes(request.status) && request.module === "Order") {
     if (await hasAuthenticatedSupabaseSession()) {

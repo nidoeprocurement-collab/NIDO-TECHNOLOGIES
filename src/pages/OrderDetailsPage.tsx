@@ -28,7 +28,7 @@ import {
 import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, getAllPOs, deleteDraftPO, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
-import { raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
+import { createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { convertReservedToAllocated, releaseVendorReservation, restoreAllocatedPhysicalStock } from "@/lib/vendorStore";
 import { attachPOPdfToPO, downloadDataUri, downloadPOPdf, getPODataUri } from "@/lib/generatePO";
@@ -5436,6 +5436,53 @@ export default function MyOrderPage() {
       window.removeEventListener("storage", onStorage);
     };
   }, [orderId]);
+
+  // Hydrate authoritative POs from Supabase when opening Order Details and
+  // idempotently create any missing Draft POs for active, approved orders
+  // (e.g. orders placed by Client Portal users who cannot create POs directly).
+  useEffect(() => {
+    if (!orderId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!(await hasAuthenticatedSupabaseSession())) return;
+        const loadedPOs = await loadPurchaseOrdersFromSupabase();
+        if (cancelled) return;
+        setPoRefreshKey(k => k + 1);
+
+        if (
+          !isClientPortalUser &&
+          order &&
+          order.status !== "Cancelled" &&
+          order.status !== "Draft" &&
+          !awaitingApproval &&
+          Array.isArray(order.cartItems) &&
+          order.cartItems.length > 0
+        ) {
+          const activeOrderPOs = loadedPOs.filter(
+            (po) => po.orderId === orderId && String(po.status || "").toLowerCase() !== "cancelled",
+          );
+          const coveredSubIds = new Set(
+            activeOrderPOs.flatMap((po) => (po.subOrderIds?.length ? po.subOrderIds : [po.subOrderId])),
+          );
+          const hasUncoveredVendorItem = order.cartItems.some((item, idx) => {
+            if (!item.selectedVendorId || !isSupabaseUuid(item.selectedVendorId)) return false;
+            const subId = item.subOrderId || `SO-${orderId}-${String(idx + 1).padStart(3, "0")}`;
+            return !coveredSubIds.has(subId);
+          });
+          if (hasUncoveredVendorItem) {
+            await createDraftPOsForOrderInSupabase(orderId, order.paymentTerms || "Net 30");
+            if (!cancelled) setPoRefreshKey(k => k + 1);
+          }
+        }
+      } catch (err) {
+        console.error("[OrderDetailsPage] Failed to load/sync Draft POs from Supabase:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, order?.id, order?.status, awaitingApproval, isClientPortalUser]);
 
   useEffect(() => {
     void refreshApprovalStatus();

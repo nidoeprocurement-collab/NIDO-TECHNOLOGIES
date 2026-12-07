@@ -25,6 +25,7 @@ import { getOrderRequesterOptions, ORDER_REQUESTER_KEY, normalizeOrderRequester,
 import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import { getClientForPortal, getClients } from "@/lib/clientStore";
 import { createDraftPOsForOrder } from "@/lib/orderPurchaseOrderService";
+import { createDraftPOsForOrderInSupabase } from "@/lib/purchaseOrdersApi";
 import { isDigitalOnlyProduct } from "@/lib/productTypeRules";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
 import {
@@ -519,10 +520,16 @@ export default function ReviewPage() {
       // normal non-approval checkout path is unchanged. Matching NIDO or
       // client workflows keep POs blocked until final approval.
       if (approvalRequests.length === 0) {
-        createDraftPOsForOrder(orderNumber, itemsSnapshot.map((item) => ({
-          ...item,
-          subOrderId: item.subOrderId,
-        })), paymentTermsLabel);
+        if (useSupabaseCheckout) {
+          if (!isClientPortalUser) {
+            await createDraftPOsForOrderInSupabase(orderNumber, paymentTermsLabel);
+          }
+        } else {
+          createDraftPOsForOrder(orderNumber, itemsSnapshot.map((item) => ({
+            ...item,
+            subOrderId: item.subOrderId,
+          })), paymentTermsLabel);
+        }
       }
     } catch {
       // Order is already created; do not block navigation to the confirmation page.
@@ -553,8 +560,8 @@ export default function ReviewPage() {
     });
     const formattedDeliveryAddress = selectedAddr
       ? [selectedAddr.line1, selectedAddr.line2, selectedAddr.city, selectedAddr.state, selectedAddr.zip]
-          .filter(Boolean)
-          .join(", ")
+        .filter(Boolean)
+        .join(", ")
       : "";
 
     void sendOrderConfirmationEmail({
