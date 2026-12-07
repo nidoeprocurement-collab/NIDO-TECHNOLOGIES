@@ -17,7 +17,11 @@ import {
   removeVendorProductInSupabase,
   updateVendorProductInSupabase,
 } from "@/lib/vendorProductsApi";
-import type { StoredVendor } from "@/lib/vendorDataStore";
+import {
+  getVendors,
+  resetAuthoritativeVendorsCache,
+  type StoredVendor,
+} from "@/lib/vendorDataStore";
 import type { VendorProduct } from "@/lib/vendorStore";
 
 describe("vendorsApi, vendorProductsApi & Phase 3 Wave 1.2 RLS migration", () => {
@@ -121,22 +125,36 @@ describe("vendorsApi, vendorProductsApi & Phase 3 Wave 1.2 RLS migration", () =>
 
   beforeEach(() => {
     localStorage.clear();
+    resetAuthoritativeVendorsCache();
     vi.clearAllMocks();
   });
 
-  it("loads vendors from Supabase and updates localStorage cache", async () => {
+  it("loads vendors from Supabase without writing to nido_vendors_v2 even when localStorage quota is full", async () => {
     const orderMock = vi.fn().mockResolvedValue({ data: [sampleVendorRow], error: null });
     const selectMock = vi.fn(() => ({ order: orderMock }));
     (supabase as unknown as { from: unknown }).from = vi.fn(() => ({
       select: selectMock,
     }));
 
-    const vendors = await loadVendorsFromSupabase();
-    expect(vendors).toHaveLength(1);
-    expect(vendors[0].id).toBe(vendorUuid1);
-    expect(vendors[0].vendorCode).toBe("VND-1006");
-    expect(vendors[0].name).toBe("Apex Industrial Supplies");
-    expect(vendors[0].status).toBe("Active");
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException(
+        "Failed to execute 'setItem' on 'Storage': Setting the value of 'nido_vendors_v2' exceeded the quota.",
+        "QuotaExceededError",
+      );
+    });
+
+    try {
+      const vendors = await loadVendorsFromSupabase();
+      expect(vendors).toHaveLength(1);
+      expect(vendors[0].id).toBe(vendorUuid1);
+      expect(vendors[0].vendorCode).toBe("VND-1006");
+      expect(vendors[0].name).toBe("Apex Industrial Supplies");
+      expect(vendors[0].status).toBe("Active");
+      expect(getVendors()).toHaveLength(1);
+      expect(localStorage.getItem("nido_vendors_v2")).toBeNull();
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 
   it("creates, updates, archives, and deletes vendors in Supabase", async () => {

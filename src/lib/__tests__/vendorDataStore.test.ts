@@ -5,6 +5,7 @@ import {
   deleteVendorById,
   getVendorById,
   getVendors,
+  resetAuthoritativeVendorsCache,
   restoreArchivedVendor,
   updateVendor,
   type StoredVendor,
@@ -35,6 +36,7 @@ function makeVendor(id: string, name: string, email = `${id.toLowerCase()}@examp
 describe("vendorDataStore live operations and mock purge", () => {
   beforeEach(() => {
     localStorage.clear()
+    resetAuthoritativeVendorsCache()
   })
 
   it("starts with an empty vendor list without mock demo vendors", () => {

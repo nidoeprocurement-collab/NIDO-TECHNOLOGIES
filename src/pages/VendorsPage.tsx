@@ -38,7 +38,6 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   getVendors,
-  saveVendors,
   type StoredVendor,
   type VendorStatus,
 } from "@/lib/vendorDataStore";
@@ -405,7 +404,7 @@ function ArchivedModal({
 export default function App() {
   const navigate = useNavigate();
   const { currentAuthenticatedUser } = useAuth();
-  const [rawVendors, setRawVendors] = useState<Vendor[]>(() => getVendors());
+  const [rawVendors, setRawVendors] = useState<Vendor[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<StoredPO[]>(() => getAllPOs());
   const [overviewVendor, setOverviewVendor] = useState<Vendor | null>(null);
   const [archiveConfirmVendor, setArchiveConfirmVendor] = useState<Vendor | null>(null);
@@ -417,14 +416,19 @@ export default function App() {
     setIsSyncing(true);
     setSyncError(null);
     try {
-      const { idMap } = await migrateLocalVendorsToSupabaseIfNeeded();
-      if (Object.keys(idMap).length > 0) {
-        await migrateLocalVendorProductsToSupabaseIfNeeded(idMap);
+      try {
+        const { idMap } = await migrateLocalVendorsToSupabaseIfNeeded();
+        if (Object.keys(idMap).length > 0) {
+          await migrateLocalVendorProductsToSupabaseIfNeeded(idMap);
+        }
+      } catch {
+        // Non-blocking: legacy migration must never prevent loading authoritative Supabase vendors
       }
       const loaded = await loadVendorsFromSupabase();
       setRawVendors(loaded);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load vendors from database";
+      setRawVendors([]);
       setSyncError(msg);
     } finally {
       setIsSyncing(false);
@@ -432,21 +436,16 @@ export default function App() {
   };
 
   useEffect(() => {
-    const refresh = () => {
-      setRawVendors(getVendors());
-      setPurchaseOrders(getAllPOs());
-    };
-    refresh();
+    const refreshPOs = () => setPurchaseOrders(getAllPOs());
+    const refreshFromStore = () => setRawVendors(getVendors());
     void syncFromSupabase();
-    window.addEventListener("nidoVendorsUpdated", refresh);
-    window.addEventListener("poCreated", refresh);
-    window.addEventListener("poActivityUpdated", refresh);
-    window.addEventListener("storage", refresh);
+    window.addEventListener("nidoVendorsUpdated", refreshFromStore);
+    window.addEventListener("poCreated", refreshPOs);
+    window.addEventListener("poActivityUpdated", refreshPOs);
     return () => {
-      window.removeEventListener("nidoVendorsUpdated", refresh);
-      window.removeEventListener("poCreated", refresh);
-      window.removeEventListener("poActivityUpdated", refresh);
-      window.removeEventListener("storage", refresh);
+      window.removeEventListener("nidoVendorsUpdated", refreshFromStore);
+      window.removeEventListener("poCreated", refreshPOs);
+      window.removeEventListener("poActivityUpdated", refreshPOs);
     };
   }, []);
 
@@ -516,8 +515,8 @@ export default function App() {
     const target = archiveConfirmVendor;
     const auditFields = getVendorUpdateAuditFields(currentAuthenticatedUser);
     try {
-      await archiveVendorInSupabase(target.id, true, auditFields);
-      setRawVendors(getVendors());
+      const updated = await archiveVendorInSupabase(target.id, true, auditFields);
+      setRawVendors(prev => prev.map(v => (v.id === updated.id ? updated : v)));
       toast.success(`"${target.name}" moved to Archived Vendors.`);
       setArchiveConfirmVendor(null);
     } catch (err) {
@@ -527,8 +526,8 @@ export default function App() {
   const handleRestoreVendor = async (vendor: Vendor) => {
     const auditFields = getVendorUpdateAuditFields(currentAuthenticatedUser);
     try {
-      await archiveVendorInSupabase(vendor.id, false, auditFields);
-      setRawVendors(getVendors());
+      const updated = await archiveVendorInSupabase(vendor.id, false, auditFields);
+      setRawVendors(prev => prev.map(v => (v.id === updated.id ? updated : v)));
       toast.success(`"${vendor.name}" restored to Active Vendors.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to restore vendor");
@@ -537,7 +536,7 @@ export default function App() {
   const handleDeleteArchivedVendor = async (vendor: Vendor) => {
     try {
       await deleteVendorInSupabase(vendor.id);
-      setRawVendors(getVendors());
+      setRawVendors(prev => prev.filter(v => v.id !== vendor.id));
       toast.success(`"${vendor.name}" permanently deleted.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete vendor");
@@ -546,8 +545,8 @@ export default function App() {
   const setVendorStatus = async (id: string, status: VendorStatus) => {
     const auditFields = getVendorUpdateAuditFields(currentAuthenticatedUser);
     try {
-      await updateVendorInSupabase(id, { ...auditFields, status });
-      setRawVendors(getVendors());
+      const updated = await updateVendorInSupabase(id, { ...auditFields, status });
+      setRawVendors(prev => prev.map(v => (v.id === updated.id ? updated : v)));
       toast.success(`Vendor status updated to ${status}.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update vendor status");

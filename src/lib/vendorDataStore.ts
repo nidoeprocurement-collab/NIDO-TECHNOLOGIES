@@ -1,5 +1,10 @@
 const STORE_KEY = 'nido_vendors_v2';
 
+// Authoritative in-memory vendor store populated from Supabase.
+// Full vendor datasets must never depend on localStorage (avoids QuotaExceededError).
+let inMemoryVendors: StoredVendor[] = [];
+let hydratedFromSupabase = false;
+
 export type VendorStatus = "Active" | "Inactive" | "On Hold" | "Pending";
 
 export interface StoredVendor {
@@ -87,16 +92,32 @@ export function isLegacyDemoVendor(vendor: Partial<StoredVendor> | null | undefi
   );
 }
 
+export function replaceVendorsFromSupabase(vendors: StoredVendor[]): void {
+  const liveVendors = vendors
+    .filter(vendor => !isLegacyDemoVendor(vendor))
+    .map(vendor => ({ ...vendor }));
+  inMemoryVendors = liveVendors;
+  hydratedFromSupabase = true;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('nidoVendorsUpdated'));
+  }
+}
+
+export function resetAuthoritativeVendorsCache(): void {
+  inMemoryVendors = [];
+  hydratedFromSupabase = false;
+}
+
 export function getVendors(): StoredVendor[] {
+  if (hydratedFromSupabase || inMemoryVendors.length > 0) {
+    return inMemoryVendors.map(vendor => ({ ...vendor }));
+  }
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     const liveVendors = (parsed as StoredVendor[]).filter(vendor => !isLegacyDemoVendor(vendor));
-    if (liveVendors.length !== parsed.length) {
-      localStorage.setItem(STORE_KEY, JSON.stringify(liveVendors));
-    }
     return liveVendors.map(vendor => ({ ...vendor }));
   } catch {
     return [];
@@ -110,9 +131,13 @@ export function getVendorById(id: string): StoredVendor | undefined {
 }
 
 export function saveVendors(vendors: StoredVendor[]): void {
-  const liveVendors = vendors.filter(vendor => !isLegacyDemoVendor(vendor));
-  localStorage.setItem(STORE_KEY, JSON.stringify(liveVendors));
-  window.dispatchEvent(new Event('nidoVendorsUpdated'));
+  const liveVendors = vendors
+    .filter(vendor => !isLegacyDemoVendor(vendor))
+    .map(vendor => ({ ...vendor }));
+  inMemoryVendors = liveVendors;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('nidoVendorsUpdated'));
+  }
 }
 
 export function updateVendor(id: string, updates: Partial<StoredVendor>): void {
@@ -175,6 +200,17 @@ export function deleteVendorById(id: string): boolean {
   const vendors = getVendors();
   const next = vendors.filter(v => v.id !== id);
   if (next.length === vendors.length) return false;
-  saveVendors(next);
+  inMemoryVendors = next;
+  hydratedFromSupabase = next.length > 0 ? hydratedFromSupabase : false;
+  try {
+    if (next.length === 0 && typeof localStorage !== 'undefined') {
+      localStorage.removeItem(STORE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('nidoVendorsUpdated'));
+  }
   return true;
 }

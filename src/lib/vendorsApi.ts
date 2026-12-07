@@ -1,9 +1,11 @@
 import { supabase } from '@/lib/supabase';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import {
+  addVendor,
+  deleteVendorById,
   getVendors,
   isLegacyDemoVendor,
-  saveVendors,
+  replaceVendorsFromSupabase,
   type StoredVendor,
   type VendorStatus,
 } from '@/lib/vendorDataStore';
@@ -294,7 +296,7 @@ export async function loadVendorsFromSupabase(): Promise<StoredVendor[]> {
   const mapped = (Array.isArray(data) ? (data as DbVendorRow[]) : []).map(
     mapDbVendorRowToStoredVendor,
   );
-  saveVendors(mapped);
+  replaceVendorsFromSupabase(mapped);
   return mapped;
 }
 
@@ -343,7 +345,9 @@ export async function createVendorInSupabase(
     throw new Error(error.message || 'Unable to create vendor in Supabase.');
   }
 
-  return mapDbVendorRowToStoredVendor(data as DbVendorRow);
+  const created = mapDbVendorRowToStoredVendor(data as DbVendorRow);
+  addVendor(created);
+  return created;
 }
 
 export async function updateVendorInSupabase(
@@ -370,7 +374,9 @@ export async function updateVendorInSupabase(
     throw new Error(error.message || 'Unable to update vendor in Supabase.');
   }
 
-  return mapDbVendorRowToStoredVendor(data as DbVendorRow);
+  const updated = mapDbVendorRowToStoredVendor(data as DbVendorRow);
+  addVendor(updated);
+  return updated;
 }
 
 export async function archiveVendorInSupabase(
@@ -397,6 +403,7 @@ export async function deleteVendorInSupabase(vendorId: string): Promise<void> {
     }
     throw new Error(error.message || 'Unable to delete vendor from Supabase.');
   }
+  deleteVendorById(vendorId);
 }
 
 export async function migrateLocalVendorsToSupabaseIfNeeded(): Promise<{
@@ -415,7 +422,7 @@ export async function migrateLocalVendorsToSupabaseIfNeeded(): Promise<{
 
   const localVendors = getVendors().filter((v) => !isSupabaseUuid(v.id));
   if (localVendors.length === 0) {
-    localStorage.setItem(LOCAL_VENDORS_MIGRATED_KEY, 'done');
+    try { localStorage.setItem(LOCAL_VENDORS_MIGRATED_KEY, 'done'); } catch { /* ignore quota */ }
     return { migrated: 0, skipped: 0, invalid: 0, idMap };
   }
 
@@ -451,7 +458,7 @@ export async function migrateLocalVendorsToSupabaseIfNeeded(): Promise<{
     }
   }
 
-  localStorage.setItem(LOCAL_VENDORS_MIGRATED_KEY, 'done');
+  try { localStorage.setItem(LOCAL_VENDORS_MIGRATED_KEY, 'done'); } catch { /* ignore quota */ }
   return { migrated, skipped, invalid, idMap };
 }
 
