@@ -165,4 +165,77 @@ describe("ClientCatalogPage & ShopPage Supabase integration", () => {
       expect(screen.getByText("Enterprise Laptop Pro")).toBeTruthy();
     });
   });
+
+  it("places Physical/Hybrid products in Physical tab and Digital products in Digital tab even with misleading keywords in names", async () => {
+    const entries: clientCatalogApi.HydratedClientCatalogEntry[] = [
+      {
+        ...sampleEntry,
+        productCode: "MPC-2026-001517",
+        name: "FortiGate 100F Firewall + 1Y UTM Subscription",
+        category: "Network & Security",
+        productType: "Hybrid Product",
+        physicalType: "Hybrid Product",
+      },
+      {
+        ...sampleEntry,
+        productCode: "MPC-2026-001514",
+        name: "Microsoft 365 Business Standard",
+        category: "Software & Licenses",
+        productType: "Digital",
+        physicalType: "Digital License",
+      },
+    ];
+    vi.spyOn(masterCatalogueApi, "loadMasterCatalogueFromSupabase").mockResolvedValue([]);
+    vi.spyOn(vendorsApi, "loadVendorsFromSupabase").mockResolvedValue([]);
+    vi.spyOn(vendorProductsApi, "loadVendorProductsFromSupabase").mockResolvedValue([]);
+    vi.spyOn(clientPriceEngineApi, "loadClientPricingSettingsFromSupabase").mockResolvedValue({
+      settings: {
+        perUnitCharges: [],
+        overheadPct: 0,
+        profitPct: 0,
+        discountPct: 0,
+        shippingDeliveryFee: 0,
+        platformFee: 0,
+        roundOff: "none",
+      },
+      profitSettings: {
+        minProfitPct: 0,
+        minProfitAmount: 0,
+        maxDiscountAllowed: 0,
+        enableManualOverride: false,
+        enableMarketPriceValidation: false,
+        enableSmartPricing: false,
+      },
+      slabs: [],
+      globalCategoryRules: [],
+      productProfitRules: [],
+      retailMarketPrices: {},
+    });
+    vi.spyOn(clientCatalogApi, "loadClientCatalogFromSupabase").mockImplementation(async (cid) => {
+      saveClientCatalog(cid, entries);
+      return entries;
+    });
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <CartProvider>
+            <ShopPage />
+          </CartProvider>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("FortiGate 100F Firewall + 1Y UTM Subscription")).toBeTruthy();
+    });
+    expect(screen.queryByText("Microsoft 365 Business Standard")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Digital Products/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Microsoft 365 Business Standard")).toBeTruthy();
+    });
+    expect(screen.queryByText("FortiGate 100F Firewall + 1Y UTM Subscription")).toBeNull();
+  });
 });

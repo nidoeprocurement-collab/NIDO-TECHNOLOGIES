@@ -125,20 +125,27 @@ export function mapDbClientCatalogueRow(row: DbClientCatalogueRow): HydratedClie
     category:
       (joined as JoinedMasterProduct | undefined)?.category ||
       (master && 'category' in master ? master.category : '') ||
+      (typeof meta.category === 'string' && meta.category ? meta.category : '') ||
       'Uncategorized',
     subcategory:
       (joined as JoinedMasterProduct | undefined)?.subcategory ||
       (master && 'subcategory' in master ? master.subcategory : undefined) ||
-      undefined,
+      (typeof meta.subcategory === 'string' && meta.subcategory ? meta.subcategory : undefined),
     brand:
       (joined as JoinedMasterProduct | undefined)?.brand ||
       (master && 'brand' in master ? master.brand : undefined) ||
-      undefined,
+      (typeof meta.brand === 'string' && meta.brand ? meta.brand : undefined),
     tags: Array.isArray((joined as JoinedMasterProduct | undefined)?.tags)
       ? (joined as JoinedMasterProduct).tags ?? []
       : undefined,
-    productType: (joined as JoinedMasterProduct | undefined)?.product_type || undefined,
-    physicalType: (joined as JoinedMasterProduct | undefined)?.physical_type || undefined,
+    productType:
+      (joined as JoinedMasterProduct | undefined)?.product_type ||
+      (master && 'productType' in master ? master.productType : undefined) ||
+      (typeof meta.productType === 'string' && meta.productType ? meta.productType : undefined),
+    physicalType:
+      (joined as JoinedMasterProduct | undefined)?.physical_type ||
+      (master && 'physicalType' in master ? master.physicalType : undefined) ||
+      (typeof meta.physicalType === 'string' && meta.physicalType ? meta.physicalType : undefined),
     roles: Array.isArray(row.allowed_roles) ? row.allowed_roles : [],
     preferredVendorIds:
       Array.isArray(row.assigned_vendor_ids) && row.assigned_vendor_ids.length > 0
@@ -273,6 +280,11 @@ export async function assignClientCatalogItemsInSupabase(
         availability: entry.availability || 'In Stock',
         img: entry.img || '',
         leadTime: entry.leadTime || '',
+        ...(entry.productType ? { productType: entry.productType } : {}),
+        ...(entry.physicalType ? { physicalType: entry.physicalType } : {}),
+        ...(entry.category ? { category: entry.category } : {}),
+        ...(entry.subcategory ? { subcategory: entry.subcategory } : {}),
+        ...(entry.brand ? { brand: entry.brand } : {}),
         ...(Array.isArray(entry.preferredVendorIds) && entry.preferredVendorIds.length > 0
           ? { preferredVendorIds: entry.preferredVendorIds }
           : {}),

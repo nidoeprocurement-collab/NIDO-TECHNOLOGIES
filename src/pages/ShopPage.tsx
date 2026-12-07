@@ -153,18 +153,35 @@ const SHOP_TABS: { id: ShopTab; label: string; icon: typeof Package }[] = [
   { id: "hybrid", label: "Hybrid Products", icon: Layers3 },
 ];
 
-function getShopProductKind(product: Pick<Product, "productType" | "physicalType" | "category" | "name">): Exclude<ShopTab, "all"> {
-  const value = `${product.productType || ""} ${product.physicalType || ""} ${product.category || ""} ${product.name || ""}`.toLowerCase();
+function classifyShopTypeText(raw: string): Exclude<ShopTab, "all"> | null {
+  const value = raw.trim().toLowerCase();
+  if (!value) return null;
   if (value.includes("hybrid")) return "hybrid";
+  if (value === "physical" || value === "physical product") return "physical";
   if (value.includes("subscription") || value.includes("saas")) return "subscription";
   if (value.includes("cloud")) return "cloud";
   if (
     value.includes("digital") ||
     value.includes("license") ||
+    value.includes("licence") ||
     value.includes("software") ||
     value.includes("service")
   ) return "digital";
-  return "physical";
+  if (value.includes("physical")) return "physical";
+  return null;
+}
+
+function getShopProductKind(product: Pick<Product, "productType" | "physicalType" | "category" | "name">): Exclude<ShopTab, "all"> {
+  // Always prioritize explicit physicalType / productType over name/category keywords
+  // so a Physical or Hybrid product with "Subscription"/"Cloud"/"Service" in its name
+  // is never misclassified into the Digital Products tab.
+  const explicit =
+    classifyShopTypeText(product.physicalType || "") ??
+    classifyShopTypeText(product.productType || "");
+  if (explicit) return explicit;
+
+  const fallback = classifyShopTypeText(`${product.category || ""} ${product.name || ""}`);
+  return fallback ?? "physical";
 }
 
 function isCloudServiceProduct(product: Pick<Product, "productType" | "physicalType">): boolean {
@@ -786,8 +803,8 @@ function ProductDetailDialog({ product, open, onClose, onMoqChange, clientId, al
                           }}
                           disabled={rpInCart}
                           className={`mt-2 flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-semibold transition-colors ${rpInCart
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default"
-                              : "border-blue-200 text-blue-600 hover:bg-blue-50"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default"
+                            : "border-blue-200 text-blue-600 hover:bg-blue-50"
                             }`}
                         >
                           {rpInCart ? <Check size={12} /> : <ShoppingCart size={12} />}
@@ -1091,8 +1108,8 @@ function ConfiguredServiceProductCard({
   return (
     <div
       className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white shadow-sm transition-shadow ${isDigitalNoStock
-          ? "border-red-200 opacity-75 cursor-not-allowed"
-          : "border-blue-100 hover:shadow-md cursor-pointer"
+        ? "border-red-200 opacity-75 cursor-not-allowed"
+        : "border-blue-100 hover:shadow-md cursor-pointer"
         } ${isGrid ? "min-h-[520px]" : "h-full"}`}
       onClick={() => {
         if (!isDigitalNoStock) onPreview(product);
@@ -1219,8 +1236,8 @@ function ConfiguredServiceProductCard({
           onClick={handleAdd}
           disabled={!canAdd}
           className={`col-span-2 flex items-center justify-center gap-2 rounded-lg py-2.5 text-[12px] font-semibold transition-colors ${!canAdd
-              ? "cursor-not-allowed border border-gray-200 bg-gray-50 text-gray-400"
-              : "bg-blue-600 text-white hover:bg-blue-700"
+            ? "cursor-not-allowed border border-gray-200 bg-gray-50 text-gray-400"
+            : "bg-blue-600 text-white hover:bg-blue-700"
             }`}
         >
           {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
@@ -1635,9 +1652,9 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
                         <p className={`text-[10px] font-semibold truncate ${isOOS ? 'text-gray-400' : 'text-gray-800'}`}>{comp.vendorName}</p>
                         {badge && (
                           <span className={`inline-block text-[8px] font-bold px-1 py-0.5 rounded leading-none mt-0.5 ${badge === "Recommended" ? "text-blue-700 bg-blue-100" :
-                              badge === "Fastest" ? "text-emerald-700 bg-emerald-100" :
-                                badge === "Best Price" ? "text-amber-700 bg-amber-100" :
-                                  "text-violet-700 bg-violet-100"
+                            badge === "Fastest" ? "text-emerald-700 bg-emerald-100" :
+                              badge === "Best Price" ? "text-amber-700 bg-amber-100" :
+                                "text-violet-700 bg-violet-100"
                             }`}>
                             {badge === "Recommended" && "★ "}{badge}
                           </span>
@@ -1665,7 +1682,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
                       )
                     ) : (
                       <span className={`text-[10px] leading-tight font-semibold ${availability.status === 'Out of Stock' ? 'text-red-500' :
-                          availability.status === 'Low Stock' ? 'text-amber-600' : 'text-emerald-600'
+                        availability.status === 'Low Stock' ? 'text-amber-600' : 'text-emerald-600'
                         }`}>
                         {availability.primary}
                         <span className="block text-[9px] font-medium text-gray-400">
@@ -1851,10 +1868,10 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
           onClick={handleAdd}
           disabled={!canAdd}
           className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-[12px] font-semibold transition-all ${!canAdd
-              ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
-              : isInCart
-                ? 'bg-emerald-600 text-white'
-                : 'bg-blue-600 text-white hover:bg-blue-700'
+            ? 'bg-gray-50 text-gray-400 border border-gray-200 cursor-not-allowed'
+            : isInCart
+              ? 'bg-emerald-600 text-white'
+              : 'bg-blue-600 text-white hover:bg-blue-700'
             }`}
         >
           {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
@@ -1982,10 +1999,10 @@ function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product:
           onClick={handleAdd}
           disabled={isImpersonating || !product.inStock || isInCart}
           className={`flex w-full items-center justify-center gap-2 rounded-lg border py-2.5 text-[12px] font-semibold transition-colors ${isImpersonating || !product.inStock
-              ? "cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400"
-              : isInCart
-                ? "border-emerald-600 bg-emerald-600 text-white"
-                : "border-blue-300 bg-white text-blue-600 hover:bg-blue-50"
+            ? "cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400"
+            : isInCart
+              ? "border-emerald-600 bg-emerald-600 text-white"
+              : "border-blue-300 bg-white text-blue-600 hover:bg-blue-50"
             }`}
         >
           {isInCart ? <Check size={13} /> : <ShoppingCart size={13} />}
@@ -2088,7 +2105,8 @@ export default function ShopPage() {
                 .map(async (e) => {
                   try {
                     const opts = await loadShopVendorOptionsFromSupabase(selectedClientId, e.masterCatalogueItemId!);
-                    const active = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || e.productType === "Digital License");
+                    const isDigitalEntry = isDigitalOnlyType(e.physicalType || e.productType || "");
+                    const active = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || isDigitalEntry);
                     const best = active[0] || opts[0];
                     const totalStock = opts.reduce((s, o) => s + Math.max(0, Number(o.available_stock ?? 0)), 0);
                     matchMap.set(e.productCode, {
@@ -2241,8 +2259,8 @@ export default function ShopPage() {
               type="button"
               onClick={() => { setClientOpen(o => !o); setSortOpen(false); setMoreFiltersOpen(false); }}
               className={`flex min-w-[180px] items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors md:text-sm ${clientOpen || selectedClientId
-                  ? "border-blue-300 bg-blue-50 text-blue-700"
-                  : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                ? "border-blue-300 bg-blue-50 text-blue-700"
+                : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
                 }`}
             >
               <Building2 size={14} className="shrink-0" />
@@ -2295,8 +2313,8 @@ export default function ShopPage() {
                 setCurrentPage(1);
               }}
               className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors md:text-sm ${active
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-gray-500 hover:bg-white/70 hover:text-gray-800"
+                ? "bg-white text-blue-700 shadow-sm"
+                : "text-gray-500 hover:bg-white/70 hover:text-gray-800"
                 }`}
             >
               <Icon size={15} />

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { toast } from 'sonner';
 import { sanitizePhoneNumber, isValidPhoneNumber } from '@/lib/phoneValidation';
-import { getClientForPortal } from '@/lib/clientStore';
+import { getClientForPortal, hydrateClientByIdFromSupabase } from '@/lib/clientStore';
 
 interface Address {
   id: number;
@@ -33,39 +33,57 @@ export default function ClientPortalAddressesPage() {
   const [form, setForm] = useState(BLANK_ADDR);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      const saved = raw ? JSON.parse(raw) as Address[] : [];
-      if (saved.length > 0) {
-        setAddresses(saved);
-        return;
-      }
+    let active = true;
+    const resolveClientAddresses = () => {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        const saved = raw ? JSON.parse(raw) as Address[] : [];
+        if (saved.length > 0) {
+          if (active) setAddresses(saved);
+          return true;
+        }
 
-      const client = getClientForPortal(clientId);
-      if (!client) {
-        setAddresses([]);
-        return;
-      }
+        const client = getClientForPortal(clientId);
+        if (!client) {
+          if (active) setAddresses([]);
+          return false;
+        }
 
-      const defaultAddress: Address = {
-        id: 1,
-        label: 'Office',
-        line1: client.shippingAddress || client.shipping_address || client.billingAddress || client.billing_address || '',
-        line2: client.shippingAddressLine2 || client.shipping_address_line2 || client.billingAddressLine2 || client.billing_address_line2 || '',
-        phone: client.shippingPhone || client.shipping_phone || client.billingPhone || client.billing_phone || client.phone || client.mobile || '',
-        attentionName: client.shippingAttention || client.shipping_attention || client.billingAttention || client.billing_attention || '',
-        city: client.shippingCity || client.shipping_city || client.billingCity || client.billing_city || '',
-        state: client.shippingState || client.shipping_state || client.billingState || client.billing_state || '',
-        zip: client.shippingPincode || client.shipping_pincode || client.billingPincode || client.billing_pincode || '',
-        isDefault: true,
-      };
-      if (defaultAddress.line1) {
-        setAddresses([defaultAddress]);
-        localStorage.setItem(storageKey, JSON.stringify([defaultAddress]));
-      } else {
-        setAddresses([]);
+        const defaultAddress: Address = {
+          id: 1,
+          label: 'Office',
+          line1: client.shippingAddress || client.shipping_address || client.billingAddress || client.billing_address || '',
+          line2: client.shippingAddressLine2 || client.shipping_address_line2 || client.billingAddressLine2 || client.billing_address_line2 || '',
+          phone: client.shippingPhone || client.shipping_phone || client.billingPhone || client.billing_phone || client.phone || client.mobile || '',
+          attentionName: client.shippingAttention || client.shipping_attention || client.billingAttention || client.billing_attention || '',
+          city: client.shippingCity || client.shipping_city || client.billingCity || client.billing_city || '',
+          state: client.shippingState || client.shipping_state || client.billingState || client.billing_state || '',
+          zip: client.shippingPincode || client.shipping_pincode || client.billingPincode || client.billing_pincode || '',
+          isDefault: true,
+        };
+        if (defaultAddress.line1) {
+          if (active) setAddresses([defaultAddress]);
+          localStorage.setItem(storageKey, JSON.stringify([defaultAddress]));
+        } else {
+          if (active) setAddresses([]);
+        }
+        return true;
+      } catch {
+        return false;
       }
-    } catch { /* ignore */ }
+    };
+
+    const resolved = resolveClientAddresses();
+    if (!resolved && clientId) {
+      void hydrateClientByIdFromSupabase(clientId)
+        .then((hydrated) => {
+          if (active && hydrated) resolveClientAddresses();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
   }, [clientId, storageKey]);
 
   const persist = (addrs: Address[]) => {
