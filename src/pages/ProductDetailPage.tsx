@@ -15,11 +15,15 @@ import {
   getAllProductPricing,
   getSlabDiscountPct,
   computeVendorComparisons,
+  buildVendorComparisonsFromShopOptions,
   computeClientSellingPriceExclGst,
   canVendorFulfillMoq,
   getVendorComparisonBadge,
+  type ShopVendorOptionRowInput,
   type VendorComparisonRow,
 } from "@/lib/priceEngineStore";
+import { loadShopVendorOptionsFromSupabase } from "@/lib/cartAndStockApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { getEffectiveTaxPctForCategory, getHsnCodes, getProductCategoryTaxMap } from "@/lib/taxEngine";
 import FloatingCartButton from "@/components/FloatingCartButton";
 import { getProductCommercialTerms } from "@/lib/productCommercialTerms";
@@ -225,18 +229,46 @@ export default function ProductDetailPage() {
   // Keep vendor comparisons and the selected MOQ current when a vendor listing changes.
   useEffect(() => {
     if (!product?.productCode) return;
+    let active = true;
+    const vendorOpts = (product as Product & { vendorOptions?: ShopVendorOptionRowInput[] }).vendorOptions;
     const refreshVendors = () => {
+      if (!active) return;
+      const rawComparisons = vendorOpts
+        ? buildVendorComparisonsFromShopOptions(vendorOpts, product.category)
+        : computeVendorComparisons(product.productCode, product.category);
       setVendorComps(
         filterVendorComparisonsByPreferred(
-          computeVendorComparisons(product.productCode, product.category),
+          rawComparisons,
           product.preferredVendorIds,
         ),
       );
     };
     refreshVendors();
+    if (isClientPortalUser && !vendorOpts && clientId && isSupabaseUuid(clientId)) {
+      const entry = getClientCatalog(clientId).find((e) => e.productCode === product.productCode) as
+        | (ClientCatalogEntry & { masterCatalogueItemId?: string })
+        | undefined;
+      const masterId = entry?.masterCatalogueItemId;
+      if (masterId && isSupabaseUuid(masterId)) {
+        void loadShopVendorOptionsFromSupabase(clientId, masterId)
+          .then((opts) => {
+            if (!active) return;
+            setVendorComps(
+              filterVendorComparisonsByPreferred(
+                buildVendorComparisonsFromShopOptions(opts, product.category),
+                product.preferredVendorIds,
+              ),
+            );
+          })
+          .catch(() => { });
+      }
+    }
     window.addEventListener("vendorProductsUpdated", refreshVendors);
-    return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
-  }, [product?.productCode, product?.category, product?.preferredVendorIds]);
+    return () => {
+      active = false;
+      window.removeEventListener("vendorProductsUpdated", refreshVendors);
+    };
+  }, [product?.productCode, product?.category, product?.preferredVendorIds, isClientPortalUser, clientId]);
 
   useEffect(() => {
     if (!selectedVendor) return;
@@ -272,7 +304,7 @@ export default function ProductDetailPage() {
         hydrateMasterCatalogueFromSupabase(),
       ])
         .then(computeRelated)
-        .catch(() => {});
+        .catch(() => { });
     }
     return () => {
       active = false;
