@@ -21,12 +21,14 @@ import {
   getClientPriceSlabs,
   getClientCartPricingSettings,
   computeVendorComparisons,
+  buildVendorComparisonsFromShopOptions,
   computeClientSellingPriceExclGst,
   getLandedCost,
   getVendorCommonSettings,
   canVendorFulfillMoq,
   getRecommendedVendor,
   getVendorComparisonBadge,
+  type ShopVendorOptionRowInput,
   type VendorComparisonRow,
 } from "@/lib/priceEngineStore";
 import { getProductTotalAvailableStock } from "@/lib/vendorStore";
@@ -86,6 +88,8 @@ type Product = {
   preference?: string;
   /** Active client-catalog roles allowed to order this product. */
   roles?: string[];
+  preferredVendorIds?: string[];
+  vendorOptions?: ShopVendorOptionRowInput[];
   variations?: CatalogVariation[];
 };
 
@@ -138,7 +142,7 @@ function formatPrice(n: number) {
 function formatLeadTime(t: string) { return t ? `${t} (Subject to Availability)` : "—"; }
 function formatMoq(n: number) { return n > 0 ? String(n) : "—"; }
 
-type VendorMatch = { leadTime: string; moq: number; totalStock: number; hasEligibleVendor: boolean };
+type VendorMatch = { leadTime: string; moq: number; totalStock: number; hasEligibleVendor: boolean; vendorOptions?: ShopVendorOptionRowInput[] };
 type ShopTab = "all" | "physical" | "digital" | "subscription" | "cloud" | "hybrid";
 type PrimaryShopTab = "physical" | "digital";
 const SHOP_PRIMARY_TAB_STORAGE_KEY = "nido_shop_primary_tab";
@@ -443,6 +447,8 @@ function entryToProduct(e: ClientCatalogEntry, vendorMatches: Map<string, Vendor
     warranty: master?.warranty || e.warranty,
     preference: e.preference,
     roles: e.roles || [],
+    preferredVendorIds: e.preferredVendorIds,
+    vendorOptions: match?.vendorOptions,
     // Digital variations are configured per vendor. Master-catalog variations
     // are intentionally not copied into Shop.
     variations: [],
@@ -983,9 +989,12 @@ function ConfiguredServiceProductCard({
   useEffect(() => {
     const refreshVendors = () => {
       if (product.productCode) {
+        const rawComparisons = product.vendorOptions
+          ? buildVendorComparisonsFromShopOptions(product.vendorOptions, product.category)
+          : computeVendorComparisons(product.productCode, product.category);
         setVendorComps(
           filterVendorComparisonsByPreferred(
-            computeVendorComparisons(product.productCode, product.category),
+            rawComparisons,
             product.preferredVendorIds,
           ),
         );
@@ -994,7 +1003,7 @@ function ConfiguredServiceProductCard({
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
     return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
-  }, [product.productCode, product.category, product.preferredVendorIds]);
+  }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions]);
 
   useEffect(() => {
     setSelectedVendor(current => {
@@ -1349,9 +1358,12 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
   useEffect(() => {
     const refreshVendors = () => {
       if (!product.productCode) return;
+      const rawComparisons = product.vendorOptions
+        ? buildVendorComparisonsFromShopOptions(product.vendorOptions, product.category)
+        : computeVendorComparisons(product.productCode, product.category);
       setVendorComps(
         filterVendorComparisonsByPreferred(
-          computeVendorComparisons(product.productCode, product.category),
+          rawComparisons,
           product.preferredVendorIds,
         ),
       );
@@ -1359,7 +1371,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
     return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
-  }, [product.productCode, product.category, product.preferredVendorIds]);
+  }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions]);
 
   useEffect(() => {
     if (!selectedVendor) return;
@@ -2114,16 +2126,15 @@ export default function ShopPage() {
                       moq: Number(best?.moq ?? 1),
                       totalStock,
                       hasEligibleVendor: opts.length > 0,
+                      vendorOptions: opts,
                     });
                   } catch {
                     // Keep cached vendor match if RPC unavailable
                   }
                 }),
             );
-            if (matchMap.size > 0) {
-              setCatalogProducts(entries.map((e) => entryToProduct(e, matchMap)));
-              return;
-            }
+            setCatalogProducts(entries.map((e) => entryToProduct(e, matchMap)));
+            return;
           }
           loadClientProducts();
         })

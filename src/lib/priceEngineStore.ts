@@ -468,6 +468,83 @@ export function getVendorComparisonBadge(
   return null;
 }
 
+function scoreAndSortVendorComparisons(rows: VendorComparisonRow[]): VendorComparisonRow[] {
+  if (!rows.length) return rows;
+
+  const minL = Math.min(...rows.map(r => r.landedCostPerUnit));
+  const maxR = Math.max(...rows.map(r => r.rating));
+  const minLT = Math.min(...rows.map(r => r.leadTime));
+  const maxLT = Math.max(...rows.map(r => r.leadTime));
+  const maxS = Math.max(...rows.map(r => r.stock));
+
+  rows.forEach(r => {
+    r.score =
+      (1 - (r.landedCostPerUnit - minL) / (minL || 1)) * 40 +
+      (r.rating / (maxR || 1)) * 30 +
+      (1 - (r.leadTime - minLT) / ((maxLT - minLT) || 1)) * 15 +
+      (r.stock / (maxS || 1)) * 15;
+  });
+
+  // Primary sort: lowest landed cost first.
+  // Secondary sort: composite score (rating, lead time, stock) breaks ties.
+  return rows.sort((a, b) =>
+    a.landedCostPerUnit !== b.landedCostPerUnit
+      ? a.landedCostPerUnit - b.landedCostPerUnit
+      : b.score - a.score,
+  );
+}
+
+export interface ShopVendorOptionRowInput {
+  vendor_id: string;
+  vendor_name: string;
+  vendor_rating: number;
+  payment_terms: string;
+  vendor_product_code: string;
+  base_price: number;
+  moq: number;
+  lead_time: string;
+  physical_stock: number;
+  reserved_stock: number;
+  available_stock: number;
+  incoming_stock: number;
+  digital_availability?: string | null;
+  variations?: CatalogVariation[];
+}
+
+export function buildVendorComparisonsFromShopOptions(
+  options: ShopVendorOptionRowInput[],
+  productCategory?: string,
+): VendorComparisonRow[] {
+  const rows: VendorComparisonRow[] = options.map((opt) => {
+    const basePrice = Number(opt.base_price) || 0;
+    const vendorSettings = getVendorCommonSettings(opt.vendor_id);
+    const rawTerms = opt.payment_terms || '';
+    return {
+      vendorId: opt.vendor_id,
+      vendorName: opt.vendor_name || opt.vendor_id,
+      primaryContact: opt.vendor_name || opt.vendor_id,
+      vendorProductCode: opt.vendor_product_code || '—',
+      variations: Array.isArray(opt.variations) ? opt.variations : [],
+      digitalAvailability:
+        opt.digital_availability === 'available' || opt.digital_availability === 'not_available'
+          ? opt.digital_availability
+          : undefined,
+      basePrice,
+      moq: Number(opt.moq) || 0,
+      leadTime: parseInt(String(opt.lead_time || '0'), 10) || 0,
+      stock: Math.max(0, Number(opt.available_stock) || 0),
+      currentStock: Math.max(0, Number(opt.physical_stock) || 0),
+      reservedStock: Math.max(0, Number(opt.reserved_stock) || 0),
+      incomingStock: Math.max(0, Number(opt.incoming_stock) || 0),
+      rating: Number(opt.vendor_rating) || 0,
+      paymentTerms: TERMS_MAP[rawTerms] || rawTerms || '—',
+      landedCostPerUnit: getLandedCost(basePrice, vendorSettings, productCategory),
+      score: 0,
+    };
+  });
+  return scoreAndSortVendorComparisons(rows);
+}
+
 export function computeVendorComparisons(
   masterProductCode: string,
   productCategory?: string,
@@ -524,29 +601,7 @@ export function computeVendorComparisons(
     });
   });
 
-  if (!rows.length) return rows;
-
-  const minL = Math.min(...rows.map(r => r.landedCostPerUnit));
-  const maxR = Math.max(...rows.map(r => r.rating));
-  const minLT = Math.min(...rows.map(r => r.leadTime));
-  const maxLT = Math.max(...rows.map(r => r.leadTime));
-  const maxS = Math.max(...rows.map(r => r.stock));
-
-  rows.forEach(r => {
-    r.score =
-      (1 - (r.landedCostPerUnit - minL) / (minL || 1)) * 40 +
-      (r.rating / (maxR || 1)) * 30 +
-      (1 - (r.leadTime - minLT) / ((maxLT - minLT) || 1)) * 15 +
-      (r.stock / (maxS || 1)) * 15;
-  });
-
-  // Primary sort: lowest landed cost first.
-  // Secondary sort: composite score (rating, lead time, stock) breaks ties.
-  return rows.sort((a, b) =>
-    a.landedCostPerUnit !== b.landedCostPerUnit
-      ? a.landedCostPerUnit - b.landedCostPerUnit
-      : b.score - a.score,
-  );
+  return scoreAndSortVendorComparisons(rows);
 }
 
 // Update the MOQ on the winning vendor's product listing for a given master
