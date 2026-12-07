@@ -6,7 +6,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
                       } from "lucide-react";
                       import CheckoutStepper from "./CheckoutStepper";
                       import OrderSummaryPanel from "./OrderSummaryPanel";
-import { getClientForPortal } from "@/lib/clientStore";
+import { getClientForPortal, hydrateClientByIdFromSupabase } from "@/lib/clientStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
                       import { sanitizePhoneNumber, isValidPhoneNumber } from "@/lib/phoneValidation";
@@ -299,6 +299,13 @@ import { isDigitalOnlyProduct } from "@/lib/productTypeRules";
                            };
 
                            resolveAddresses();
+                           if (clientId && !getClientForPortal(clientId)) {
+                             void hydrateClientByIdFromSupabase(clientId)
+                               .then((hydrated) => {
+                                 if (hydrated) resolveAddresses();
+                               })
+                               .catch(() => {});
+                           }
                            const refreshAddresses = () => resolveAddresses();
                            window.addEventListener('nidoDeliveryAddressesUpdated', refreshAddresses);
                            window.addEventListener('storage', refreshAddresses);

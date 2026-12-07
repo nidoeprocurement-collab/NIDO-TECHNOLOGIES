@@ -11,7 +11,11 @@ import React, {
   useState,
 } from 'react';
 import { supabase } from '@/lib/supabase';
-import { hydrateStage6bModulesForUser } from '@/lib/stage6bBootstrap';
+import { hydrateStage6bModulesForUser, resetStage6bBootstrap } from '@/lib/stage6bBootstrap';
+import { resetAuthoritativeClientsCache } from '@/lib/clientStore';
+import { resetAuthoritativeCatalogCache } from '@/lib/catalogStore';
+import { resetAuthoritativeClientCatalogCache } from '@/lib/clientCatalogStore';
+import { resetAuthoritativeInvoicesCache } from '@/lib/invoiceStore';
 import type { ActionKey, ModulePermissions } from '@/lib/permissionsStore';
 import {
   getImpersonationSession,
@@ -585,6 +589,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     explicitSignInCounterRef.current = 0;
     setIsPasswordRecovery(false);
     clearAuthState(false, null);
+    resetAuthoritativeClientsCache();
+    resetAuthoritativeCatalogCache();
+    resetAuthoritativeClientCatalogCache();
+    resetAuthoritativeInvoicesCache();
+    resetStage6bBootstrap();
     try {
       await supabase.auth.signOut();
     } catch {

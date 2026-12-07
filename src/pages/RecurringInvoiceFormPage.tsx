@@ -27,8 +27,9 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { getClients, type StoredClient } from "@/lib/clientStore";
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
 import { getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
+import { hydrateClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
 import { getSlabDiscountPct, getClientPriceSlabs, type PriceSlab } from "@/lib/priceEngineStore";
 import { getEffectiveTaxPctForCategory } from "@/lib/taxEngine";
 import { toast } from "sonner";
@@ -98,8 +99,8 @@ const todayStr = () => new Date().toISOString().slice(0, 10);
 
 const addByFrequency = (date: string, frequency: Frequency) => {
   const base = new Date(`${date}T00:00:00`);
-  if (frequency === "weekly")   base.setDate(base.getDate() + 7);
-  if (frequency === "monthly")  base.setMonth(base.getMonth() + 1);
+  if (frequency === "weekly") base.setDate(base.getDate() + 7);
+  if (frequency === "monthly") base.setMonth(base.getMonth() + 1);
   if (frequency === "quarterly") base.setMonth(base.getMonth() + 3);
   return base.toISOString().slice(0, 10);
 };
@@ -210,8 +211,16 @@ export default function RecurringInvoiceFormPage() {
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, boolean>>({});
 
-  // Load clients
-  useEffect(() => { setClients(getClients()); }, []);
+  // Load clients from authoritative cache / Supabase
+  useEffect(() => {
+    setClients(getClients());
+    const onClientsUpdated = () => setClients(getClients());
+    window.addEventListener("nidoClientsUpdated", onClientsUpdated);
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().then(setClients).catch(() => { });
+    }
+    return () => window.removeEventListener("nidoClientsUpdated", onClientsUpdated);
+  }, []);
 
   // Helper: compute slab discount amount for a line item
   const computeSlabDiscountAmt = (clientId: string, category: string, qty: number, rate: number): number => {
@@ -259,6 +268,7 @@ export default function RecurringInvoiceFormPage() {
     if (cl) {
       setSelectedClientId(cl.id);
       setClientCatalog(getClientCatalog(cl.id));
+      void hydrateClientCatalogFromSupabase(cl.id).then(setClientCatalog).catch(() => { });
     }
   }, [id]);
 
@@ -336,17 +346,17 @@ export default function RecurringInvoiceFormPage() {
       const updated = profiles.map((p) =>
         p.id === id
           ? {
-              ...p,
-              ...form,
-              item: syncedItem,
-              items: activeItems,
-              amount: computed.total,
-              nextInvoiceDate,
-              recentActivities: [
-                { id: `ra-${Date.now()}`, message: "Recurring invoice profile updated", by: "System", timestamp: new Date().toISOString() },
-                ...(p.recentActivities || []),
-              ],
-            }
+            ...p,
+            ...form,
+            item: syncedItem,
+            items: activeItems,
+            amount: computed.total,
+            nextInvoiceDate,
+            recentActivities: [
+              { id: `ra-${Date.now()}`, message: "Recurring invoice profile updated", by: "System", timestamp: new Date().toISOString() },
+              ...(p.recentActivities || []),
+            ],
+          }
           : p,
       );
       localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
@@ -462,16 +472,21 @@ export default function RecurringInvoiceFormPage() {
                   // Load this client's catalog
                   const catalog = cl ? getClientCatalog(cl.id) : [];
                   setClientCatalog(catalog);
+                  if (cl) {
+                    void hydrateClientCatalogFromSupabase(cl.id)
+                      .then((entries) => setClientCatalog(entries))
+                      .catch(() => { });
+                  }
                   setSelectedClientId(cl?.id || "");
                   setForm((cur) => ({
                     ...cur,
-                    customerName:   value,
-                    customerEmail:  cl?.email                  || cur.customerEmail,
-                    customerPhone:  cl?.phone || cl?.mobile    || cur.customerPhone,
-                    customerGstin:  cl?.gstin                  || cur.customerGstin,
-                    customerPan:    cl?.pan_number             || cur.customerPan,
-                    placeOfSupply:  cl?.billingState           || cur.placeOfSupply,
-                    billingAddress:  addr || cur.billingAddress,
+                    customerName: value,
+                    customerEmail: cl?.email || cur.customerEmail,
+                    customerPhone: cl?.phone || cl?.mobile || cur.customerPhone,
+                    customerGstin: cl?.gstin || cur.customerGstin,
+                    customerPan: cl?.pan_number || cur.customerPan,
+                    placeOfSupply: cl?.billingState || cur.placeOfSupply,
+                    billingAddress: addr || cur.billingAddress,
                     shippingAddress: addr || cur.shippingAddress,
                     // Reset line items so stale prices/discounts from a
                     // previously selected client's catalog are never carried over
@@ -509,10 +524,10 @@ export default function RecurringInvoiceFormPage() {
             {/* Auto-filled customer details */}
             {(form.customerEmail || form.customerPhone || form.customerGstin || form.customerPan) && (
               <div className="lg:col-span-4 rounded-lg bg-blue-50 border border-blue-100 px-4 py-3 grid gap-x-8 gap-y-1.5 sm:grid-cols-2 md:grid-cols-4 text-xs">
-                {form.customerEmail  && <p><span className="text-gray-500">Email: </span><span className="font-semibold text-gray-800">{form.customerEmail}</span></p>}
-                {form.customerPhone  && <p><span className="text-gray-500">Phone: </span><span className="font-semibold text-gray-800">{form.customerPhone}</span></p>}
-                {form.customerGstin  && <p><span className="text-gray-500">GSTIN: </span><span className="font-semibold text-gray-800">{form.customerGstin}</span></p>}
-                {form.customerPan    && <p><span className="text-gray-500">PAN: </span><span className="font-semibold text-gray-800">{form.customerPan}</span></p>}
+                {form.customerEmail && <p><span className="text-gray-500">Email: </span><span className="font-semibold text-gray-800">{form.customerEmail}</span></p>}
+                {form.customerPhone && <p><span className="text-gray-500">Phone: </span><span className="font-semibold text-gray-800">{form.customerPhone}</span></p>}
+                {form.customerGstin && <p><span className="text-gray-500">GSTIN: </span><span className="font-semibold text-gray-800">{form.customerGstin}</span></p>}
+                {form.customerPan && <p><span className="text-gray-500">PAN: </span><span className="font-semibold text-gray-800">{form.customerPan}</span></p>}
               </div>
             )}
 
@@ -663,15 +678,15 @@ export default function RecurringInvoiceFormPage() {
               </thead>
               <tbody>
                 {(form.items || []).map((it, idx) => {
-                  const disc    = it.discount ?? 0;
+                  const disc = it.discount ?? 0;
                   const taxable = Math.max(0, it.quantity * it.rate - disc);
-                  const gst     = taxable * (it.taxRate / 100);
-                  const amt     = taxable + gst;
+                  const gst = taxable * (it.taxRate / 100);
+                  const amt = taxable + gst;
 
                   // Catalog entry matched to this row (for slab + price badge)
                   const catalogEntry = clientCatalog.find((c) => c.name === it.itemName);
                   const itemCategory = catalogEntry?.category || "";
-                  const activeSlab   = getActiveSlab(selectedClientId, itemCategory, it.quantity);
+                  const activeSlab = getActiveSlab(selectedClientId, itemCategory, it.quantity);
 
                   return (
                     <tr key={it.id} className="border-b border-gray-100 hover:bg-gray-50/50 align-top">
@@ -695,11 +710,11 @@ export default function RecurringInvoiceFormPage() {
                                 items: cur.items.map((li) =>
                                   li.id !== it.id ? li : {
                                     ...li,
-                                    itemName:    entry.name,
+                                    itemName: entry.name,
                                     description: entry.description || "",
-                                    rate:        baseRate,
-                                    discount:    slabDiscAmt,
-                                    taxRate:     actualTaxRate,
+                                    rate: baseRate,
+                                    discount: slabDiscAmt,
+                                    taxRate: actualTaxRate,
                                   }
                                 ),
                               }));
@@ -765,8 +780,8 @@ export default function RecurringInvoiceFormPage() {
                           type="number" min={1} value={it.quantity}
                           onChange={(e) => {
                             const newQty = Math.max(1, toNumber(e.target.value, 1));
-                            const entry  = clientCatalog.find((c) => c.name === it.itemName);
-                            const cat    = entry?.category || "";
+                            const entry = clientCatalog.find((c) => c.name === it.itemName);
+                            const cat = entry?.category || "";
                             const slabDisc = computeSlabDiscountAmt(selectedClientId, cat, newQty, it.rate);
                             setForm((cur) => ({
                               ...cur,

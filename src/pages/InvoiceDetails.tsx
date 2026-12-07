@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Download, Edit, MoreVertical, Receipt, Send, ArrowRight } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  convertProformaToInvoice,
+  convertProformaToInvoiceInSupabase,
   getInvoiceById,
   getInvoiceReminderAvailability,
+  hydrateInvoicesFromSupabase,
+  isInvoicesHydrated,
   isProformaInvoiceEligible,
-  saveInvoice,
+  saveInvoiceToSupabase,
   type StoredInvoice,
 } from '@/lib/invoiceStore';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
@@ -63,16 +65,29 @@ export default function InvoiceDetails() {
 
   useEffect(() => {
     if (!id) return;
-    const storedInvoice = getInvoiceById(id);
-    if (
-      storedInvoice?.status === 'Proforma Invoice'
-      && !isProformaInvoiceEligible(storedInvoice)
-    ) {
-      toast.error('This proforma invoice is not available because it contains non-physical products.');
-      navigate('/sales/invoices');
-      return;
+    let active = true;
+    const syncFromStore = () => {
+      if (!active) return;
+      const storedInvoice = getInvoiceById(id);
+      if (
+        storedInvoice?.status === 'Proforma Invoice'
+        && !isProformaInvoiceEligible(storedInvoice)
+      ) {
+        toast.error('This proforma invoice is not available because it contains non-physical products.');
+        navigate('/sales/invoices');
+        return;
+      }
+      setInvoice(storedInvoice || null);
+    };
+    syncFromStore();
+    if (!isInvoicesHydrated() || !getInvoiceById(id)) {
+      void hydrateInvoicesFromSupabase().then(syncFromStore).catch(() => { });
     }
-    setInvoice(storedInvoice || null);
+    window.addEventListener('nidoInvoicesUpdated', syncFromStore);
+    return () => {
+      active = false;
+      window.removeEventListener('nidoInvoicesUpdated', syncFromStore);
+    };
   }, [id, navigate]);
 
   useEffect(() => {
@@ -205,14 +220,14 @@ export default function InvoiceDetails() {
         ],
         updatedAt: new Date().toISOString(),
       };
-      saveInvoice(updated);
-      setInvoice(updated);
+      const saved = await saveInvoiceToSupabase(updated);
+      setInvoice(saved);
       const partial = result.sentCount < result.recipients.length;
       (partial ? toast.warning : toast.success)(
         `${documentLabel} sent to ${result.recipients.join(', ')}${partial ? ` (${result.sentCount}/${result.recipients.length} accepted)` : ''}.`,
       );
-    } catch {
-      toast.error('The invoice was not emailed. Check the email service and try again.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The invoice could not be emailed or saved.');
     } finally {
       setSending(false);
     }
@@ -248,17 +263,26 @@ export default function InvoiceDetails() {
       ],
       updatedAt: new Date().toISOString(),
     };
-    saveInvoice(updated);
-    setInvoice(updated);
-    toast.success(`Reminder mail sent to ${result.recipients.join(', ')}.`);
-    setSending(false);
+    try {
+      const saved = await saveInvoiceToSupabase(updated);
+      setInvoice(saved);
+      toast.success(`Reminder mail sent to ${result.recipients.join(', ')}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Reminder sent, but saving invoice failed.');
+    } finally {
+      setSending(false);
+    }
   };
 
   const closeActions = () => setActionsOpen(false);
-  const handleConvertToInvoice = () => {
-    const converted = convertProformaToInvoice(invoice.id);
-    closeActions();
-    if (converted) navigate(`/sales/invoices/${converted.id}`);
+  const handleConvertToInvoice = async () => {
+    try {
+      const converted = await convertProformaToInvoiceInSupabase(invoice.id);
+      closeActions();
+      if (converted) navigate(`/sales/invoices/${converted.id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to convert proforma invoice.');
+    }
   };
 
   const grossSubtotal = invoice.grossSubtotal ?? invoice.subtotal;

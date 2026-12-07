@@ -1,6 +1,10 @@
 import { getPrefix } from './configService';
 import { isDigitalOnlyType } from './productTypeRules';
 import { addCatalogAuditLog } from './catalogAuditStore';
+import {
+  propagateMasterProductUpdateToClientCatalogs,
+  removeMasterProductFromClientCatalogs,
+} from './clientCatalogStore';
 
 export interface CatalogSpec {
   id: string;
@@ -57,13 +61,94 @@ export interface CatalogProduct {
   warranty: string;
 }
 
-export function setCatalogProductsCache(products: CatalogProduct[]): void {
+const LEGACY_CATALOG_STORAGE_KEYS = [
+  'nido_catalog_products',
+  'nido_mpc_counter',
+  'nido_catalog_seeded',
+] as const;
+
+let inMemoryCatalogProducts: CatalogProduct[] = [];
+let catalogHydratedFromSupabase = false;
+let inMemoryMpcCounter = 0;
+
+function cleanupLegacyCatalogStorageKeys(): void {
+  if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(products));
-    window.dispatchEvent(new Event('catalogUpdated'));
+    for (const key of LEGACY_CATALOG_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
   } catch {
-    // ignore storage errors
+    // Ignore storage access errors in restricted environments.
   }
+}
+
+function dispatchCatalogUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('catalogUpdated'));
+  }
+}
+
+function normalizeCatalogProduct(product: Record<string, any>, index: number): CatalogProduct {
+  return {
+    ...product,
+    id: String(product.id ?? `cat-${index}`),
+    masterProductCode: typeof product.masterProductCode === 'string' ? product.masterProductCode : '',
+    skuCode: typeof product.skuCode === 'string' ? product.skuCode : (typeof product.sku === 'string' ? product.sku : ''),
+    productName:
+      typeof product.productName === 'string' && product.productName.trim()
+        ? product.productName
+        : typeof product.name === 'string' && product.name.trim()
+          ? product.name
+          : 'Untitled Product',
+    productType: typeof product.productType === 'string' ? product.productType : 'Product',
+    physicalType: typeof product.physicalType === 'string' && product.physicalType.trim() ? product.physicalType.trim() : 'Physical Product',
+    category: typeof product.category === 'string' ? product.category : '',
+    subcategory:
+      typeof product.subcategory === 'string'
+        ? product.subcategory
+        : typeof product.subCategory === 'string'
+          ? product.subCategory
+          : '',
+    brand: typeof product.brand === 'string' ? product.brand : '',
+    tags: Array.isArray(product.tags) ? product.tags.filter((t): t is string => typeof t === 'string') : [],
+    description: typeof product.description === 'string' ? product.description : '',
+    specifications: Array.isArray(product.specifications) ? product.specifications : [],
+    generalSpecs: Array.isArray(product.generalSpecs) ? product.generalSpecs : [],
+    variations: Array.isArray(product.variations) ? product.variations : [],
+    productNotes: typeof product.productNotes === 'string' ? product.productNotes : '',
+    videoUrl: typeof product.videoUrl === 'string' ? product.videoUrl : '',
+    images: Array.isArray(product.images) ? product.images.filter((img): img is string => typeof img === 'string') : [],
+    publishStatus:
+      product.publishStatus === 'published' ||
+        product.publishStatus === 'pending' ||
+        product.publishStatus === 'archived' ||
+        product.publishStatus === 'draft'
+        ? product.publishStatus
+        : 'draft',
+    price: Number(product.price) || 0,
+    moq: Number(product.moq) || 0,
+    leadTime: typeof product.leadTime === 'string' ? product.leadTime : '',
+    warranty: typeof product.warranty === 'string' ? product.warranty : '',
+  };
+}
+
+export function isCatalogHydrated(): boolean {
+  return catalogHydratedFromSupabase;
+}
+
+export function resetAuthoritativeCatalogCache(): void {
+  inMemoryCatalogProducts = [];
+  catalogHydratedFromSupabase = false;
+  inMemoryMpcCounter = 0;
+}
+
+export function setCatalogProductsCache(products: CatalogProduct[]): void {
+  inMemoryCatalogProducts = (Array.isArray(products) ? products : []).map((product, index) =>
+    normalizeCatalogProduct(product as Record<string, any>, index),
+  );
+  catalogHydratedFromSupabase = true;
+  cleanupLegacyCatalogStorageKeys();
+  dispatchCatalogUpdated();
 }
 
 /** Product names are unique in the master catalog, regardless of case or extra spacing. */
@@ -80,76 +165,10 @@ export function findCatalogProductByName(productName: string, excludeId?: string
   );
 }
 
-const STORE_KEY = 'nido_catalog_products';
-const COUNTER_KEY = 'nido_mpc_counter';
-const SEED_KEY = 'nido_catalog_seeded';
-
-// Remove any previously seeded mock products so the catalog starts clean.
-function clearSeedData(): void {
-  try {
-    if (localStorage.getItem(SEED_KEY)) {
-      const existing: CatalogProduct[] = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
-      const cleaned = existing.filter((p) => !p.id.startsWith('seed-'));
-      localStorage.setItem(STORE_KEY, JSON.stringify(cleaned));
-      localStorage.removeItem(SEED_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
-clearSeedData();
-
 export function getCatalogProducts(): CatalogProduct[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((product): product is Record<string, any> => Boolean(product && typeof product === 'object'))
-      .map((product, index) => ({
-        ...product,
-        id: String(product.id ?? `cat-${index}`),
-        masterProductCode: typeof product.masterProductCode === 'string' ? product.masterProductCode : '',
-        skuCode: typeof product.skuCode === 'string' ? product.skuCode : (typeof product.sku === 'string' ? product.sku : ''),
-        productName:
-          typeof product.productName === 'string' && product.productName.trim()
-            ? product.productName
-            : typeof product.name === 'string' && product.name.trim()
-              ? product.name
-              : 'Untitled Product',
-        productType: typeof product.productType === 'string' ? product.productType : 'Product',
-        physicalType: typeof product.physicalType === 'string' && product.physicalType.trim() ? product.physicalType.trim() : 'Physical Product',
-        category: typeof product.category === 'string' ? product.category : '',
-        subcategory:
-          typeof product.subcategory === 'string'
-            ? product.subcategory
-            : typeof product.subCategory === 'string'
-              ? product.subCategory
-              : '',
-        brand: typeof product.brand === 'string' ? product.brand : '',
-        tags: Array.isArray(product.tags) ? product.tags.filter((t): t is string => typeof t === 'string') : [],
-        description: typeof product.description === 'string' ? product.description : '',
-        specifications: Array.isArray(product.specifications) ? product.specifications : [],
-        generalSpecs: Array.isArray(product.generalSpecs) ? product.generalSpecs : [],
-        variations: Array.isArray(product.variations) ? product.variations : [],
-        productNotes: typeof product.productNotes === 'string' ? product.productNotes : '',
-        videoUrl: typeof product.videoUrl === 'string' ? product.videoUrl : '',
-        images: Array.isArray(product.images) ? product.images.filter((img): img is string => typeof img === 'string') : [],
-        publishStatus:
-          product.publishStatus === 'published' ||
-            product.publishStatus === 'pending' ||
-            product.publishStatus === 'archived' ||
-            product.publishStatus === 'draft'
-            ? product.publishStatus
-            : 'draft',
-        price: Number(product.price) || 0,
-        moq: Number(product.moq) || 0,
-        leadTime: typeof product.leadTime === 'string' ? product.leadTime : '',
-        warranty: typeof product.warranty === 'string' ? product.warranty : '',
-      }));
-  } catch {
-    return [];
-  }
+  return inMemoryCatalogProducts.map((product, index) =>
+    normalizeCatalogProduct(product as Record<string, any>, index),
+  );
 }
 
 /** Returns sorted unique category names from the master catalog. */
@@ -191,8 +210,9 @@ export function saveCatalogProduct(
   } else {
     return false;
   }
-  localStorage.setItem(STORE_KEY, JSON.stringify(products));
-  window.dispatchEvent(new Event('catalogUpdated'));
+  inMemoryCatalogProducts = products.map((p, index) => normalizeCatalogProduct(p as Record<string, any>, index));
+  catalogHydratedFromSupabase = true;
+  dispatchCatalogUpdated();
 
   // ── Record live audit log ──────────────────────────────────────────────────
   if (!options.skipAudit) {
@@ -324,52 +344,9 @@ export function saveCatalogProduct(
     }
   } catch { /* never block the save */ }
 
-  // 2. Client catalogs — matched by productCode (= masterProductCode)
+  // 2. Client catalogs — propagate in-memory via clientCatalogStore
   try {
-    const CLIENT_KEY = 'nido_client_catalogs';
-    const clientStore: Record<string, Record<string, unknown>[]> =
-      JSON.parse(localStorage.getItem(CLIENT_KEY) || '{}');
-
-    // Pre-format specs so we don't repeat the work per client
-    const specs: string[] = (product.specifications ?? []).map(
-      (s) => `${s.specification}: ${s.value}${s.unit ? ' ' + s.unit : ''}`.trim()
-    );
-    const generalSpecs: { label: string; value: string }[] = (product.generalSpecs ?? []).map(
-      (s) => ({ label: s.category, value: s.attributeValue })
-    );
-
-    let clientChanged = false;
-    for (const clientId of Object.keys(clientStore)) {
-      clientStore[clientId] = clientStore[clientId].map((e) => {
-        if (e.productCode !== product.masterProductCode) return e;
-        clientChanged = true;
-        return {
-          ...e,
-          productCode: product.masterProductCode,
-          sku: product.skuCode,
-          name: product.productName,
-          category: product.category,
-          subcategory: product.subcategory,
-          brand: product.brand,
-          tags: product.tags ?? [],
-          productType: product.productType,
-          physicalType: product.physicalType,
-          img: product.images?.[0] ?? (e.img as string) ?? '',
-          images: product.images ?? [],
-          description: product.description,
-          specs,
-          generalSpecs,
-          productNotes: product.productNotes,
-          videoUrl: product.videoUrl,
-          warranty: product.warranty,
-          variations: product.variations ?? [],
-        };
-      });
-    }
-    if (clientChanged) {
-      localStorage.setItem(CLIENT_KEY, JSON.stringify(clientStore));
-      window.dispatchEvent(new Event('clientCatalogUpdated'));
-    }
+    propagateMasterProductUpdateToClientCatalogs(product);
   } catch { /* never block the save */ }
 
   return true;
@@ -379,11 +356,11 @@ export function deleteCatalogProduct(id: string): void {
   const products = getCatalogProducts();
   const toDelete = products.find(p => String(p.id) === String(id));
   const remaining = products.filter(p => String(p.id) !== String(id));
-  localStorage.setItem(STORE_KEY, JSON.stringify(remaining));
+  inMemoryCatalogProducts = remaining.map((p, index) => normalizeCatalogProduct(p as Record<string, any>, index));
   if (toDelete) {
     removeArchivedProductFromDownstream(toDelete.id, toDelete.masterProductCode);
   }
-  window.dispatchEvent(new Event('catalogUpdated'));
+  dispatchCatalogUpdated();
   if (toDelete) {
     try {
       addCatalogAuditLog({
@@ -425,19 +402,7 @@ export function removeArchivedProductFromDownstream(id: string, masterProductCod
 
   // 2. Client catalogs — remove entries whose productCode matches masterProductCode
   try {
-    const CLIENT_KEY = 'nido_client_catalogs';
-    const clientStore: Record<string, Record<string, unknown>[]> =
-      JSON.parse(localStorage.getItem(CLIENT_KEY) || '{}');
-    let clientChanged = false;
-    for (const clientId of Object.keys(clientStore)) {
-      const before = clientStore[clientId].length;
-      clientStore[clientId] = clientStore[clientId].filter((e) => e.productCode !== masterProductCode);
-      if (clientStore[clientId].length !== before) clientChanged = true;
-    }
-    if (clientChanged) {
-      localStorage.setItem(CLIENT_KEY, JSON.stringify(clientStore));
-      window.dispatchEvent(new Event('clientCatalogUpdated'));
-    }
+    removeMasterProductFromClientCatalogs(masterProductCode);
   } catch { /* never block */ }
 
 }
@@ -445,7 +410,16 @@ export function removeArchivedProductFromDownstream(id: string, masterProductCod
 export function generateMasterProductCode(): string {
   const prefix = getPrefix('masterProductCode') || 'MPC-';
   const year = new Date().getFullYear();
-  const counter = parseInt(localStorage.getItem(COUNTER_KEY) || '0', 10) + 1;
-  localStorage.setItem(COUNTER_KEY, String(counter));
-  return `${prefix}${year}-${String(counter).padStart(6, '0')}`;
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`^${escaped}\\d{4}-(\\d+)$`, 'i');
+  let maxFromCatalog = inMemoryMpcCounter;
+  for (const item of inMemoryCatalogProducts) {
+    const match = regex.exec(String(item.masterProductCode ?? '').trim());
+    if (match) {
+      const serial = parseInt(match[1], 10);
+      if (serial > maxFromCatalog) maxFromCatalog = serial;
+    }
+  }
+  inMemoryMpcCounter = maxFromCatalog + 1;
+  return `${prefix}${year}-${String(inMemoryMpcCounter).padStart(6, '0')}`;
 }

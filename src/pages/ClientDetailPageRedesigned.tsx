@@ -23,6 +23,9 @@ import {
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { isClientCatalogHydrated } from "@/lib/clientCatalogStore";
+import { hydrateClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
+import { hydrateInvoicesFromSupabase, isInvoicesHydrated } from "@/lib/invoiceStore";
 import { getClientForPortal, getClients, type StoredClient } from "@/lib/clientStore";
 import { getClientDisplayCode, loadClientOrganizationByIdFromSupabase } from "@/lib/clientOrganizationsApi";
 import { loadClientAccessDataFromSupabase } from "@/lib/clientAccessApi";
@@ -490,6 +493,12 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
       setRefreshKey((value) => value + 1);
     };
     reload();
+    if (isSupabaseUuid(clientId) && !isClientCatalogHydrated(clientId)) {
+      void hydrateClientCatalogFromSupabase(clientId).catch(() => {});
+    }
+    if (!isInvoicesHydrated()) {
+      void hydrateInvoicesFromSupabase().catch(() => {});
+    }
     const events = [
       "nidoClientDataUpdated",
       "nidoClientsUpdated",

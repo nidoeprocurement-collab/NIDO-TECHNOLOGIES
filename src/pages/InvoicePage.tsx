@@ -6,14 +6,14 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatCurrency } from '@/lib/formatters';
 import {
-  archiveInvoice,
-  convertProformaToInvoice,
+  archiveInvoiceInSupabase,
+  convertProformaToInvoiceInSupabase,
   getArchivedInvoices,
   getInvoiceReminderAvailability,
   getInvoices,
   hydrateInvoicesFromSupabase,
   isProformaInvoiceEligible,
-  saveInvoice,
+  saveInvoiceToSupabase,
   type InvoiceStatus,
   type StoredInvoice,
 } from '@/lib/invoiceStore';
@@ -141,11 +141,10 @@ function ArchiveConfirmDialog({
           <button
             onClick={() => canSubmit && onConfirm(reason)}
             disabled={!canSubmit}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 ${
-              canSubmit
+            className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 ${canSubmit
                 ? 'bg-amber-600 text-white hover:bg-amber-700'
                 : 'bg-amber-100 text-amber-400 cursor-not-allowed'
-            }`}
+              }`}
           >
             <Archive size={15} /> Archive Invoice
           </button>
@@ -307,6 +306,8 @@ export default function InvoicePage() {
   const [showArchived, setShowArchived] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<StoredInvoice | null>(null);
   const [sendingInvoiceId, setSendingInvoiceId] = useState<string | null>(null);
+  const [isLoadingInvoices, setIsLoadingInvoices] = useState(false);
+  const [loadInvoicesError, setLoadInvoicesError] = useState<string | null>(null);
   const rowMenuRef = useRef<HTMLDivElement>(null);
 
   const refresh = () => {
@@ -314,9 +315,22 @@ export default function InvoicePage() {
     setReceipts(getActiveReceipts());
   };
 
+  const reloadInvoices = async () => {
+    setIsLoadingInvoices(true);
+    setLoadInvoicesError(null);
+    try {
+      await hydrateInvoicesFromSupabase(true);
+      refresh();
+    } catch (err) {
+      setLoadInvoicesError(err instanceof Error ? err.message : 'Unable to load invoices from database.');
+    } finally {
+      setIsLoadingInvoices(false);
+    }
+  };
+
   useEffect(() => {
     refresh();
-    void hydrateInvoicesFromSupabase().catch(() => {});
+    void reloadInvoices();
     window.addEventListener('nidoInvoicesUpdated', refresh);
     window.addEventListener('nidoPaymentReceiptsUpdated', refresh);
     return () => {
@@ -460,11 +474,16 @@ export default function InvoicePage() {
     URL.revokeObjectURL(link.href);
   };
 
-  const confirmArchive = (reason: string) => {
+  const confirmArchive = async (reason: string) => {
     if (!archiveTarget) return;
-    archiveInvoice(archiveTarget.id, reason);
-    setArchiveTarget(null);
-    setRowMenu(null);
+    try {
+      await archiveInvoiceInSupabase(archiveTarget.id, reason);
+      setArchiveTarget(null);
+      setRowMenu(null);
+      toast.success(`Invoice ${archiveTarget.invoiceNumber} archived.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to archive invoice.');
+    }
   };
 
   const openRowMenu = (e: React.MouseEvent<HTMLButtonElement>, invoice: StoredInvoice) => {
@@ -482,7 +501,7 @@ export default function InvoicePage() {
     setRowMenu({ top, right: Math.max(8, window.innerWidth - rect.right), invoice });
   };
 
-  const handleConvertProforma = (proforma: StoredInvoice) => {
+  const handleConvertProforma = async (proforma: StoredInvoice) => {
     const hasActiveConversion = invoices.some(
       (invoice) => invoice.sourceProformaId === proforma.id,
     );
@@ -491,11 +510,16 @@ export default function InvoicePage() {
       toast.info('This proforma invoice has already been converted.');
       return;
     }
-    const converted = convertProformaToInvoice(proforma.id);
-    setRowMenu(null);
-    if (!converted) return;
-    setDocumentTab('invoice');
-    setStatusFilter('all');
+    try {
+      const converted = await convertProformaToInvoiceInSupabase(proforma.id);
+      setRowMenu(null);
+      if (!converted) return;
+      setDocumentTab('invoice');
+      setStatusFilter('all');
+      toast.success(`Converted to invoice ${converted.invoiceNumber}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to convert proforma invoice.');
+    }
   };
 
   const sendDocumentEmail = async (invoice: StoredInvoice, kind: 'invoice' | 'reminder') => {
@@ -519,44 +543,49 @@ export default function InvoicePage() {
     const today = new Date().toISOString().split('T')[0];
     const updated: StoredInvoice = kind === 'invoice'
       ? {
-          ...invoice,
-          status: invoice.status === 'Proforma Invoice' ? 'Proforma Invoice' : 'Sent',
-          sentAt: new Date().toISOString(),
-          activity: [
-            ...invoice.activity,
-            {
-              id: `${Date.now()}-activity`,
-              date: today,
-              title: `${documentLabel} sent`,
-              description: `${documentLabel} emailed to ${result.recipients.join(', ')}.`,
-            },
-          ],
-          updatedAt: new Date().toISOString(),
-        }
+        ...invoice,
+        status: invoice.status === 'Proforma Invoice' ? 'Proforma Invoice' : 'Sent',
+        sentAt: new Date().toISOString(),
+        activity: [
+          ...invoice.activity,
+          {
+            id: `${Date.now()}-activity`,
+            date: today,
+            title: `${documentLabel} sent`,
+            description: `${documentLabel} emailed to ${result.recipients.join(', ')}.`,
+          },
+        ],
+        updatedAt: new Date().toISOString(),
+      }
       : {
-          ...invoice,
-          lastReminderAt: new Date().toISOString(),
-          activity: [
-            ...invoice.activity,
-            {
-              id: `${Date.now()}-activity`,
-              date: today,
-              title: `${documentLabel} reminder sent`,
-              description: `Reminder emailed to ${result.recipients.join(', ')}.`,
-            },
-          ],
-          updatedAt: new Date().toISOString(),
-        };
+        ...invoice,
+        lastReminderAt: new Date().toISOString(),
+        activity: [
+          ...invoice.activity,
+          {
+            id: `${Date.now()}-activity`,
+            date: today,
+            title: `${documentLabel} reminder sent`,
+            description: `Reminder emailed to ${result.recipients.join(', ')}.`,
+          },
+        ],
+        updatedAt: new Date().toISOString(),
+      };
 
-    saveInvoice(updated);
-    const partial = result.sentCount < result.recipients.length;
-    (partial ? toast.warning : toast.success)(
-      kind === 'reminder'
-        ? `Reminder mail sent to ${result.recipients.join(', ')}${partial ? ` (${result.sentCount}/${result.recipients.length} accepted)` : ''}.`
-        : `${documentLabel} sent to ${result.recipients.join(', ')}${partial ? ` (${result.sentCount}/${result.recipients.length} accepted)` : ''}.`,
-    );
-    setRowMenu(null);
-    setSendingInvoiceId(null);
+    try {
+      await saveInvoiceToSupabase(updated);
+      const partial = result.sentCount < result.recipients.length;
+      (partial ? toast.warning : toast.success)(
+        kind === 'reminder'
+          ? `Reminder mail sent to ${result.recipients.join(', ')}${partial ? ` (${result.sentCount}/${result.recipients.length} accepted)` : ''}.`
+          : `${documentLabel} sent to ${result.recipients.join(', ')}${partial ? ` (${result.sentCount}/${result.recipients.length} accepted)` : ''}.`,
+      );
+      setRowMenu(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Email queued locally, but saving invoice status failed.');
+    } finally {
+      setSendingInvoiceId(null);
+    }
   };
 
   const openPaymentReceiptForm = (invoice: StoredInvoice) => {
@@ -610,6 +639,19 @@ export default function InvoicePage() {
       </div>
 
       <div className="border-b border-gray-200">
+        {loadInvoicesError && (
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
+            <span>Unable to load invoices from database: {loadInvoicesError}</span>
+            <button
+              type="button"
+              onClick={() => void reloadInvoices()}
+              disabled={isLoadingInvoices}
+              className="rounded border border-red-300 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+            >
+              {isLoadingInvoices ? 'Retrying...' : 'Retry'}
+            </button>
+          </div>
+        )}
         <div className="flex items-center gap-1" role="tablist" aria-label="Invoice document type">
           {([
             { id: 'invoice', label: 'Invoice' },
@@ -621,11 +663,10 @@ export default function InvoicePage() {
               role="tab"
               aria-selected={documentTab === tab.id}
               onClick={() => switchDocumentTab(tab.id)}
-              className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
-                documentTab === tab.id
+              className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${documentTab === tab.id
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-              }`}
+                }`}
             >
               {tab.label}
             </button>
@@ -725,32 +766,32 @@ export default function InvoicePage() {
                 {filteredInvoices.map((invoice) => {
                   const { totalAmount, amountReceived, balanceAmount } = getInvoiceAmounts(invoice);
                   return (
-                  <tr key={invoice.id} className="border-b border-gray-200 hover:bg-gray-50/50">
-                    <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{invoice.invoiceDate}</td>
-                    <td className="px-4 py-3 text-sm">
-                      <button
-                        onClick={() => navigate(`/sales/invoices/${invoice.id}`)}
-                        className="text-blue-600 hover:underline font-semibold"
-                      >
-                        {displayNumber(invoice.invoiceNumber, prefix)}
-                      </button>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-900">{invoice.clientName}</td>
-                    <td className="px-4 py-3 text-sm">
-                      <span className={`px-2 py-1 rounded-full text-xs font-semibold ${statusStyles[invoice.status]}`}>
-                         {invoiceStatusLabel(invoice)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{invoice.dueDate}</td>
-                    <td className="px-4 py-3 text-sm font-medium text-gray-900 whitespace-nowrap">{fmt(totalAmount)}</td>
-                    <td className="px-4 py-3 text-sm font-medium text-emerald-700 whitespace-nowrap">{fmt(amountReceived)}</td>
-                    <td className="px-4 py-3 text-sm font-semibold text-gray-900 whitespace-nowrap">{fmt(balanceAmount)}</td>
-                    <td className="px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
-                      <button onClick={(e) => openRowMenu(e, invoice)} className="p-1.5 hover:bg-gray-100 rounded">
-                        <MoreVertical size={16} className="text-gray-600" />
-                      </button>
-                    </td>
-                  </tr>
+                    <tr key={invoice.id} className="border-b border-gray-200 hover:bg-gray-50/50">
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{invoice.invoiceDate}</td>
+                      <td className="px-4 py-3 text-sm">
+                        <button
+                          onClick={() => navigate(`/sales/invoices/${invoice.id}`)}
+                          className="text-blue-600 hover:underline font-semibold"
+                        >
+                          {displayNumber(invoice.invoiceNumber, prefix)}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-900">{invoice.clientName}</td>
+                      <td className="px-4 py-3 text-sm">
+                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${statusStyles[invoice.status]}`}>
+                          {invoiceStatusLabel(invoice)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{invoice.dueDate}</td>
+                      <td className="px-4 py-3 text-sm font-medium text-gray-900 whitespace-nowrap">{fmt(totalAmount)}</td>
+                      <td className="px-4 py-3 text-sm font-medium text-emerald-700 whitespace-nowrap">{fmt(amountReceived)}</td>
+                      <td className="px-4 py-3 text-sm font-semibold text-gray-900 whitespace-nowrap">{fmt(balanceAmount)}</td>
+                      <td className="px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                        <button onClick={(e) => openRowMenu(e, invoice)} className="p-1.5 hover:bg-gray-100 rounded">
+                          <MoreVertical size={16} className="text-gray-600" />
+                        </button>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
@@ -763,80 +804,80 @@ export default function InvoicePage() {
       {rowMenu && (() => {
         const reminderAvailability = getInvoiceReminderAvailability(rowMenu.invoice);
         return (
-        <div
-          ref={rowMenuRef}
-          className="fixed w-56 bg-white border border-gray-200 rounded-lg shadow-xl py-2 z-[9999]"
-          style={{ top: rowMenu.top, right: rowMenu.right }}
-        >
-          <button
-            onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}`); setRowMenu(null); }}
-            className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+          <div
+            ref={rowMenuRef}
+            className="fixed w-56 bg-white border border-gray-200 rounded-lg shadow-xl py-2 z-[9999]"
+            style={{ top: rowMenu.top, right: rowMenu.right }}
           >
-            <Eye size={15} /> View Details
-          </button>
-          <button
-            onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}/edit`); setRowMenu(null); }}
-            className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-          >
-            <Edit size={15} /> Edit
-          </button>
-          <button
-            onClick={() => { downloadInvoicePdf(rowMenu.invoice); setRowMenu(null); }}
-            className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-          >
-            <FileText size={15} /> Download PDF
-          </button>
-           <button
-             onClick={() => sendDocumentEmail(rowMenu.invoice, 'invoice')}
-             disabled={sendingInvoiceId === `${rowMenu.invoice.id}:invoice`}
-             className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-           >
-             <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:invoice`
-               ? 'Sending…'
-               : rowMenu.invoice.status === 'Proforma Invoice' ? 'Send Proforma Invoice' : 'Send Invoice'}
-           </button>
-           {rowMenu.invoice.status === 'Sent' && (
-             <>
-               <button
-                 onClick={() => openPaymentReceiptForm(rowMenu.invoice)}
-                 className="w-full px-3 py-2 text-left text-sm text-emerald-700 hover:bg-emerald-50 flex items-center gap-2"
-               >
-                 <Receipt size={15} /> Generate Payment Receipt
-               </button>
-               <button
-                 onClick={() => sendDocumentEmail(rowMenu.invoice, 'reminder')}
-                 disabled={sendingInvoiceId === `${rowMenu.invoice.id}:reminder` || !reminderAvailability.canSend}
-                 title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
-                 className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center justify-between gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-               >
-                 <span className="flex items-center gap-2">
-                   <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:reminder` ? 'Sending…' : 'Send Reminder'}
-                 </span>
-                 {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
-                   <span className="text-[11px] font-medium text-amber-700/80">
-                     in {reminderAvailability.remainingDays}d
-                   </span>
-                 )}
-               </button>
-             </>
-           )}
-           {rowMenu.invoice.status === 'Proforma Invoice' &&
-             !invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) && (
             <button
-              onClick={() => handleConvertProforma(rowMenu.invoice)}
-              className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2"
+              onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}`); setRowMenu(null); }}
+              className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
             >
-              <ArrowRight size={15} /> Convert to Invoice
+              <Eye size={15} /> View Details
             </button>
-          )}
-          <div className="my-1 border-t border-gray-100" />
-          <button
-            onClick={() => { setArchiveTarget(rowMenu.invoice); setRowMenu(null); }}
-            className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center gap-2"
-          >
-            <Archive size={15} /> Archive
-          </button>
-        </div>
+            <button
+              onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}/edit`); setRowMenu(null); }}
+              className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+            >
+              <Edit size={15} /> Edit
+            </button>
+            <button
+              onClick={() => { downloadInvoicePdf(rowMenu.invoice); setRowMenu(null); }}
+              className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+            >
+              <FileText size={15} /> Download PDF
+            </button>
+            <button
+              onClick={() => sendDocumentEmail(rowMenu.invoice, 'invoice')}
+              disabled={sendingInvoiceId === `${rowMenu.invoice.id}:invoice`}
+              className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:invoice`
+                ? 'Sending…'
+                : rowMenu.invoice.status === 'Proforma Invoice' ? 'Send Proforma Invoice' : 'Send Invoice'}
+            </button>
+            {rowMenu.invoice.status === 'Sent' && (
+              <>
+                <button
+                  onClick={() => openPaymentReceiptForm(rowMenu.invoice)}
+                  className="w-full px-3 py-2 text-left text-sm text-emerald-700 hover:bg-emerald-50 flex items-center gap-2"
+                >
+                  <Receipt size={15} /> Generate Payment Receipt
+                </button>
+                <button
+                  onClick={() => sendDocumentEmail(rowMenu.invoice, 'reminder')}
+                  disabled={sendingInvoiceId === `${rowMenu.invoice.id}:reminder` || !reminderAvailability.canSend}
+                  title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
+                  className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center justify-between gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-2">
+                    <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:reminder` ? 'Sending…' : 'Send Reminder'}
+                  </span>
+                  {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
+                    <span className="text-[11px] font-medium text-amber-700/80">
+                      in {reminderAvailability.remainingDays}d
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
+            {rowMenu.invoice.status === 'Proforma Invoice' &&
+              !invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) && (
+                <button
+                  onClick={() => handleConvertProforma(rowMenu.invoice)}
+                  className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2"
+                >
+                  <ArrowRight size={15} /> Convert to Invoice
+                </button>
+              )}
+            <div className="my-1 border-t border-gray-100" />
+            <button
+              onClick={() => { setArchiveTarget(rowMenu.invoice); setRowMenu(null); }}
+              className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center gap-2"
+            >
+              <Archive size={15} /> Archive
+            </button>
+          </div>
         );
       })()}
 

@@ -32,8 +32,9 @@ import {
   Eye,
   Home,
 } from "lucide-react";
-import { getClients, isSharedClient, type StoredClient } from "@/lib/clientStore";
-import { getCatalogProducts, normalizeCatalogProductName, type CatalogProduct } from "@/lib/catalogStore";
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated, isSharedClient, type StoredClient } from "@/lib/clientStore";
+import { getCatalogProducts, isCatalogHydrated, normalizeCatalogProductName, type CatalogProduct } from "@/lib/catalogStore";
+import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { useMyOrders, type MyOrder } from "@/contexts/MyOrdersContext";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { getPortalUsers, type PortalUser } from "@/lib/portalUserStore";
@@ -1988,13 +1989,14 @@ export default function MyRenewalsPage() {
       reloadStoredRenewals();
       setOrderStatusVersion(current => current + 1);
     };
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().catch(() => {});
+    }
+    if (!isCatalogHydrated()) {
+      void hydrateMasterCatalogueFromSupabase().catch(() => {});
+    }
     const onStorage = (event: StorageEvent) => {
       const key = event.key;
-      if (
-        key === null ||
-        key === "nido_catalog_products" ||
-        key?.startsWith("nido_clients_v3:")
-      ) reloadLiveSources();
       if (key === null || key === "nido_config_users" || key === "nido_portal_users") reloadLiveRecipients();
       if (key === null || key === "nido_sales_invoices") reloadInvoices();
       reloadStoredRenewals(event);

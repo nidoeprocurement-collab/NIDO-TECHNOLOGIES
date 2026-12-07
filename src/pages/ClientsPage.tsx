@@ -12,6 +12,7 @@ import {
   getArchivedClients,
   saveArchivedClients,
   restoreArchivedClient,
+  replaceClientsFromSupabase,
   CLIENT_IMPORT_HEADERS,
   clientToImportValues,
   parseClientCsv,
@@ -490,6 +491,8 @@ export default function ClientsPageUI() {
 
   const [clients, setClientsState] = useState<StoredClient[]>(() => getStoredClients())
   const [archivedClients, setArchivedClientsState] = useState<ArchivedClient[]>(() => getArchivedClients())
+  const [isLoadingClients, setIsLoadingClients] = useState(false)
+  const [loadClientsError, setLoadClientsError] = useState<string | null>(null)
   const [overviewClient, setOverviewClient] = useState<StoredClient | null>(null)
   const [archivedOverview, setArchivedOverview] = useState<ArchivedClient | null>(null)
   const [showArchived, setShowArchived] = useState(false)
@@ -507,43 +510,40 @@ export default function ClientsPageUI() {
   const persistClients = (list: StoredClient[]) => { setClientsState(list); saveStoredClients(list) }
   const persistArchived = (list: ArchivedClient[]) => { setArchivedClientsState(list); saveArchivedClients(list) }
 
+  const reloadClients = async (isMounted?: () => boolean) => {
+    setIsLoadingClients(true)
+    setLoadClientsError(null)
+    try {
+      const remote = await loadClientOrganizationsFromSupabase()
+      if (isMounted && !isMounted()) return
+      replaceClientsFromSupabase(remote)
+      setClientsState(getStoredClients())
+      setArchivedClientsState(getArchivedClients())
+    } catch (err) {
+      if (isMounted && !isMounted()) return
+      setLoadClientsError(
+        err instanceof Error ? err.message : "Unable to load client organizations from Supabase.",
+      )
+    } finally {
+      if (!isMounted || isMounted()) {
+        setIsLoadingClients(false)
+      }
+    }
+  }
+
   useEffect(() => {
     setClientsState(getStoredClients())
     setArchivedClientsState(getArchivedClients())
     let mounted = true
-    void (async () => {
-      try {
-        const remote = await loadClientOrganizationsFromSupabase()
-        if (!mounted) return
-        const active = remote.filter(c => (c.status || "").toLowerCase() !== "archived")
-        const archived = remote
-          .filter(c => (c.status || "").toLowerCase() === "archived")
-          .map(c => ({
-            ...c,
-            archivedOn: (c.archivedAt ? String(c.archivedAt).split("T")[0] : new Date().toISOString().split("T")[0]),
-          }))
-        persistClients(active)
-        persistArchived(archived)
-      } catch {
-        // Keep local cache fallback when Supabase client_organizations lookup is unavailable.
-      }
-    })()
+    void reloadClients(() => mounted)
     const onUpdate = () => {
       setClientsState(getStoredClients())
       setArchivedClientsState(getArchivedClients())
     }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key?.startsWith("nido_clients_v3:") || event.key?.startsWith("nido_clients_archived_v2:")) {
-        setClientsState(getStoredClients())
-        setArchivedClientsState(getArchivedClients())
-      }
-    }
     window.addEventListener("nidoClientsUpdated", onUpdate)
-    window.addEventListener("storage", onStorage)
     return () => {
       mounted = false
       window.removeEventListener("nidoClientsUpdated", onUpdate)
-      window.removeEventListener("storage", onStorage)
     }
   }, [userScope])
 
@@ -816,6 +816,25 @@ export default function ClientsPageUI() {
       </div>
 
       <div className="w-full px-2 py-2">
+        {loadClientsError && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <span>Unable to load clients from database: {loadClientsError}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void reloadClients()}
+              disabled={isLoadingClients}
+              className="border-red-300 text-red-700 hover:bg-red-100"
+            >
+              {isLoadingClients ? "Retrying..." : "Retry"}
+            </Button>
+          </div>
+        )}
+        {isLoadingClients && clients.length === 0 && !loadClientsError && (
+          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-700">
+            Loading client organizations from database...
+          </div>
+        )}
         {/* Stats — 5 tiles, each acts as a filter */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-5">
           {stats.map(s => {

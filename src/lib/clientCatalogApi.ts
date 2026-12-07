@@ -3,6 +3,7 @@ import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { getCatalogProducts, type CatalogVariation } from '@/lib/catalogStore';
 import {
   getClientCatalog,
+  isClientCatalogHydrated,
   saveClientCatalog,
   type ClientCatalogEntry,
 } from '@/lib/clientCatalogStore';
@@ -172,6 +173,25 @@ export function mapDbClientCatalogueRow(row: DbClientCatalogueRow): HydratedClie
     videoUrl: (joined as JoinedMasterProduct | undefined)?.video_url || undefined,
     warranty: (joined as JoinedMasterProduct | undefined)?.warranty || undefined,
   };
+}
+
+const inFlightClientCatalogPromises = new Map<string, Promise<HydratedClientCatalogEntry[]>>();
+
+export async function hydrateClientCatalogFromSupabase(
+  clientId: string,
+  force = false,
+): Promise<HydratedClientCatalogEntry[]> {
+  if (!clientId) return [];
+  if (!force && isClientCatalogHydrated(clientId)) {
+    return getClientCatalog(clientId);
+  }
+  const existing = inFlightClientCatalogPromises.get(clientId);
+  if (!force && existing) return existing;
+  const promise = loadClientCatalogFromSupabase(clientId).finally(() => {
+    inFlightClientCatalogPromises.delete(clientId);
+  });
+  inFlightClientCatalogPromises.set(clientId, promise);
+  return promise;
 }
 
 export async function loadClientCatalogFromSupabase(

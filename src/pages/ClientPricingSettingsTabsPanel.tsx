@@ -15,8 +15,10 @@ import {
   type ClientCommonSettings,
   type PriceSlab,
 } from "@/lib/priceEngineStore";
-import { getClientCatalog } from "@/lib/clientCatalogStore";
-import { getCatalogProducts } from "@/lib/catalogStore";
+import { getClientCatalog, isClientCatalogHydrated } from "@/lib/clientCatalogStore";
+import { getCatalogProducts, isCatalogHydrated } from "@/lib/catalogStore";
+import { hydrateClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
+import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import ClientPriceSlabsPanel from "./ClientPriceSlabsPanel";
 import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
@@ -70,16 +72,27 @@ export default function ClientPricingSettingsTabsPanel({ clientId }: { clientId:
     setSlabs(nextSlabs);
     setSavedSlabs(nextSlabs);
 
-    const catalog = getClientCatalog(clientId);
-    const masterProducts = getCatalogProducts();
-    setAssignedProducts(catalog.map((entry) => {
-      const product = masterProducts.find((item) => item.masterProductCode === entry.productCode);
-      return {
-        code: entry.productCode,
-        name: product?.productName || entry.name || entry.productCode,
-        category: product?.category || entry.category || "",
-      };
-    }));
+    const refreshAssignedProducts = () => {
+      const catalog = getClientCatalog(clientId);
+      const masterProducts = getCatalogProducts();
+      setAssignedProducts(catalog.map((entry) => {
+        const product = masterProducts.find((item) => item.masterProductCode === entry.productCode);
+        return {
+          code: entry.productCode,
+          name: product?.productName || entry.name || entry.productCode,
+          category: product?.category || entry.category || "",
+        };
+      }));
+    };
+    refreshAssignedProducts();
+    if (isSupabaseUuid(clientId) && (!isClientCatalogHydrated(clientId) || !isCatalogHydrated())) {
+      void Promise.all([
+        hydrateClientCatalogFromSupabase(clientId),
+        hydrateMasterCatalogueFromSupabase(),
+      ])
+        .then(refreshAssignedProducts)
+        .catch(() => {});
+    }
 
     if (isSupabaseUuid(clientId)) {
       let cancelled = false;

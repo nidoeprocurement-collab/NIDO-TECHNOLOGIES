@@ -1,10 +1,19 @@
-// Live client store. User-created clients are stored per signed-in account
-// (with portal lookup support) and contain no hardcoded mock demo clients.
-const STORE_KEY = 'nido_clients_v2';
-const ARCHIVED_STORE_KEY = 'nido_clients_archived_v1';
-const SCOPED_STORE_KEY = 'nido_clients_v3';
-const SCOPED_ARCHIVED_STORE_KEY = 'nido_clients_archived_v2';
-const LEGACY_MIGRATION_KEY = 'nido_clients_scoped_migration_v1';
+import {
+  loadClientOrganizationByIdFromSupabase,
+  loadClientOrganizationsFromSupabase,
+} from './clientOrganizationsApi';
+
+// Authoritative in-memory client organization cache populated from Supabase.
+// Full client datasets must never be persisted to browser storage.
+const LEGACY_STORAGE_KEYS = [
+  'nido_clients_v2',
+  'nido_clients_archived_v1',
+  'nido_clients_scoped_migration_v1',
+] as const;
+const LEGACY_STORAGE_PREFIXES = [
+  'nido_clients_v3:',
+  'nido_clients_archived_v2:',
+] as const;
 
 export interface StoredClient {
   id: string;
@@ -429,180 +438,228 @@ export function isSharedClient(_clientId: string): boolean {
   return false;
 }
 
-function currentUserScope(): string {
-  try {
-    const rawUser =
-      localStorage.getItem('nido_auth_user') || localStorage.getItem('nido_user');
-    if (rawUser) {
-      const user = JSON.parse(rawUser) as { id?: string; email?: string };
-      const identity = user.id || user.email;
-      if (identity) return identity;
-    }
-  } catch {
-    // Fall back to the anonymous scope when the session is unavailable.
-  }
-  return 'anonymous';
-}
-
-function scopedKey(baseKey: string): string {
-  return `${baseKey}:${encodeURIComponent(currentUserScope())}`;
-}
-
-function readList<T>(key: string): T[] | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * One-time migration for an existing imported app. The old store was shared
- * by every account, so its user-added data is assigned to the first authenticated
- * user who opens the clients page, excluding legacy hardcoded demo rows.
- */
-function initialClientsForScope(): StoredClient[] {
-  const scope = currentUserScope();
-
-  if (scope === 'anonymous' || localStorage.getItem(LEGACY_MIGRATION_KEY)) {
-    return [];
-  }
-
-  const legacy = readList<StoredClient>(STORE_KEY);
-  if (legacy) {
-    localStorage.setItem(LEGACY_MIGRATION_KEY, scope);
-    return legacy.filter(client => !isLegacyDemoRecord(client));
-  }
-
-  localStorage.setItem(LEGACY_MIGRATION_KEY, scope);
-  return [];
-}
-
-export function getClients(): StoredClient[] {
-  const key = scopedKey(SCOPED_STORE_KEY);
-  const stored = readList<StoredClient>(key);
-  if (stored) {
-    const liveClients = stored.filter(client => !isLegacyDemoRecord(client));
-    if (liveClients.length !== stored.length) {
-      localStorage.setItem(key, JSON.stringify(liveClients));
-    }
-    return liveClients.map(client => ({ ...client }));
-  }
-
-  const initial = initialClientsForScope();
-  localStorage.setItem(key, JSON.stringify(initial));
-  return initial.map(client => ({ ...client }));
-}
-
-/**
- * Resolve one client for a portal session.
- *
- * Portal users have their own auth scope, while the client itself is created
- * in the owner/admin scope. We still restrict the lookup to the requested
- * client ID so a portal session cannot receive another client's record.
- */
-export function getClientForPortal(clientId: string): StoredClient | undefined {
-  if (!clientId) return undefined;
-
-  const current = getClients().find((client) => client.id === clientId);
-  if (current) return current;
-
-  try {
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (!key?.startsWith(`${SCOPED_STORE_KEY}:`)) continue;
-      const scopedClients = readList<StoredClient>(key);
-      const match = scopedClients?.find((client) => client.id === clientId && !isLegacyDemoRecord(client));
-      if (match) return { ...match };
-    }
-
-    const legacyMatch = readList<StoredClient>(STORE_KEY)?.find(
-      (client) => client.id === clientId && !isLegacyDemoRecord(client),
-    );
-    if (legacyMatch) return { ...legacyMatch };
-  } catch {
-    // localStorage can be unavailable in restricted browser contexts.
-  }
-
-  return undefined;
-}
-
-export function saveClients(clients: StoredClient[]): void {
-  const liveClients = clients.filter(client => !isLegacyDemoRecord(client));
-  localStorage.setItem(scopedKey(SCOPED_STORE_KEY), JSON.stringify(liveClients));
-  window.dispatchEvent(new Event('nidoClientsUpdated'));
-}
-
-export function addClient(client: StoredClient): void {
-  const existing = getClients();
-  const idx = existing.findIndex(c => c.id === client.id);
-  if (idx > -1) {
-    existing[idx] = client;
-  } else {
-    existing.push(client);
-  }
-  saveClients(existing);
-}
+let inMemoryClients: StoredClient[] = [];
+let inMemoryArchivedClients: ArchivedClient[] = [];
+let clientsHydratedFromSupabase = false;
+let hydrateClientsPromise: Promise<StoredClient[]> | null = null;
+const inFlightClientByIdPromises = new Map<string, Promise<StoredClient | undefined>>();
 
 export interface ArchivedClient extends StoredClient {
   archivedOn: string;
 }
 
-export function getArchivedClients(): ArchivedClient[] {
-  const key = scopedKey(SCOPED_ARCHIVED_STORE_KEY);
-  const stored = readList<ArchivedClient>(key);
-  if (stored) {
-    const liveArchived = stored.filter(client => !isLegacyDemoRecord(client));
-    if (liveArchived.length !== stored.length) {
-      localStorage.setItem(key, JSON.stringify(liveArchived));
+function dispatchClientsUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('nidoClientsUpdated'));
+  }
+}
+
+function cleanupLegacyClientStorageKeys(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
     }
-    return liveArchived;
+    const keysToRemove = new Set<string>();
+    if (typeof localStorage.key === 'function') {
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (key && LEGACY_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+          keysToRemove.add(key);
+        }
+      }
+    }
+    for (const key of Object.keys(localStorage)) {
+      if (LEGACY_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        keysToRemove.add(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+}
+
+export function isClientsHydrated(): boolean {
+  return clientsHydratedFromSupabase;
+}
+
+export function resetAuthoritativeClientsCache(): void {
+  inMemoryClients = [];
+  inMemoryArchivedClients = [];
+  clientsHydratedFromSupabase = false;
+  hydrateClientsPromise = null;
+  inFlightClientByIdPromises.clear();
+}
+
+export function replaceClientsFromSupabase(remoteClients: StoredClient[]): StoredClient[] {
+  const live = remoteClients.filter((client) => !isLegacyDemoRecord(client));
+  const active = live
+    .filter((client) => String(client.status ?? '').toLowerCase() !== 'archived')
+    .map((client) => ({ ...client }));
+  const archived: ArchivedClient[] = live
+    .filter((client) => String(client.status ?? '').toLowerCase() === 'archived')
+    .map((client) => ({
+      ...client,
+      archivedOn: client.archivedAt
+        ? String(client.archivedAt).split('T')[0]
+        : new Date().toISOString().split('T')[0],
+    }));
+  inMemoryClients = active;
+  inMemoryArchivedClients = archived;
+  clientsHydratedFromSupabase = true;
+  cleanupLegacyClientStorageKeys();
+  dispatchClientsUpdated();
+  return inMemoryClients.map((client) => ({ ...client }));
+}
+
+export async function hydrateClientsFromSupabase(force = false): Promise<StoredClient[]> {
+  if (!force && clientsHydratedFromSupabase) {
+    return inMemoryClients.map((client) => ({ ...client }));
+  }
+  if (!force && hydrateClientsPromise) {
+    return hydrateClientsPromise;
   }
 
-  // Migrate archived records for the same first account as the client list.
-  const scope = currentUserScope();
-  const legacy = scope !== 'anonymous' && localStorage.getItem(LEGACY_MIGRATION_KEY) === scope
-    ? readList<ArchivedClient>(ARCHIVED_STORE_KEY)
-    : null;
-  const initial = (legacy || []).filter(client => !isLegacyDemoRecord(client));
-  localStorage.setItem(key, JSON.stringify(initial));
-  return initial;
+  hydrateClientsPromise = (async () => {
+    try {
+      const remote = await loadClientOrganizationsFromSupabase();
+      return replaceClientsFromSupabase(remote);
+    } finally {
+      hydrateClientsPromise = null;
+    }
+  })();
+
+  return hydrateClientsPromise;
+}
+
+export async function hydrateClientByIdFromSupabase(
+  clientId: string,
+): Promise<StoredClient | undefined> {
+  const trimmed = String(clientId ?? '').trim();
+  if (!trimmed) return undefined;
+
+  const cached = getClientForPortal(trimmed);
+  if (cached) return cached;
+
+  const existingPromise = inFlightClientByIdPromises.get(trimmed);
+  if (existingPromise) return existingPromise;
+
+  const promise = (async () => {
+    try {
+      const remote = await loadClientOrganizationByIdFromSupabase(trimmed);
+      if (!remote || isLegacyDemoRecord(remote)) return undefined;
+      if (String(remote.status ?? '').toLowerCase() === 'archived') {
+        const archivedRecord: ArchivedClient = {
+          ...remote,
+          archivedOn: remote.archivedAt
+            ? String(remote.archivedAt).split('T')[0]
+            : new Date().toISOString().split('T')[0],
+        };
+        inMemoryArchivedClients = [
+          archivedRecord,
+          ...inMemoryArchivedClients.filter((c) => c.id !== remote.id),
+        ];
+      } else {
+        const idx = inMemoryClients.findIndex((c) => c.id === remote.id);
+        if (idx >= 0) {
+          inMemoryClients[idx] = { ...remote };
+        } else {
+          inMemoryClients = [{ ...remote }, ...inMemoryClients];
+        }
+      }
+      dispatchClientsUpdated();
+      return { ...remote };
+    } finally {
+      inFlightClientByIdPromises.delete(trimmed);
+    }
+  })();
+
+  inFlightClientByIdPromises.set(trimmed, promise);
+  return promise;
+}
+
+export function getClients(): StoredClient[] {
+  return inMemoryClients
+    .filter((client) => !isLegacyDemoRecord(client))
+    .map((client) => ({ ...client }));
+}
+
+/**
+ * Resolve one client for a portal session or detail lookup from in-memory cache.
+ */
+export function getClientForPortal(clientId: string): StoredClient | undefined {
+  if (!clientId) return undefined;
+  const active = inMemoryClients.find(
+    (client) => client.id === clientId && !isLegacyDemoRecord(client),
+  );
+  if (active) return { ...active };
+  const archived = inMemoryArchivedClients.find(
+    (client) => client.id === clientId && !isLegacyDemoRecord(client),
+  );
+  return archived ? { ...archived } : undefined;
+}
+
+export function saveClients(clients: StoredClient[]): void {
+  inMemoryClients = clients
+    .filter((client) => !isLegacyDemoRecord(client))
+    .map((client) => ({ ...client }));
+  clientsHydratedFromSupabase = true;
+  dispatchClientsUpdated();
+}
+
+export function addClient(client: StoredClient): void {
+  if (isLegacyDemoRecord(client)) return;
+  const existing = [...inMemoryClients];
+  const idx = existing.findIndex((c) => c.id === client.id);
+  if (idx > -1) {
+    existing[idx] = { ...client };
+  } else {
+    existing.unshift({ ...client });
+  }
+  saveClients(existing);
+}
+
+export function getArchivedClients(): ArchivedClient[] {
+  return inMemoryArchivedClients
+    .filter((client) => !isLegacyDemoRecord(client))
+    .map((client) => ({ ...client }));
 }
 
 export function saveArchivedClients(clients: ArchivedClient[]): void {
-  const liveArchived = clients.filter(client => !isLegacyDemoRecord(client));
-  localStorage.setItem(scopedKey(SCOPED_ARCHIVED_STORE_KEY), JSON.stringify(liveArchived));
-  window.dispatchEvent(new Event('nidoClientsUpdated'));
+  inMemoryArchivedClients = clients
+    .filter((client) => !isLegacyDemoRecord(client))
+    .map((client) => ({ ...client }));
+  dispatchClientsUpdated();
 }
 
 export function archiveClientById(clientId: string): ArchivedClient | undefined {
   const current = getClients();
-  const target = current.find(client => client.id === clientId);
+  const target = current.find((client) => client.id === clientId);
   if (!target) return undefined;
   const archivedRecord: ArchivedClient = {
     ...target,
-    status: "archived",
-    archivedOn: new Date().toISOString().split("T")[0],
+    status: 'archived',
+    archivedOn: new Date().toISOString().split('T')[0],
   };
-  saveClients(current.filter(client => client.id !== clientId));
-  const archived = getArchivedClients().filter(client => client.id !== clientId);
+  saveClients(current.filter((client) => client.id !== clientId));
+  const archived = getArchivedClients().filter((client) => client.id !== clientId);
   saveArchivedClients([archivedRecord, ...archived]);
   return archivedRecord;
 }
 
 export function restoreArchivedClient(clientId: string): StoredClient | undefined {
   const archived = getArchivedClients();
-  const target = archived.find(client => client.id === clientId);
+  const target = archived.find((client) => client.id === clientId);
   if (!target) return undefined;
   const { archivedOn: _archivedOn, ...restored } = target;
   const restoredClient: StoredClient = {
     ...restored,
-    status: restored.status === "archived" ? "active" : (restored.status || "active"),
+    status: restored.status === 'archived' ? 'active' : restored.status || 'active',
   };
-  saveArchivedClients(archived.filter(client => client.id !== clientId));
+  saveArchivedClients(archived.filter((client) => client.id !== clientId));
   addClient(restoredClient);
   return restoredClient;
 }

@@ -10,6 +10,8 @@ import * as masterCatalogueApi from "@/lib/masterCatalogueApi";
 import * as vendorProductsApi from "@/lib/vendorProductsApi";
 import * as clientPriceEngineApi from "@/lib/clientPriceEngineApi";
 import * as vendorsApi from "@/lib/vendorsApi";
+import { saveClients, resetAuthoritativeClientsCache } from "@/lib/clientStore";
+import { saveClientCatalog, resetAuthoritativeClientCatalogCache } from "@/lib/clientCatalogStore";
 
 const clientUuid1 = "11111111-1111-4111-8111-111111111111";
 
@@ -57,10 +59,9 @@ describe("ClientCatalogPage & ShopPage Supabase integration", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
-    localStorage.setItem(
-      "nido_clients_v1",
-      JSON.stringify([{ id: clientUuid1, name: "Beta Corp", status: "Active" }]),
-    );
+    resetAuthoritativeClientsCache();
+    resetAuthoritativeClientCatalogCache();
+    saveClients([{ id: clientUuid1, name: "Beta Corp", status: "Active" }]);
     localStorage.setItem("nido_shop_selected_client", clientUuid1);
   });
 
@@ -146,7 +147,7 @@ describe("ClientCatalogPage & ShopPage Supabase integration", () => {
       retailMarketPrices: {},
     });
     vi.spyOn(clientCatalogApi, "loadClientCatalogFromSupabase").mockImplementation(async (cid) => {
-      localStorage.setItem("nido_client_catalogs", JSON.stringify({ [cid]: [sampleEntry] }));
+      saveClientCatalog(cid, [sampleEntry]);
       return [sampleEntry];
     });
 

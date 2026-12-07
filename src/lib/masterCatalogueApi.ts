@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import {
   getCatalogProducts,
+  isCatalogHydrated,
   normalizeCatalogProductName,
   setCatalogProductsCache,
   type CatalogProduct,
@@ -159,6 +160,20 @@ function assertSupabaseFrom() {
 }
 
 const MASTER_CATALOGUE_BATCH_SIZE = 1000;
+let inFlightMasterCataloguePromise: Promise<CatalogProduct[]> | null = null;
+
+export async function hydrateMasterCatalogueFromSupabase(force = false): Promise<CatalogProduct[]> {
+  if (!force && isCatalogHydrated()) {
+    return getCatalogProducts();
+  }
+  if (!force && inFlightMasterCataloguePromise) {
+    return inFlightMasterCataloguePromise;
+  }
+  inFlightMasterCataloguePromise = loadMasterCatalogueFromSupabase().finally(() => {
+    inFlightMasterCataloguePromise = null;
+  });
+  return inFlightMasterCataloguePromise;
+}
 
 export async function loadMasterCatalogueFromSupabase(): Promise<CatalogProduct[]> {
   assertSupabaseFrom();

@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Plus, ArrowLeft, Trash2, Save, Paperclip, X, Loader2 } from 'lucide-react';
-import { getClients, type StoredClient } from '@/lib/clientStore';
-import { getCatalogProducts, type CatalogProduct } from '@/lib/catalogStore';
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from '@/lib/clientStore';
+import { getCatalogProducts, isCatalogHydrated, type CatalogProduct } from '@/lib/catalogStore';
+import { hydrateMasterCatalogueFromSupabase } from '@/lib/masterCatalogueApi';
 import { getProductCategoryTaxMap } from '@/lib/taxEngine';
 import { saveQuote, getQuoteById, allocateQuoteNumber, type StoredQuote, type QuoteLineItem, type SupportingDoc } from '@/lib/quoteStore';
 import { validateRequiredDocumentFields } from '@/lib/documentValidation';
@@ -48,9 +49,29 @@ export default function SalesQuoteFormPage() {
   const { id } = useParams<{ id: string }>();
   const isEdit = Boolean(id);
 
-  const clients = useMemo(() => getClients().filter(c => !c.status || c.status === 'active'), []);
-  const products = useMemo(() => getCatalogProducts(), []);
+  const [clients, setClients] = useState<StoredClient[]>(() =>
+    getClients().filter(c => !c.status || c.status === 'active'),
+  );
+  const [products, setProducts] = useState<CatalogProduct[]>(() => getCatalogProducts());
   const taxMap = useMemo(() => getProductCategoryTaxMap(), []);
+
+  useEffect(() => {
+    const syncClients = () =>
+      setClients(getClients().filter(c => !c.status || c.status === 'active'));
+    const syncProducts = () => setProducts(getCatalogProducts());
+    window.addEventListener('nidoClientsUpdated', syncClients);
+    window.addEventListener('catalogUpdated', syncProducts);
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().catch(() => { });
+    }
+    if (!isCatalogHydrated()) {
+      void hydrateMasterCatalogueFromSupabase().catch(() => { });
+    }
+    return () => {
+      window.removeEventListener('nidoClientsUpdated', syncClients);
+      window.removeEventListener('catalogUpdated', syncProducts);
+    };
+  }, []);
 
   // ── Quote Information ────────────────────────────────────────────────────────
   const [quoteNumber, setQuoteNumber] = useState<string>(() => {
@@ -342,10 +363,9 @@ export default function SalesQuoteFormPage() {
     <div className="space-y-6" onClick={() => setShowClientDropdown(false)}>
       {/* Toast */}
       {toast && (
-        <div className={`fixed top-4 right-4 z-50 px-5 py-3 rounded-lg shadow-lg text-sm font-medium transition-all ${
-          toast.type === 'success' ? 'bg-green-600 text-white' :
-          toast.type === 'warn' ? 'bg-yellow-500 text-white' : 'bg-red-600 text-white'
-        }`}>
+        <div className={`fixed top-4 right-4 z-50 px-5 py-3 rounded-lg shadow-lg text-sm font-medium transition-all ${toast.type === 'success' ? 'bg-green-600 text-white' :
+            toast.type === 'warn' ? 'bg-yellow-500 text-white' : 'bg-red-600 text-white'
+          }`}>
           {toast.msg}
         </div>
       )}

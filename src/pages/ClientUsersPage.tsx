@@ -30,7 +30,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { usePermissions } from "@/contexts/PermissionsContext";
 import { getPortalUsersByClient, getPortalRoles, createPortalRolePermission, PORTAL_MODULES, provisionPortalUser, updatePortalUser, type PortalRole } from "@/lib/portalUserStore";
-import { getClients, addClient } from "@/lib/clientStore";
+import { getClients, addClient, hydrateClientsFromSupabase, isClientsHydrated } from "@/lib/clientStore";
 import {
   loadClientAccessDataFromSupabase,
   provisionClientUserInSupabase,
@@ -1170,6 +1170,9 @@ function EditUserPage({ clientId, clientName, availableRoles, user, onBack, onSa
       form.orgAccess,
     ]));
     refreshClients();
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().catch(() => {});
+    }
     window.addEventListener("nidoClientsUpdated", refreshClients);
     return () => window.removeEventListener("nidoClientsUpdated", refreshClients);
   }, [clientName, user.clientName, user.id]);

@@ -7,8 +7,10 @@ import {
 } from "lucide-react";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { filterVendorComparisonsByPreferred, getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
-import { getCatalogProducts } from "@/lib/catalogStore";
+import { filterVendorComparisonsByPreferred, getClientCatalog, isClientCatalogHydrated, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
+import { getCatalogProducts, isCatalogHydrated } from "@/lib/catalogStore";
+import { hydrateClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
+import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import {
   getAllProductPricing,
   getSlabDiscountPct,
@@ -248,17 +250,33 @@ export default function ProductDetailPage() {
     setQty(value => Math.max(Math.max(1, refreshed.moq || 1), value));
   }, [vendorComps, selectedVendor, product?.moq]);
 
-  // Load related products from client catalog
+  // Load related products from client catalog (hydrating from Supabase if needed)
   useEffect(() => {
     if (!clientId || !product) return;
-    const vendorMatches = getVendorMatchMap();
-    const entries = getClientCatalog(clientId);
-    const all = entries.map(e => entryToProduct(e, vendorMatches));
-    const related = all
-      .filter(p => p.productCode !== product.productCode)
-      .sort((a, b) => (a.category === product.category ? -1 : 1) - (b.category === product.category ? -1 : 1))
-      .slice(0, 4);
-    setRelatedProducts(related);
+    let active = true;
+    const computeRelated = () => {
+      if (!active) return;
+      const vendorMatches = getVendorMatchMap();
+      const entries = getClientCatalog(clientId);
+      const all = entries.map(e => entryToProduct(e, vendorMatches));
+      const related = all
+        .filter(p => p.productCode !== product.productCode)
+        .sort((a, b) => (a.category === product.category ? -1 : 1) - (b.category === product.category ? -1 : 1))
+        .slice(0, 4);
+      setRelatedProducts(related);
+    };
+    computeRelated();
+    if (!isClientCatalogHydrated(clientId) || !isCatalogHydrated()) {
+      void Promise.all([
+        hydrateClientCatalogFromSupabase(clientId),
+        hydrateMasterCatalogueFromSupabase(),
+      ])
+        .then(computeRelated)
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
   }, [clientId, product?.productCode]);
 
   if (!product) {

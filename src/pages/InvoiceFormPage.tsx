@@ -5,7 +5,9 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   allocateInvoiceNumber,
   getInvoiceById,
-  saveInvoice,
+  hydrateInvoicesFromSupabase,
+  isInvoicesHydrated,
+  saveInvoiceToSupabase,
   type InvoiceLineItem,
   type InvoiceStatus,
   type StoredInvoice,
@@ -13,7 +15,7 @@ import {
 import { getActiveQuotes } from '@/lib/quoteStore';
 import { getActiveOrders } from '@/lib/salesOrderStore';
 import { useMyOrders } from '@/contexts/MyOrdersContext';
-import { getClients } from '@/lib/clientStore';
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated } from '@/lib/clientStore';
 import { getEffectiveTaxPctForCategory, getHsnCodes, getProductCategoryTaxMap, getSacCodes } from '@/lib/taxEngine';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatCurrency } from '@/lib/formatters';
@@ -122,9 +124,9 @@ function getOrderSubOrderId(orderId: string, subOrderId: string | undefined, ind
 }
 
 const SOURCE_TABS: { key: ImportSource; label: string }[] = [
-  { key: 'order',      label: 'Order'        },
-  { key: 'quotation',  label: 'Quotation'    },
-  { key: 'salesorder', label: 'Sales Order'  },
+  { key: 'order', label: 'Order' },
+  { key: 'quotation', label: 'Quotation' },
+  { key: 'salesorder', label: 'Sales Order' },
   { key: 'shippedproduct', label: 'Shipped Products' },
 ];
 
@@ -143,25 +145,34 @@ export default function InvoiceFormPage() {
 
   // ── Data sources ─────────────────────────────────────────────────────────
   const { orders: myOrders } = useMyOrders();
-  const quotations  = useMemo(() => getActiveQuotes(),  []);
-  const salesOrders = useMemo(() => getActiveOrders(),  []);
+  const quotations = useMemo(() => getActiveQuotes(), []);
+  const salesOrders = useMemo(() => getActiveOrders(), []);
 
   // ── Import-panel state ───────────────────────────────────────────────────
-  const [importSource,    setImportSource]    = useState<ImportSource>('order');
-  const [selectedRef,     setSelectedRef]     = useState('');
+  const [importSource, setImportSource] = useState<ImportSource>('order');
+  const [selectedRef, setSelectedRef] = useState('');
   const [selectedShippedRefs, setSelectedShippedRefs] = useState<string[]>([]);
   const [importedRefLabel, setImportedRefLabel] = useState('');
   const didAutoImport = useRef(false);
 
   // ── Header fields ────────────────────────────────────────────────────────
   const [invoiceNumber, setInvoiceNumber] = useState(existing?.invoiceNumber || '');
-  const [invoiceDate,   setInvoiceDate]   = useState(existing?.invoiceDate   || today());
-  const [dueDate,       setDueDate]       = useState(existing?.dueDate       || today());
-  const [poReference,   setPoReference]   = useState(existing?.poReference   || '');
+  const [invoiceDate, setInvoiceDate] = useState(existing?.invoiceDate || today());
+  const [dueDate, setDueDate] = useState(existing?.dueDate || today());
+  const [poReference, setPoReference] = useState(existing?.poReference || '');
   const [placeOfSupply, setPlaceOfSupply] = useState(existing?.placeOfSupply || '');
-  const [status,        setStatus]        = useState<InvoiceStatus>(
+  const [status, setStatus] = useState<InvoiceStatus>(
     existing?.status || (isOrderProformaFlow ? 'Proforma Invoice' : 'Draft'),
   );
+
+  useEffect(() => {
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().catch(() => { });
+    }
+    if (!isInvoicesHydrated()) {
+      void hydrateInvoicesFromSupabase().catch(() => { });
+    }
+  }, []);
 
   useEffect(() => {
     // Existing documents retain their original number. New documents allocate
@@ -184,23 +195,23 @@ export default function InvoiceFormPage() {
   }, [existing, status]);
 
   // ── Client fields ────────────────────────────────────────────────────────
-  const [clientName,       setClientName]       = useState(existing?.clientName       || '');
-  const [contactPerson,    setContactPerson]    = useState(existing?.contactPerson    || '');
-  const [clientGstin,      setClientGstin]      = useState(existing?.clientGstin      || '');
-  const [clientContact,    setClientContact]    = useState(existing?.clientContact    || '');
-  const [clientContacts,   setClientContacts]  = useState<string[]>(() => {
+  const [clientName, setClientName] = useState(existing?.clientName || '');
+  const [contactPerson, setContactPerson] = useState(existing?.contactPerson || '');
+  const [clientGstin, setClientGstin] = useState(existing?.clientGstin || '');
+  const [clientContact, setClientContact] = useState(existing?.clientContact || '');
+  const [clientContacts, setClientContacts] = useState<string[]>(() => {
     const stored = existing?.clientContacts?.filter(Boolean);
     if (stored?.length) return stored;
     return existing?.clientContact
       ? existing.clientContact.split(',').map((email) => email.trim()).filter(Boolean)
       : [];
   });
-  const [additionalEmail,  setAdditionalEmail] = useState('');
+  const [additionalEmail, setAdditionalEmail] = useState('');
   const [returnedItemCount, setReturnedItemCount] = useState(0);
-  const [billingAddress,   setBillingAddress]   = useState(existing?.billingAddress   || '');
-  const [shippingAddress,  setShippingAddress]  = useState(existing?.shippingAddress  || '');
-  const [shippingStateCode,setShippingStateCode]= useState(existing?.shippingStateCode|| '');
-  const [shippingAttn,     setShippingAttn]     = useState(existing?.shippingAttn     || '');
+  const [billingAddress, setBillingAddress] = useState(existing?.billingAddress || '');
+  const [shippingAddress, setShippingAddress] = useState(existing?.shippingAddress || '');
+  const [shippingStateCode, setShippingStateCode] = useState(existing?.shippingStateCode || '');
+  const [shippingAttn, setShippingAttn] = useState(existing?.shippingAttn || '');
 
   // ── Line items ───────────────────────────────────────────────────────────
   const [lineItems, setLineItems] = useState<InvoiceLineItem[]>(existing?.lineItems || [blankItem()]);
@@ -210,19 +221,19 @@ export default function InvoiceFormPage() {
 
   // ── Totals & charges ─────────────────────────────────────────────────────
   const [shippingCharges, setShippingCharges] = useState(existing?.shippingCharges ?? 0);
-  const [platformFee,     setPlatformFee]     = useState(existing?.platformFee     ?? 0);
-  const [adjustment,      setAdjustment]      = useState(existing?.adjustment      ?? 0);
+  const [platformFee, setPlatformFee] = useState(existing?.platformFee ?? 0);
+  const [adjustment, setAdjustment] = useState(existing?.adjustment ?? 0);
 
   // ── Text sections ────────────────────────────────────────────────────────
-  const [notes,           setNotes]           = useState(existing?.notes           || '');
+  const [notes, setNotes] = useState(existing?.notes || '');
   const [termsConditions, setTermsConditions] = useState(existing?.termsConditions || '');
 
   // ── Bank details ─────────────────────────────────────────────────────────
-  const [bankName,        setBankName]        = useState(existing?.bankName        || '');
+  const [bankName, setBankName] = useState(existing?.bankName || '');
   const [bankAccountName, setBankAccountName] = useState(existing?.bankAccountName || '');
-  const [bankAccountNo,   setBankAccountNo]   = useState(existing?.bankAccountNo   || '');
-  const [bankIfsc,        setBankIfsc]        = useState(existing?.bankIfsc        || '');
-  const [bankBranch,      setBankBranch]      = useState(existing?.bankBranch      || '');
+  const [bankAccountNo, setBankAccountNo] = useState(existing?.bankAccountNo || '');
+  const [bankIfsc, setBankIfsc] = useState(existing?.bankIfsc || '');
+  const [bankBranch, setBankBranch] = useState(existing?.bankBranch || '');
 
   const populatedLineItems = lineItems.filter((item) => item.description.trim());
   const canCreateProforma = populatedLineItems.length > 0
@@ -302,19 +313,19 @@ export default function InvoiceFormPage() {
     if (!items || items.length === 0) return;
     setLineItems(
       items.map((li) => ({
-        id:          `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        description: li.name         || '',
-        itemDetails: li.description  || '',
-        hsnSac:      li.hsnSac       || '',
-        quantity:    li.qty          || 1,
-        rate:        li.rate         || 0,
-        discount:    li.discount     || 0,
-        taxPercent:  li.taxPercent   ?? 18,
-        taxType:     'IGST' as const,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        description: li.name || '',
+        itemDetails: li.description || '',
+        hsnSac: li.hsnSac || '',
+        quantity: li.qty || 1,
+        rate: li.rate || 0,
+        discount: li.discount || 0,
+        taxPercent: li.taxPercent ?? 18,
+        taxType: 'IGST' as const,
         productType: li.productType,
-         physicalType: li.physicalType,
-         fulfillmentType: li.fulfillmentType,
-         category: li.category,
+        physicalType: li.physicalType,
+        fulfillmentType: li.fulfillmentType,
+        category: li.category,
         commercialTerms: li.commercialTerms,
       }))
     );
@@ -344,7 +355,7 @@ export default function InvoiceFormPage() {
     const gstin = String(client?.gstin || client?.gstNumber || (order as any).clientGstin || '');
     const clientState = String(
       client?.billingState || client?.billing_state || order.deliveryDetails?.state
-        || (order as any).placeOfSupply || '',
+      || (order as any).placeOfSupply || '',
     );
     const clientEmails = [
       ...(Array.isArray((client as any)?.emails) ? (client as any).emails : []),
@@ -390,8 +401,8 @@ export default function InvoiceFormPage() {
         : (shippedSubOrderIds || []);
       const scopedItems = selectedSubOrderIds.length > 0
         ? order.cartItems.filter((ci, index) =>
-            selectedSubOrderIds.includes(getOrderSubOrderId(order.id, ci.subOrderId, index)),
-          )
+          selectedSubOrderIds.includes(getOrderSubOrderId(order.id, ci.subOrderId, index)),
+        )
         : order.cartItems;
       const invoiceableItems = scopedItems.filter((ci, index) => {
         const itemStatus = String(getOrderSubItemStatus(
@@ -403,8 +414,8 @@ export default function InvoiceFormPage() {
       });
       const eligibleItems = isProformaMode
         ? invoiceableItems.filter((ci) =>
-            isPhysicalOrHybridProduct(getOrderProductTypeMetadata(ci)),
-          )
+          isPhysicalOrHybridProduct(getOrderProductTypeMetadata(ci)),
+        )
         : invoiceableItems;
       if (isProformaMode && eligibleItems.length < invoiceableItems.length) {
         toast.warning(
@@ -417,11 +428,11 @@ export default function InvoiceFormPage() {
           const productMetadata = getOrderProductTypeMetadata(ci);
           // Selected vendor tax is snapshotted on the order. Legacy orders
           // continue to resolve their rate from the current tax settings.
-          const gstRate    = typeof ci.checkoutGstRate === 'number'
+          const gstRate = typeof ci.checkoutGstRate === 'number'
             ? ci.checkoutGstRate
             : typeof ci.gstSnapshot === 'number'
               ? ci.gstSnapshot
-            : getEffectiveTaxPctForCategory(ci.category || '');
+              : getEffectiveTaxPctForCategory(ci.category || '');
           // Cart prices are GST-inclusive for display, but vendor-selected
           // orders also carry the exact client selling price before GST.
           // Use that pre-tax snapshot so the invoice adds GST exactly once.
@@ -434,12 +445,12 @@ export default function InvoiceFormPage() {
           const preTaxRate = hasCheckoutSellingPrice
             ? Math.max(0, ci.checkoutUnitPriceExclGst as number)
             : hasClientSellingPrice
-            ? Math.max(0, ci.clientSellingPriceExclGst as number)
-            : typeof ci.checkoutUnitPriceInclusive === 'number' && gstRate > 0
-              ? Math.round((ci.checkoutUnitPriceInclusive * 100 / (100 + gstRate)) * 100) / 100
-              : gstRate > 0
-              ? Math.round((ci.priceNum * 100 / (100 + gstRate)) * 100) / 100
-              : (ci.priceNum || 0);
+              ? Math.max(0, ci.clientSellingPriceExclGst as number)
+              : typeof ci.checkoutUnitPriceInclusive === 'number' && gstRate > 0
+                ? Math.round((ci.checkoutUnitPriceInclusive * 100 / (100 + gstRate)) * 100) / 100
+                : gstRate > 0
+                  ? Math.round((ci.priceNum * 100 / (100 + gstRate)) * 100) / 100
+                  : (ci.priceNum || 0);
           const discountPct = typeof ci.cartDiscountPct === 'number' && Number.isFinite(ci.cartDiscountPct)
             ? Math.max(0, Math.min(99.99, ci.cartDiscountPct))
             : 0;
@@ -447,18 +458,18 @@ export default function InvoiceFormPage() {
             ? Math.round((preTaxRate / (1 - discountPct / 100)) * 100) / 100
             : preTaxRate;
           return {
-            id:          `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            description: ci.name         || '',
+            id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            description: ci.name || '',
             itemDetails: ci.specs?.join(', ') || '',
-            subOrderId:  getOrderSubOrderId(order.id, ci.subOrderId, order.cartItems?.indexOf(ci) ?? 0),
-            hsnSac:      ci.hsnSnapshot || getCategoryCode(ci.category, ci.productType || ci.physicalType),
-            quantity:    ci.quantity     || 1,
-            rate:        preTaxRate,
-            discount:    0,
+            subOrderId: getOrderSubOrderId(order.id, ci.subOrderId, order.cartItems?.indexOf(ci) ?? 0),
+            hsnSac: ci.hsnSnapshot || getCategoryCode(ci.category, ci.productType || ci.physicalType),
+            quantity: ci.quantity || 1,
+            rate: preTaxRate,
+            discount: 0,
             discountPct: discountPct > 0 ? discountPct : undefined,
             originalRate: discountPct > 0 && originalRate > preTaxRate ? originalRate : undefined,
-            taxPercent:  gstRate,
-            taxType:     'IGST' as const,
+            taxPercent: gstRate,
+            taxType: 'IGST' as const,
             productType: productMetadata.productType || productMetadata.physicalType,
             physicalType: productMetadata.physicalType,
             fulfillmentType: productMetadata.fulfillmentType,
@@ -538,29 +549,29 @@ export default function InvoiceFormPage() {
     const quote = quotations.find((q) => q.id === refId);
     if (!quote) return;
 
-    setClientName(quote.clientName       || '');
+    setClientName(quote.clientName || '');
     setContactPerson(quote.contactPerson || '');
-      setClientGstin(quote.clientGstin     || '');
-      setClientContact((quote as any).emails?.[0] || '');
-      setClientContacts(Array.from(new Set(((quote as any).emails || []).filter(Boolean))));
-    setBillingAddress(quote.billingAddress  || '');
+    setClientGstin(quote.clientGstin || '');
+    setClientContact((quote as any).emails?.[0] || '');
+    setClientContacts(Array.from(new Set(((quote as any).emails || []).filter(Boolean))));
+    setBillingAddress(quote.billingAddress || '');
     setShippingAddress(quote.shippingAddress || quote.billingAddress || '');
-    setPlaceOfSupply(quote.placeOfSupply   || '');
+    setPlaceOfSupply(quote.placeOfSupply || '');
     setPoReference(quote.quoteNumber);
     if (quote.shippingCharges) setShippingCharges(quote.shippingCharges);
-    if (quote.adjustment)      setAdjustment(quote.adjustment);
-    if (quote.customerNotes)   setNotes(quote.customerNotes);
+    if (quote.adjustment) setAdjustment(quote.adjustment);
+    if (quote.customerNotes) setNotes(quote.customerNotes);
     if (quote.termsConditions) setTermsConditions(quote.termsConditions);
 
     applyLineItems(
       (quote.lineItems || []).map((li) => ({
-        name:        li.name,
+        name: li.name,
         description: li.description,
-        hsnSac:      li.hsnSac,
-        qty:         li.qty,
-        rate:        li.rate,
-        discount:    li.discount,
-        taxPercent:  li.taxPercent,
+        hsnSac: li.hsnSac,
+        qty: li.qty,
+        rate: li.rate,
+        discount: li.discount,
+        taxPercent: li.taxPercent,
         productType: li.productType,
         commercialTerms: li.commercialTerms,
       }))
@@ -574,29 +585,29 @@ export default function InvoiceFormPage() {
     const order = salesOrders.find((o) => o.id === refId);
     if (!order) return;
 
-    setClientName(order.clientName       || '');
+    setClientName(order.clientName || '');
     setContactPerson(order.contactPerson || '');
-      setClientGstin(order.clientGstin     || '');
-      setClientContact(order.emails?.[0] || '');
-      setClientContacts(Array.from(new Set((order.emails || []).filter(Boolean))));
-    setBillingAddress(order.billingAddress  || '');
+    setClientGstin(order.clientGstin || '');
+    setClientContact(order.emails?.[0] || '');
+    setClientContacts(Array.from(new Set((order.emails || []).filter(Boolean))));
+    setBillingAddress(order.billingAddress || '');
     setShippingAddress(order.shippingAddress || order.billingAddress || '');
-    setPlaceOfSupply(order.placeOfSupply   || '');
+    setPlaceOfSupply(order.placeOfSupply || '');
     setPoReference(order.orderNumber);
     if (order.shippingCharges) setShippingCharges(order.shippingCharges);
-    if (order.adjustment)      setAdjustment(order.adjustment);
-    if (order.customerNotes)   setNotes(order.customerNotes);
+    if (order.adjustment) setAdjustment(order.adjustment);
+    if (order.customerNotes) setNotes(order.customerNotes);
     if (order.termsConditions) setTermsConditions(order.termsConditions);
 
     applyLineItems(
       (order.lineItems || []).map((li) => ({
-        name:        li.name,
+        name: li.name,
         description: li.description,
-        hsnSac:      li.hsnSac,
-        qty:         li.qty,
-        rate:        li.rate,
-        discount:    li.discount,
-        taxPercent:  li.taxPercent,
+        hsnSac: li.hsnSac,
+        qty: li.qty,
+        rate: li.rate,
+        discount: li.discount,
+        taxPercent: li.taxPercent,
         productType: li.productType,
         commercialTerms: li.commercialTerms,
       }))
@@ -609,8 +620,8 @@ export default function InvoiceFormPage() {
   function handleRefSelect(refId: string) {
     setSelectedRef(refId);
     if (!refId) { setImportedRefLabel(''); return; }
-    if (importSource === 'order')      importFromOrder(refId);
-    if (importSource === 'quotation')  importFromQuotation(refId);
+    if (importSource === 'order') importFromOrder(refId);
+    if (importSource === 'quotation') importFromQuotation(refId);
     if (importSource === 'salesorder') importFromSalesOrder(refId);
   }
 
@@ -669,13 +680,13 @@ export default function InvoiceFormPage() {
           ? o.id === restrictedOrderId
           : o.status === 'Delivered')
         .map((o) => ({
-          id:    o.id,
+          id: o.id,
           label: `${o.id} — ${o.client} (${o.totalAmount})`,
         }));
     }
     if (importSource === 'quotation') {
       return quotations.map((q) => ({
-        id:    q.id,
+        id: q.id,
         label: `${q.quoteNumber} — ${q.clientName} (${fmt(q.grandTotal)})`,
       }));
     }
@@ -699,14 +710,14 @@ export default function InvoiceFormPage() {
     }
     // salesorder
     return salesOrders.map((o) => ({
-      id:    o.id,
+      id: o.id,
       label: `${o.orderNumber} — ${o.clientName} (${fmt(o.grandTotal)})`,
     }));
   }, [importSource, myOrders, quotations, salesOrders, isOrderProformaFlow, restrictedOrderId]);
 
   // ── Computed totals ───────────────────────────────────────────────────────
-  const grossSubtotal     = lineItems.reduce((sum, item) => sum + item.quantity * item.rate, 0);
-  const totalDiscount     = lineItems.reduce((sum, item) => sum + (item.discount ?? 0), 0);
+  const grossSubtotal = lineItems.reduce((sum, item) => sum + item.quantity * item.rate, 0);
+  const totalDiscount = lineItems.reduce((sum, item) => sum + (item.discount ?? 0), 0);
   const totalTaxableValue = grossSubtotal - totalDiscount;
 
   // GST slab breakdown (grouped by tax rate, same as quotes page)
@@ -714,11 +725,11 @@ export default function InvoiceFormPage() {
     const map: Record<number, { taxable: number; cgst: number; sgst: number }> = {};
     for (const item of lineItems) {
       const taxable = Math.max(0, item.quantity * item.rate - (item.discount ?? 0));
-      const rate    = item.taxPercent;
+      const rate = item.taxPercent;
       if (!map[rate]) map[rate] = { taxable: 0, cgst: 0, sgst: 0 };
       map[rate].taxable += taxable;
-      map[rate].cgst    += taxable * (rate / 2) / 100;
-      map[rate].sgst    += taxable * (rate / 2) / 100;
+      map[rate].cgst += taxable * (rate / 2) / 100;
+      map[rate].sgst += taxable * (rate / 2) / 100;
     }
     return Object.entries(map)
       .filter(([, v]) => v.taxable > 0)
@@ -726,7 +737,7 @@ export default function InvoiceFormPage() {
       .sort((a, b) => a.rate - b.rate);
   }, [lineItems]);
 
-  const totalGst   = gstSlabs.reduce((s, sl) => s + sl.cgst + sl.sgst, 0);
+  const totalGst = gstSlabs.reduce((s, sl) => s + sl.cgst + sl.sgst, 0);
   const grandTotal = totalTaxableValue + totalGst + shippingCharges + platformFee + adjustment;
 
   const updateItem = <K extends keyof InvoiceLineItem>(
@@ -783,50 +794,52 @@ export default function InvoiceFormPage() {
       clientId: matchingClient?.id || (existing?.clientName === clientName.trim() ? existing.clientId : undefined),
       clientName: clientName.trim(),
       contactPerson,
-      clientGstin:      clientGstin      || undefined,
-      clientContact:    (clientContacts.join(', ') || clientContact).trim() || undefined,
-      clientContacts:   clientContacts.filter(Boolean).length ? clientContacts.filter(Boolean) : undefined,
+      clientGstin: clientGstin || undefined,
+      clientContact: (clientContacts.join(', ') || clientContact).trim() || undefined,
+      clientContacts: clientContacts.filter(Boolean).length ? clientContacts.filter(Boolean) : undefined,
       billingAddress,
-      shippingAddress:  shippingAddress   || billingAddress,
-      shippingStateCode:shippingStateCode || undefined,
-      shippingAttn:     shippingAttn      || undefined,
+      shippingAddress: shippingAddress || billingAddress,
+      shippingStateCode: shippingStateCode || undefined,
+      shippingAttn: shippingAttn || undefined,
       invoiceDate,
       dueDate,
-      poReference:    poReference    || undefined,
+      poReference: poReference || undefined,
       originatingOrderId: originatingOrderId || existing?.originatingOrderId || undefined,
-      placeOfSupply:  placeOfSupply  || undefined,
+      placeOfSupply: placeOfSupply || undefined,
       status,
       lineItems,
       grossSubtotal,
       totalDiscount,
-      subtotal:   totalTaxableValue,
-      totalTax:   totalGst,
+      subtotal: totalTaxableValue,
+      totalTax: totalGst,
       shippingCharges,
       platformFee,
       adjustment,
       grandTotal,
       notes,
       termsConditions: termsConditions || undefined,
-      bankName:        bankName        || undefined,
+      bankName: bankName || undefined,
       bankAccountName: bankAccountName || undefined,
-      bankAccountNo:   bankAccountNo   || undefined,
-      bankIfsc:        bankIfsc        || undefined,
-      bankBranch:      bankBranch      || undefined,
+      bankAccountNo: bankAccountNo || undefined,
+      bankIfsc: bankIfsc || undefined,
+      bankBranch: bankBranch || undefined,
       payments: existing?.payments || [],
       activity: [
         ...(existing?.activity || []),
         {
           id: `${Date.now()}-activity`,
           date: today(),
-          title:       existing ? 'Invoice updated' : 'Invoice created',
+          title: existing ? 'Invoice updated' : 'Invoice created',
           description: existing ? 'Invoice details were updated.' : 'Invoice was created as a draft.',
         },
       ],
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
-    if (!saveInvoice(invoice)) {
-      toast.error('Proforma invoices can be created only for physical and hybrid products.');
+    try {
+      invoice = await saveInvoiceToSupabase(invoice);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to save invoice to database.');
       return;
     }
 
@@ -907,7 +920,11 @@ export default function InvoiceFormPage() {
           ],
           updatedAt: new Date().toISOString(),
         };
-        saveInvoice(invoice);
+        try {
+          invoice = await saveInvoiceToSupabase(invoice);
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Proforma email sent, but saving status failed.');
+        }
       }
     }
 
@@ -956,11 +973,10 @@ export default function InvoiceFormPage() {
                     key={key}
                     type="button"
                     onClick={() => handleSourceChange(key)}
-                    className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-colors ${
-                      importSource === key
+                    className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-colors ${importSource === key
                         ? 'bg-blue-600 border-blue-600 text-white'
                         : 'bg-white border-blue-300 text-blue-700 hover:bg-blue-100'
-                    }`}
+                      }`}
                   >
                     {label}
                   </button>
@@ -970,62 +986,62 @@ export default function InvoiceFormPage() {
               {/* ── Reference number dropdown ── */}
               <div className="flex items-center gap-3 flex-wrap">
                 <div className="flex-1 min-w-[260px]">
-                   {importSource === 'shippedproduct' ? (
-                     <div
-                       role="group"
-                       aria-label="Shipped products"
-                       className="max-h-52 w-full overflow-y-auto rounded-lg border border-blue-300 bg-white p-1"
-                     >
-                       {refOptions.length === 0 ? (
-                         <p className="px-3 py-2 text-sm text-gray-500">No shipped products found</p>
-                       ) : (
-                         refOptions.map((opt) => (
-                           <label
-                             key={opt.id}
-                             className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-900 hover:bg-blue-50"
-                           >
-                             <input
-                               type="checkbox"
-                               checked={selectedShippedRefs.includes(opt.id)}
-                               onChange={() => handleShippedProductToggle(opt.id)}
-                               className="h-4 w-4 accent-blue-600"
-                             />
-                             <span>{opt.label}</span>
-                           </label>
-                         ))
-                       )}
-                     </div>
-                   ) : (
-                     <select
-                       value={selectedRef}
-                       onChange={(e) => handleRefSelect(e.target.value)}
-                       className="w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                     >
-                       <option value="">
-                         {importSource === 'order'
-                           ? '— Select an Order —'
-                           : importSource === 'quotation'
-                           ? '— Select a Quotation —'
-                           : '— Select a Sales Order —'}
-                       </option>
-                       {refOptions.length === 0 ? (
-                         <option disabled>No records found</option>
-                       ) : (
-                         refOptions.map((opt) => (
-                           <option key={opt.id} value={opt.id}>
-                             {opt.label}
-                           </option>
-                         ))
-                       )}
-                     </select>
-                   )}
-                   {importSource === 'shippedproduct' && (
-                     <p className="mt-1 text-xs text-blue-700">
-                       Select multiple shipped products from the same main order.
-                     </p>
-                   )}
+                  {importSource === 'shippedproduct' ? (
+                    <div
+                      role="group"
+                      aria-label="Shipped products"
+                      className="max-h-52 w-full overflow-y-auto rounded-lg border border-blue-300 bg-white p-1"
+                    >
+                      {refOptions.length === 0 ? (
+                        <p className="px-3 py-2 text-sm text-gray-500">No shipped products found</p>
+                      ) : (
+                        refOptions.map((opt) => (
+                          <label
+                            key={opt.id}
+                            className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-900 hover:bg-blue-50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedShippedRefs.includes(opt.id)}
+                              onChange={() => handleShippedProductToggle(opt.id)}
+                              className="h-4 w-4 accent-blue-600"
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      value={selectedRef}
+                      onChange={(e) => handleRefSelect(e.target.value)}
+                      className="w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">
+                        {importSource === 'order'
+                          ? '— Select an Order —'
+                          : importSource === 'quotation'
+                            ? '— Select a Quotation —'
+                            : '— Select a Sales Order —'}
+                      </option>
+                      {refOptions.length === 0 ? (
+                        <option disabled>No records found</option>
+                      ) : (
+                        refOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  )}
+                  {importSource === 'shippedproduct' && (
+                    <p className="mt-1 text-xs text-blue-700">
+                      Select multiple shipped products from the same main order.
+                    </p>
+                  )}
                 </div>
-                 {(selectedRef || selectedShippedRefs.length > 0) && (
+                {(selectedRef || selectedShippedRefs.length > 0) && (
                   <button
                     type="button"
                     onClick={() => { clearImport(); }}
@@ -1047,8 +1063,8 @@ export default function InvoiceFormPage() {
                   {importSource === 'order'
                     ? 'No orders found. Create orders from the Shop or Procure section.'
                     : importSource === 'quotation'
-                    ? 'No quotations found. Create one under Transactions → Sales → Quotes.'
-                    : 'No sales orders found. Create one under Transactions → Sales → Orders.'}
+                      ? 'No quotations found. Create one under Transactions → Sales → Quotes.'
+                      : 'No sales orders found. Create one under Transactions → Sales → Orders.'}
                 </p>
               )}
             </div>
@@ -1088,18 +1104,18 @@ export default function InvoiceFormPage() {
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value as InvoiceStatus)}
-                    disabled={isOrderProformaFlow}
+                disabled={isOrderProformaFlow}
                 className={inputCls}
               >
-                    {isOrderProformaFlow ? (
-                      <option>Proforma Invoice</option>
-                    ) : (
-                      <>
-                        <option>Draft</option>
-                        <option>Proforma Invoice</option>
-                        <option>Paid</option><option>Overdue</option><option>Cancelled</option>
-                      </>
-                    )}
+                {isOrderProformaFlow ? (
+                  <option>Proforma Invoice</option>
+                ) : (
+                  <>
+                    <option>Draft</option>
+                    <option>Proforma Invoice</option>
+                    <option>Paid</option><option>Overdue</option><option>Cancelled</option>
+                  </>
+                )}
               </select>
             </Label>
             {populatedLineItems.length > 0 && !canCreateProforma && (
@@ -1301,10 +1317,10 @@ export default function InvoiceFormPage() {
               <tbody>
                 {lineItems.map((item, idx) => {
                   const itemIsDigital = isDigitalDocumentProduct(item);
-                  const disc    = item.discount ?? 0;
+                  const disc = item.discount ?? 0;
                   const taxable = Math.max(0, item.quantity * item.rate - disc);
-                  const gst     = taxable * (item.taxPercent / 100);
-                  const amt     = taxable + gst;
+                  const gst = taxable * (item.taxPercent / 100);
+                  const amt = taxable + gst;
                   const discountPct = Math.max(0, Math.min(99.99, Number(item.discountPct) || 0));
                   const originalRate = Number(item.originalRate) || 0;
                   const hasDiscount = discountPct > 0 && originalRate > item.rate;

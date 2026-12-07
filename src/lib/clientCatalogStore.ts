@@ -1,7 +1,8 @@
-// Client Catalog Store — persists each client's catalog products to localStorage
-// keyed by clientId so ShopPage can read them per-client.
+// Client Catalog Store — authoritative in-memory cache populated from Supabase
+// (`client_catalogue_items`), keyed by clientId.
 
-import type { CatalogVariation } from './catalogStore';
+import type { CatalogProduct, CatalogVariation } from './catalogStore';
+import { getPrefix } from './configService';
 
 export interface ClientCatalogEntry {
   productCode: string;
@@ -34,31 +35,108 @@ export interface ClientCatalogEntry {
   warranty?: string;
 }
 
-const STORE_KEY = 'nido_client_catalogs';
+const LEGACY_CLIENT_CATALOG_KEYS = ['nido_client_catalogs', 'nido_cpc_counter'] as const;
 
-type ClientStore = Record<string, ClientCatalogEntry[]>;
+let inMemoryClientCatalogs: Record<string, ClientCatalogEntry[]> = {};
+const hydratedClientCatalogIds = new Set<string>();
+let inMemoryCpcCounter = 0;
 
-function read(): ClientStore {
+function cleanupLegacyClientCatalogStorageKeys(): void {
+  if (typeof localStorage === 'undefined') return;
   try {
-    return JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    for (const key of LEGACY_CLIENT_CATALOG_KEYS) {
+      localStorage.removeItem(key);
+    }
   } catch {
-    return {};
+    // Ignore storage access errors in restricted environments.
   }
 }
 
-function write(store: ClientStore): void {
-  localStorage.setItem(STORE_KEY, JSON.stringify(store));
-  window.dispatchEvent(new Event('clientCatalogUpdated'));
+function dispatchClientCatalogUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('clientCatalogUpdated'));
+  }
+}
+
+export function isClientCatalogHydrated(clientId: string): boolean {
+  return hydratedClientCatalogIds.has(clientId);
+}
+
+export function resetAuthoritativeClientCatalogCache(clientId?: string): void {
+  if (clientId) {
+    delete inMemoryClientCatalogs[clientId];
+    hydratedClientCatalogIds.delete(clientId);
+  } else {
+    inMemoryClientCatalogs = {};
+    hydratedClientCatalogIds.clear();
+    inMemoryCpcCounter = 0;
+  }
 }
 
 export function getClientCatalog(clientId: string): ClientCatalogEntry[] {
-  return read()[clientId] || [];
+  return (inMemoryClientCatalogs[clientId] || []).map((entry) => ({ ...entry }));
 }
 
 export function saveClientCatalog(clientId: string, entries: ClientCatalogEntry[]): void {
-  const store = read();
-  store[clientId] = entries;
-  write(store);
+  inMemoryClientCatalogs[clientId] = entries.map((entry) => ({ ...entry }));
+  hydratedClientCatalogIds.add(clientId);
+  cleanupLegacyClientCatalogStorageKeys();
+  dispatchClientCatalogUpdated();
+}
+
+export function propagateMasterProductUpdateToClientCatalogs(product: CatalogProduct): void {
+  const specs: string[] = (product.specifications ?? []).map(
+    (s) => `${s.specification}: ${s.value}${s.unit ? ' ' + s.unit : ''}`.trim(),
+  );
+  const generalSpecs: { label: string; value: string }[] = (product.generalSpecs ?? []).map(
+    (s) => ({ label: s.category, value: s.attributeValue }),
+  );
+
+  let clientChanged = false;
+  for (const clientId of Object.keys(inMemoryClientCatalogs)) {
+    inMemoryClientCatalogs[clientId] = inMemoryClientCatalogs[clientId].map((e) => {
+      if (e.productCode !== product.masterProductCode) return e;
+      clientChanged = true;
+      return {
+        ...e,
+        productCode: product.masterProductCode,
+        sku: product.skuCode,
+        name: product.productName,
+        category: product.category,
+        subcategory: product.subcategory,
+        brand: product.brand,
+        tags: product.tags ?? [],
+        productType: product.productType,
+        physicalType: product.physicalType,
+        img: product.images?.[0] ?? e.img ?? '',
+        images: product.images ?? [],
+        description: product.description,
+        specs,
+        generalSpecs,
+        productNotes: product.productNotes,
+        videoUrl: product.videoUrl,
+        warranty: product.warranty,
+        variations: product.variations ?? [],
+      };
+    });
+  }
+  if (clientChanged) {
+    dispatchClientCatalogUpdated();
+  }
+}
+
+export function removeMasterProductFromClientCatalogs(masterProductCode: string): void {
+  let clientChanged = false;
+  for (const clientId of Object.keys(inMemoryClientCatalogs)) {
+    const before = inMemoryClientCatalogs[clientId].length;
+    inMemoryClientCatalogs[clientId] = inMemoryClientCatalogs[clientId].filter(
+      (e) => e.productCode !== masterProductCode,
+    );
+    if (inMemoryClientCatalogs[clientId].length !== before) clientChanged = true;
+  }
+  if (clientChanged) {
+    dispatchClientCatalogUpdated();
+  }
 }
 
 /** Filters vendor comparison rows to only the client's preferred vendors when configured. */
@@ -89,9 +167,6 @@ export function removeFromClientCatalog(clientId: string, productCode: string): 
 // highest CPC number ever issued. Monotonic — never reused, even when entries
 // are removed or edited. Bootstrapped from existing entries on first use.
 
-const CPC_COUNTER_KEY = 'nido_cpc_counter';
-import { getPrefix } from './configService';
-
 function getClientProductPrefix(): string {
   return getPrefix('clientProductCode') || 'CPC-';
 }
@@ -102,14 +177,8 @@ function getCpcRegex(): RegExp {
 }
 
 function readCpcCounter(): number {
-  try {
-    const raw = localStorage.getItem(CPC_COUNTER_KEY);
-    if (raw !== null) return Math.max(0, parseInt(raw, 10) || 0);
-  } catch { /* ignore */ }
-  // First run: bootstrap from existing entries
-  const store = read();
-  let max = 0;
-  for (const entries of Object.values(store)) {
+  let max = inMemoryCpcCounter;
+  for (const entries of Object.values(inMemoryClientCatalogs)) {
     for (const e of entries) {
       const m = getCpcRegex().exec(e.cpc?.trim() ?? '');
       if (m) {
@@ -118,11 +187,12 @@ function readCpcCounter(): number {
       }
     }
   }
+  inMemoryCpcCounter = max;
   return max;
 }
 
 function writeCpcCounter(value: number): void {
-  try { localStorage.setItem(CPC_COUNTER_KEY, String(value)); } catch { /* ignore */ }
+  inMemoryCpcCounter = Math.max(inMemoryCpcCounter, value);
 }
 
 /**
