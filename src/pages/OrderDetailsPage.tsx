@@ -300,13 +300,6 @@ function VendorSelectionModal({ sub, clientId = "", selectedVendorId, excludedVe
 
   const validateDigitalVendor = (c: VendorComparisonRow): { ok: boolean; missing: string[]; reason: string } => {
     if (!isDigital) return { ok: true, missing: [], reason: "" };
-    if (c.digitalAvailability === "not_available") {
-      return {
-        ok: false,
-        missing: [],
-        reason: "Product is marked Not Available (No Stock) for this vendor.",
-      };
-    }
     if (clientConfigEntries.length === 0) {
       return { ok: true, missing: [], reason: "" };
     }
@@ -339,9 +332,9 @@ function VendorSelectionModal({ sub, clientId = "", selectedVendorId, excludedVe
     return { ok: true, missing: [], reason: "" };
   };
 
-  // Use the stock value exactly as entered in vendor product assignment.
+  // Digital products always have unlimited stock; physical products use vendor stock.
   const getVendorStock = (c: VendorComparisonRow): number =>
-    isDigital ? (c.digitalAvailability === "not_available" ? 0 : Math.max(sub.qty, 999999)) : c.stock;
+    isDigital ? Math.max(sub.qty, 999999) : c.stock;
 
   const fmt = (n: number) =>
     "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

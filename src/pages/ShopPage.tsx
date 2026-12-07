@@ -1044,9 +1044,9 @@ function ConfiguredServiceProductCard({
     : 0;
   const canUseVendor = (vendor: VendorComparisonRow) =>
     isDigitalProduct(product)
-      ? vendor.digitalAvailability !== "not_available"
+      ? true
       : canVendorFulfillMoq(vendor);
-  const isDigitalNoStock = isDigitalProduct(product) && vendorComps.length > 0 && vendorComps.every(v => !canUseVendor(v));
+  const isDigitalNoStock = false;
   const canAdd = !isImpersonating && product.inStock && !isDigitalNoStock && !!selectedVendor && canUseVendor(selectedVendor) && !isInCart;
   const handleAdd = (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -1320,7 +1320,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
   const tenureBilling = getTenureBilling(productType);
   const canUseVendor = (vendor: VendorComparisonRow) =>
     isDigital
-      ? vendor.digitalAvailability !== "not_available"
+      ? true
       : canVendorFulfillMoq(vendor);
   const isDigitalNoStock = isDigital && vendorComps.length > 0 && vendorComps.every(v => !canUseVendor(v));
   const isInCart = !!selectedVendor && items.some(item =>

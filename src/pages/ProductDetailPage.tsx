@@ -289,7 +289,7 @@ export default function ProductDetailPage() {
   const productQuantityLabel = getQuantityLabel(productType);
   const canUseVendor = (vendor: VendorComparisonRow) =>
     isDigitalOnlyType(productType)
-      ? vendor.digitalAvailability !== "not_available"
+      ? true
       : canVendorFulfillMoq(vendor);
   const vendorMoq = selectedVendor?.moq ?? product.moq;
   const vendorMaxQty = selectedVendor && !isDigitalOnlyType(productType) && selectedVendor.stock > 0

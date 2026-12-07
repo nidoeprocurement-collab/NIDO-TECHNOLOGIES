@@ -420,30 +420,9 @@ function SelectedProductsTable({
                 </td>
                 <td className="px-3 py-3">
                   {digital ? (
-                    <div className="space-y-1">
-                      <select
-                        value={row.digitalAvailability}
-                        onChange={(e) =>
-                          updateRow(
-                            row.catalogProduct.id,
-                            "digitalAvailability",
-                            e.target.value as "available" | "not_available",
-                          )
-                        }
-                        aria-label={`${row.catalogProduct.productName} Availability`}
-                        className="w-full min-w-[116px] px-2 py-1.5 text-xs font-medium border border-gray-200 rounded-md bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        <option value="available">Available</option>
-                        <option value="not_available">Not Available</option>
-                      </select>
-                      <div className="flex items-center gap-1.5 text-[10px]">
-                        <span className={`font-semibold ${availability.isUnlimited ? "text-gray-800" : "text-red-600"}`}>
-                          {availability.primary}
-                        </span>
-                        {availability.isUnlimited && (
-                          <span className="font-medium text-emerald-600">· Instant</span>
-                        )}
-                      </div>
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-gray-800">Unlimited</span>
+                      <span className="font-medium text-emerald-600">· Instant</span>
                     </div>
                   ) : (
                     <input
@@ -654,7 +633,7 @@ export default function AddVendorProductsPage() {
       stock: existing.stock,
       vendorProductCode: existing.vendorProductCode,
       variations: Array.isArray(existing.variations) ? existing.variations : [],
-      digitalAvailability: existing.digitalAvailability === "not_available" ? "not_available" : "available",
+      digitalAvailability: isDigitalCatalogProduct(row.catalogProduct) ? "available" : undefined,
     }]);
   }, [editProductId, isEditMode, vendorId]);
 
@@ -1278,9 +1257,7 @@ export default function AddVendorProductsPage() {
                       </p>
                       <p className="text-sm font-semibold text-gray-900 mt-0.5">
                         {isDigitalCatalogProduct(row.catalogProduct)
-                          ? row.digitalAvailability === "not_available"
-                            ? "No Stock"
-                            : "Unlimited · Instant"
+                          ? "Unlimited · Instant"
                           : row.stock}
                       </p>
                     </div>
