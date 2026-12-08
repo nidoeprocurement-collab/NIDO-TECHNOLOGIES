@@ -13,7 +13,7 @@ import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import { loadClientPricingSettingsFromSupabase } from "@/lib/clientPriceEngineApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { getCatalogProducts, type CatalogVariation } from "@/lib/catalogStore";
-import { getClients as getStoredClients } from "@/lib/clientStore";
+import { getClients as getStoredClients, hydrateClientsFromSupabase, isClientsHydrated } from "@/lib/clientStore";
 import {
   getAllProductPricing,
   updateWinningVendorMoq,
@@ -2072,8 +2072,11 @@ export default function ShopPage() {
     setClients(loadClients());
     const onUpdate = () => setClients(loadClients());
     window.addEventListener('nidoClientsUpdated', onUpdate);
+    if (!isClientPortalUser && !isClientsHydrated()) {
+      void hydrateClientsFromSupabase().catch(() => {});
+    }
     return () => window.removeEventListener('nidoClientsUpdated', onUpdate);
-  }, []);
+  }, [isClientPortalUser]);
 
   useEffect(() => {
     const refreshUsers = () => setPortalUsersRevision(value => value + 1);
