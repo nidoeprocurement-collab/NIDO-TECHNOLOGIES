@@ -6899,7 +6899,8 @@ export default function MyOrderPage() {
                                      } catch (pdfError) {
                                        console.warn("Confirmed PO PDF generation failed:", pdfError);
                                      }
-                                    navigate(`/vendor-orders/${po.poNumber}`);
+                                    setPoRefreshKey(k => k + 1);
+                                    toast.success(`Purchase Order ${po.poNumber} confirmed.`);
                                   } catch (error: any) {
                                     setApprovalError(error?.message || "Approval service is unavailable. The PO was not confirmed.");
                                   }
