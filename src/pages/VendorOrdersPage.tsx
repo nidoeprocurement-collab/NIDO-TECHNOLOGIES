@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS } from "@/lib/utils";
 import { useNavigate } from "react-router-dom";
 import { POLink, OrderLink } from "@/components/shared/IdLinks";
-import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePO, type StoredPO } from "@/lib/purchaseOrderStore";
+import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePOAndPersist, type StoredPO } from "@/lib/purchaseOrderStore";
 import { loadPurchaseOrdersFromSupabase } from "@/lib/purchaseOrdersApi";
 import { derivePOFulfillmentStatus } from "@/lib/orderFulfillmentStatus";
 import { getProcurementSLA } from "@/lib/slaEngine";
@@ -379,7 +379,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
     performBulkStatusUpdate(bulkStatus as OrderStatus);
   };
 
-  const performBulkStatusUpdate = (status: OrderStatus, cancelReason?: string) => {
+  const performBulkStatusUpdate = async (status: OrderStatus, cancelReason?: string) => {
     // Cancellation is terminal; delivered and already-cancelled POs cannot
     // be cancelled again.
     const eligible = [...selected].filter(id => {
@@ -390,23 +390,40 @@ export default function VendorOrderList(scope: VendorScope = {}) {
       toast.show("Use each purchase order's details to update its fulfillment status.");
       return;
     }
-    // Cancellation is the only safe bulk lifecycle action; other transitions
-    // require line-level tracking, inventory, and notification updates.
+    const reason = cancelReason || "Cancelled from Vendor Orders";
+    let succeeded = 0;
+    let failed = 0;
     for (const id of eligible) {
-      updatePO(id, { status: "Cancelled", cancelReason: cancelReason || "Cancelled from Vendor Orders" });
+      const po = getPOByNumber(id);
+      if (!po) continue;
+      const updatedLines = (po.items || []).map((li) =>
+        String(li.status || "").toLowerCase() === "cancelled"
+          ? li
+          : { ...li, status: "Cancelled", cancelReason: reason, cancelSource: "vendor-po" as const },
+      );
+      try {
+        await updatePOAndPersist(id, { status: "Cancelled", cancelReason: reason, items: updatedLines });
+        succeeded++;
+      } catch {
+        failed++;
+      }
     }
-    setOrders(loadOrders());
+    await syncOrdersFromSupabase();
     const skipped = selected.size - eligible.length;
-    toast.show(
-      skipped > 0
-        ? `${eligible.length} PO(s) cancelled. ${skipped} delivered or already-cancelled PO(s) were skipped.`
-        : `${eligible.length} PO(s) cancelled.`
-    );
+    if (failed > 0) {
+      toast.show(`${succeeded} PO(s) cancelled, ${failed} failed to sync with Supabase.`);
+    } else {
+      toast.show(
+        skipped > 0
+          ? `${succeeded} PO(s) cancelled. ${skipped} delivered or already-cancelled PO(s) were skipped.`
+          : `${succeeded} PO(s) cancelled.`
+      );
+    }
     setStatusModal(false); setBulkStatus(""); setConfirmBulkCancel(false); setBulkCancelReason("");
     setSelected(new Set());
   };
 
-  const applyBulkNotes = (note: string, visibility: string) => {
+  const applyBulkNotes = async (note: string, visibility: string) => {
     if (selected.size === 0) { toast.show("Select at least one order first"); return; }
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
@@ -421,16 +438,24 @@ export default function VendorOrderList(scope: VendorScope = {}) {
       visibility,
     };
     let persisted = 0;
-    [...selected].forEach(poNumber => {
+    let failed = 0;
+    for (const poNumber of [...selected]) {
       const po = getPOByNumber(poNumber);
-      if (po) {
-        updatePO(poNumber, { notes: [newNote, ...(po.notes || [])] });
+      if (!po) continue;
+      try {
+        await updatePOAndPersist(poNumber, { notes: [newNote, ...(po.notes || [])] });
         persisted++;
+      } catch {
+        failed++;
       }
-    });
-    toast.show(persisted > 0
-      ? `Note added to ${persisted} order(s)`
-      : `Note saved (orders will show it when reopened)`
+    }
+    await syncOrdersFromSupabase();
+    toast.show(
+      failed > 0
+        ? `Added note to ${persisted} order(s), ${failed} failed.`
+        : persisted > 0
+          ? `Note added to ${persisted} order(s)`
+          : `No matching orders updated.`
     );
     setNotesModal(false); setBulkNote("");
   };

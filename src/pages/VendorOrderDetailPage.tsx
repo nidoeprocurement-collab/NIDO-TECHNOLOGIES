@@ -3,7 +3,8 @@ import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS, resolveTrac
 import { useParams, useNavigate } from "react-router-dom";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
-import { getPODisplayStatus, getPOByNumber, updatePO, appendPOActivity, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
+import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
+import { loadPurchaseOrderByNumberFromSupabase } from "@/lib/purchaseOrdersApi";
 import { generateBillPdf } from "@/lib/billPdf";
 import { downloadPaymentMadePdf } from "@/lib/paymentMadePdf";
 import { getAvailabilityLabel } from "@/lib/productCommercialTerms";
@@ -1333,11 +1334,17 @@ export default function VendorOrderDetailPage() {
 
   const poKey = id || "PO-10034";
 
-  // Load from shared PO store if available, else fall back to static mock data
+  const [poLoadState, setPoLoadState] = useState<"loading" | "loaded" | "missing" | "error">(() =>
+    getPOByNumber(poKey) ? "loaded" : "loading",
+  );
+  const [poLoadError, setPoLoadError] = useState("");
+  const [poReloadNonce, setPoReloadNonce] = useState(0);
+  const [isSavingPO, setIsSavingPO] = useState(false);
+
   const realPO: StoredPO | undefined = getPOByNumber(poKey);
   const initialData = realPO
     ? storedPOToDetail(realPO)
-    : (PO_DATA[poKey] || { ...PO_DATA.default, poNumber: poKey });
+    : { ...PO_DATA.default, poNumber: poKey };
   const linkedMasterOrder = masterOrders.find(order =>
     order.id === (realPO?.orderId || initialData.linkedMasterOrder),
   );
@@ -1455,20 +1462,59 @@ export default function VendorOrderDetailPage() {
     if (isDelivered) setShowUploadDocument(false);
   }, [isDelivered]);
 
-  // Reset all state when navigating between different PO detail pages
+  // Hydrate the exact PO from Supabase when opening the detail page so direct
+  // navigation and reloads never render stale or static mock data.
   useEffect(() => {
-    const po = getPOByNumber(poKey);
-    const data = po
-      ? storedPOToDetail(po)
-      : (PO_DATA[poKey] || { ...PO_DATA.default, poNumber: poKey });
-    setOrderStatus(data.status);
-    setItems(data.items);
-    setDocuments(data.documents);
-    setNotes(data.notes);
-    setAssignment(data.assignment);
-    setCancelled(false);
-    setPoCancelReason(po?.cancelReason || "");
-  }, [poKey]);
+    let active = true;
+    const applyLoadedPO = (po: StoredPO | undefined | null) => {
+      if (!active) return;
+      if (!po) {
+        setPoLoadState("missing");
+        return;
+      }
+      const data = storedPOToDetail(po);
+      setOrderStatus(data.status);
+      setItems(data.items);
+      setDocuments(data.documents);
+      setNotes(data.notes);
+      setAssignment(data.assignment);
+      setCancelled(po.status === "Cancelled");
+      setPoCancelReason(po.cancelReason || "");
+      setPoLoadError("");
+      setPoLoadState("loaded");
+    };
+
+    const existing = getPOByNumber(poKey);
+    if (existing) {
+      applyLoadedPO(existing);
+    } else {
+      setPoLoadState("loading");
+      setPoLoadError("");
+    }
+
+    void (async () => {
+      try {
+        const authed = await hasAuthenticatedSupabaseSession();
+        if (!active) return;
+        if (!authed) {
+          applyLoadedPO(getPOByNumber(poKey));
+          return;
+        }
+        const fetched = await loadPurchaseOrderByNumberFromSupabase(poKey);
+        applyLoadedPO(fetched);
+      } catch (err) {
+        if (!active) return;
+        setPoLoadError(err instanceof Error ? err.message : `Unable to load Purchase Order ${poKey} from Supabase.`);
+        if (!getPOByNumber(poKey)) {
+          setPoLoadState("error");
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [poKey, poReloadNonce]);
 
   // Keep an already-open PO detail page in sync when the master-order page
   // updates a line's tracking or cancellation reason in the shared store.
@@ -1481,7 +1527,9 @@ export default function VendorOrderDetailPage() {
       setItems(data.items);
       setDocuments(data.documents);
       setNotes(data.notes);
+      setCancelled(latest.status === "Cancelled");
       setPoCancelReason(latest.cancelReason || "");
+      setPoLoadState("loaded");
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === "nido_all_purchase_orders") refreshFromStore();
@@ -1661,44 +1709,55 @@ export default function VendorOrderDetailPage() {
       }
     }
   };
-  const confirmItemCancel = (reason: string) => {
-    if (!pendingItemCancel || isDraft || isAssignmentPending) return;
+  const confirmItemCancel = async (reason: string) => {
+    if (!pendingItemCancel || isDraft || isAssignmentPending || isSavingPO) return;
     const itemIndex = items.findIndex(it => it.id === pendingItemCancel.id);
     const itemToCancel = items[itemIndex];
     if (
       !itemToCancel ||
+      itemToCancel.status === "Cancelled" ||
       itemToCancel.status === "Shipped" ||
       itemToCancel.status === "Delivered" ||
       (isDigitalDocumentProduct(itemToCancel) &&
         hasDigitalLicenseBeenProvisioned(itemToCancel.status, itemToCancel.qty))
     ) return;
-    setItems(prev => prev.map(it => it.id === pendingItemCancel.id ? { ...it, status: "Cancelled", cancelReason: reason } : it));
+
     const po = getPOByNumber(poKey);
-    if (po && itemIndex >= 0) {
-      const currentLine = po.items[itemIndex];
-      const previousStatus = currentLine?.status || "Pending";
-      const updatedLines = po.items.map((line, index) => index === itemIndex
-        ? { ...line, status: "Cancelled", cancelReason: reason, cancelSource: "vendor-po" as const }
-        : line);
-      const activeLines = updatedLines.filter(line => String(line.status || "").toLowerCase() !== "cancelled");
-      updatePO(poKey, {
+    if (!po || itemIndex < 0) return;
+
+    const targetItemId = pendingItemCancel.id;
+    const targetItemName = pendingItemCancel.name;
+    const currentLine = po.items[itemIndex];
+    const previousStatus = currentLine?.status || itemToCancel.status || "Pending";
+    const updatedLines = po.items.map((line, index) => index === itemIndex
+      ? { ...line, status: "Cancelled", cancelReason: reason, cancelSource: "vendor-po" as const }
+      : line);
+    const activeLines = updatedLines.filter(line => String(line.status || "").toLowerCase() !== "cancelled");
+    const poWasConfirmed = isPOConfirmed(po);
+    const poWasDraft = String(po.status || "").toLowerCase() === "draft";
+
+    setIsSavingPO(true);
+    try {
+      const persistedPO = await updatePOAndPersist(poKey, {
         ...getPOAggregateAfterLineCancellation(updatedLines),
         ...(activeLines.length === 0 ? { status: "Cancelled" as const, cancelReason: reason } : {}),
       });
-      if (activeLines.length === 0) {
-        setCancelled(true);
-        setOrderStatus("Cancelled");
-        setPoCancelReason(reason);
-      }
+
+      const reconciled = storedPOToDetail(persistedPO);
+      setItems(reconciled.items);
+      setOrderStatus(reconciled.status);
+      setCancelled(persistedPO.status === "Cancelled");
+      setPoCancelReason(persistedPO.cancelReason || "");
+
       if (currentLine?.productCode && po.vendorId && currentLine.qty > 0) {
-        if (isPOConfirmed(po)) {
+        if (poWasConfirmed) {
           restoreAllocatedPhysicalStock(
             po.vendorId,
             currentLine.productCode,
             currentLine.qty,
             `Vendor cancelled PO ${po.poNumber} item`,
           );
-        } else if (String(po.status || "").toLowerCase() === "draft") {
+        } else if (poWasDraft) {
           releaseVendorReservation(
             po.vendorId,
             currentLine.productCode,
@@ -1707,6 +1766,7 @@ export default function VendorOrderDetailPage() {
           );
         }
       }
+
       const subOrderId = currentLine?.subOrderId || po.subOrderIds?.[itemIndex] || po.subOrderId;
       if (subOrderId) {
         setOrders(prev => prev.map(order => order.id !== po.orderId
@@ -1727,11 +1787,18 @@ export default function VendorOrderDetailPage() {
         ));
         reopenSubOrderForVendorSelection(po.orderId, subOrderId);
       }
-      const text = `${pendingItemCancel.name} PO line changed from ${previousStatus} to Cancelled by the vendor. Reason: ${reason}`;
-      const activity = makePOActivity(text, "status-change", `activity_item_cancel_${poKey}_${pendingItemCancel.id}_${Date.now()}`);
+
+      const text = `${targetItemName} PO line changed from ${previousStatus} to Cancelled by the vendor. Reason: ${reason}`;
+      const activity = makePOActivity(text, "status-change", `activity_item_cancel_${poKey}_${targetItemId}_${Date.now()}`);
       recordPOActivity(activity);
+      setPendingItemCancel(null);
+      toast.success(activeLines.length === 0 ? `Purchase Order ${po.poNumber} cancelled.` : `Cancelled ${targetItemName}.`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to cancel PO item in Supabase.";
+      toast.error(message);
+    } finally {
+      setIsSavingPO(false);
     }
-    setPendingItemCancel(null);
   };
   const confirmItemProvisioned = (payload: {
     provisioningDetails: {
@@ -2127,6 +2194,57 @@ export default function VendorOrderDetailPage() {
       return updated;
     });
   };
+
+  if (!realPO && poLoadState === "loading") {
+    return (
+      <div style={{ fontFamily: "'Inter','Segoe UI',sans-serif", background: "#ffffff", minHeight: "100vh", color: "#111827" }}>
+        <div style={{ maxWidth: 1360, margin: "0 auto", padding: "48px 24px" }}>
+          <button onClick={() => navigate("/vendor-orders")} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "none", border: "none", color: "#4b5563", cursor: "pointer", fontSize: 13.5, fontWeight: 500, padding: 0, marginBottom: 18, fontFamily: "inherit" }}>
+            ← Back to Vendor Orders
+          </button>
+          <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: "40px 24px", textAlign: "center", color: "#6b7280", fontSize: 14 }}>
+            Loading Purchase Order {poKey}...
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!realPO && (poLoadState === "error" || poLoadState === "missing")) {
+    return (
+      <div style={{ fontFamily: "'Inter','Segoe UI',sans-serif", background: "#ffffff", minHeight: "100vh", color: "#111827" }}>
+        <div style={{ maxWidth: 1360, margin: "0 auto", padding: "48px 24px" }}>
+          <button onClick={() => navigate("/vendor-orders")} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "none", border: "none", color: "#4b5563", cursor: "pointer", fontSize: 13.5, fontWeight: 500, padding: 0, marginBottom: 18, fontFamily: "inherit" }}>
+            ← Back to Vendor Orders
+          </button>
+          <div style={{ background: poLoadState === "error" ? "#fef2f2" : "#fff", border: `1px solid ${poLoadState === "error" ? "#fecaca" : "#e5e7eb"}`, borderRadius: 10, padding: "40px 24px", textAlign: "center" }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: poLoadState === "error" ? "#991b1b" : "#111827", marginBottom: 8 }}>
+              {poLoadState === "error" ? `Unable to load Purchase Order ${poKey}` : `Purchase Order ${poKey} not found`}
+            </div>
+            <div style={{ fontSize: 13.5, color: "#6b7280", marginBottom: 18 }}>
+              {poLoadState === "error" ? poLoadError : "This purchase order does not exist or you do not have access to view it."}
+            </div>
+            <div style={{ display: "inline-flex", gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setPoReloadNonce((n) => n + 1)}
+                style={{ padding: "8px 16px", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", color: "#374151", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/vendor-orders")}
+                style={{ padding: "8px 16px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}
+              >
+                Back to Vendor Orders
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ fontFamily: "'Inter','Segoe UI',sans-serif", background: "#ffffff", minHeight: "100vh", color: "#111827" }}>
@@ -2879,14 +2997,31 @@ export default function VendorOrderDetailPage() {
       {showCancelPO && (
         <CancelPOModal
           poNumber={initialData.poNumber}
-          onConfirm={(reason) => {
-            // Restore vendor stock for all line items on this PO
+          onConfirm={async (reason) => {
+            if (isSavingPO) return;
             const po = getPOByNumber(poKey);
-            if (po) {
+            if (!po) return;
+            setIsSavingPO(true);
+            try {
+              const updatedLines = (po.items || []).map((li) =>
+                String(li.status || "").toLowerCase() === "cancelled"
+                  ? li
+                  : {
+                      ...li,
+                      status: "Cancelled",
+                      cancelReason: reason,
+                      cancelSource: "vendor-po" as const,
+                    },
+              );
+              const persistedPO = await updatePOAndPersist(poKey, {
+                ...getPOAggregateAfterLineCancellation(updatedLines),
+                status: "Cancelled",
+                cancelReason: reason,
+              });
               const storeMap = getAllVendorProducts();
               const vendorProducts = storeMap[po.vendorId] || [];
               for (const li of (po.items || [])) {
-                if (!li.productCode) continue;
+                if (!li.productCode || String(li.status || "").toLowerCase() === "cancelled") continue;
                 const match = vendorProducts.find(
                   p => p.masterProductCode === li.productCode && p.status === 'Active'
                 );
@@ -2895,15 +3030,19 @@ export default function VendorOrderDetailPage() {
                   updateVendorProduct(po.vendorId, match.id, { stock: String(current + li.qty) });
                 }
               }
-              // Persist the terminal status so the master order can mark every
-              // covered item inactive and prevent vendor re-selection.
-              updatePO(poKey, { status: "Cancelled", cancelReason: reason });
               const activity = makePOActivity(`Purchase Order ${po.poNumber} status changed from ${po.status} to Cancelled. Reason: ${reason}`, "status-change", `activity_po_cancelled_${po.poNumber}_${Date.now()}`);
               recordPOActivity(activity);
+              const reconciled = storedPOToDetail(persistedPO);
+              setItems(reconciled.items);
+              setCancelled(true);
+              setOrderStatus("Cancelled");
+              setPoCancelReason(persistedPO.cancelReason || reason);
+              toast.success(`Purchase Order ${po.poNumber} cancelled.`);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : "Unable to cancel Purchase Order in Supabase.");
+            } finally {
+              setIsSavingPO(false);
             }
-            setCancelled(true);
-            setOrderStatus("Cancelled");
-            setPoCancelReason(reason);
           }}
           onClose={() => setShowCancelPO(false)}
         />

@@ -6,7 +6,11 @@ import { getPrefix } from "./configService";
 import type { ProductCommercialTerms } from "./productCommercialTerms";
 import { syncMasterOrderFulfillmentStatus } from "./orderFulfillmentStatus";
 import { supabase } from "./supabase";
-import { savePOToSupabase, updatePOInSupabase } from "./purchaseOrdersApi";
+import {
+  loadPurchaseOrderByNumberFromSupabase,
+  savePOToSupabase,
+  updatePOInSupabase,
+} from "./purchaseOrdersApi";
 
 function syncPOAsync(fn: () => Promise<void>): void {
   try {
@@ -283,6 +287,21 @@ export function replacePOsFromSupabase(pos: StoredPO[]): void {
   }
 }
 
+export function upsertAuthoritativePO(po: StoredPO): void {
+  const all = [...authoritativePOs];
+  const idx = all.findIndex((p) => p.poNumber === po.poNumber);
+  if (idx >= 0) {
+    all[idx] = po;
+  } else {
+    all.unshift(po);
+  }
+  authoritativePOs = all;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("poCreated", { detail: { poNumber: po.poNumber, synced: true } }));
+    window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber: po.poNumber } }));
+  }
+}
+
 export function resetAuthoritativePOsCache(): void {
   authoritativePOs = [];
 }
@@ -310,6 +329,208 @@ export function savePO(po: StoredPO): void {
   try { window.dispatchEvent(new CustomEvent("poCreated", { detail: { poNumber: po.poNumber } })); } catch { /* SSR safe */ }
 }
 
+const pendingPOWrites = new Map<string, Promise<StoredPO>>();
+
+function canApplyPOChanges(existing: StoredPO, changes: Partial<StoredPO>): boolean {
+  if (existing.status === "Delivered" && changes.status && changes.status !== "Delivered") {
+    return false;
+  }
+  const hasShippedOrDeliveredItem = (existing.items || []).some((li) => {
+    const s = String(li.status || "").toLowerCase();
+    return s === "shipped" || s === "partially shipped" || s === "delivered" || s === "partially delivered";
+  });
+  if (
+    changes.status === "Delivered" &&
+    existing.status !== "Shipped" &&
+    existing.status !== "Partially Shipped" &&
+    existing.status !== "Partially Delivered" &&
+    existing.status !== "Delivered" &&
+    !hasShippedOrDeliveredItem
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function applyCancellationLinkedEffects(
+  po: StoredPO,
+  cancelReason: string | undefined,
+  cancelLinkedItems: boolean,
+): void {
+  const poNumber = po.poNumber;
+  const orderId = po.orderId;
+  const subOrderIds: string[] = po.subOrderIds?.length
+    ? po.subOrderIds
+    : [po.subOrderId].filter(Boolean);
+  const orderCancelledLineIds = new Set<string>();
+  const vendorCancelledLineIds = new Set<string>();
+  (po.items || []).forEach((line, index) => {
+    const subId = line.subOrderId || po.subOrderIds?.[index];
+    if (!subId || String(line.status || "").toLowerCase() !== "cancelled") return;
+    if (line.cancelSource === "order-details") orderCancelledLineIds.add(subId);
+    if (line.cancelSource === "vendor-po") vendorCancelledLineIds.add(subId);
+  });
+
+  try {
+    const posKey = `nido_pos_${orderId}`;
+    const createdPOs: Record<string, any> = JSON.parse(localStorage.getItem(posKey) || "{}");
+    let changed = false;
+    for (const key of Object.keys(createdPOs)) {
+      if (subOrderIds.includes(createdPOs[key]?.subOrderId)) {
+        delete createdPOs[key];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem(posKey, JSON.stringify(createdPOs));
+  } catch { /* storage unavailable */ }
+
+  try {
+    const vendorsKey = `nido_vendors_${orderId}`;
+    const vendors: Record<string, string> = JSON.parse(localStorage.getItem(vendorsKey) || "{}");
+    let changed = false;
+    for (const subId of subOrderIds) {
+      if (subId in vendors) { delete vendors[subId]; changed = true; }
+    }
+    if (changed) localStorage.setItem(vendorsKey, JSON.stringify(vendors));
+  } catch { /* storage unavailable */ }
+
+  const existingCancelledItemIds = new Set<string>();
+  try {
+    const itemStateKey = `nido_subitems_${orderId}`;
+    const itemState: Record<string, any> = JSON.parse(localStorage.getItem(itemStateKey) || "{}");
+    for (const subId of subOrderIds) {
+      const previouslyCancelled = itemState[subId]?.itemStatus === "Cancelled";
+      if (previouslyCancelled && !vendorCancelledLineIds.has(subId)) {
+        existingCancelledItemIds.add(subId);
+      }
+      const itemCancelled = cancelLinkedItems ||
+        orderCancelledLineIds.has(subId) ||
+        (previouslyCancelled && !vendorCancelledLineIds.has(subId));
+      itemState[subId] = {
+        ...(itemState[subId] || {}),
+        itemStatus: itemCancelled ? "Cancelled" : "Pending",
+        cancelReason: itemCancelled
+          ? itemState[subId]?.cancelReason || cancelReason || "Purchase order cancelled"
+          : "",
+        tracking: null,
+        trackingOwner: undefined,
+        updatedOn: new Date().toLocaleDateString("en-IN"),
+        ...(itemCancelled ? {} : {
+          selectedVendorId: null,
+          selectedVendorName: "",
+          vendorSelectionMeta: null,
+          stockAllocations: [],
+          referenceNumber: "",
+          serialNumber: "",
+        }),
+      };
+    }
+    localStorage.setItem(itemStateKey, JSON.stringify(itemState));
+    syncMasterOrderFulfillmentStatus(orderId);
+  } catch { /* storage unavailable */ }
+
+  try {
+    window.dispatchEvent(new CustomEvent("poCancelled", {
+      detail: { poNumber, orderId, subOrderIds },
+    }));
+    window.dispatchEvent(new CustomEvent("orderSubItemsUpdated", {
+      detail: {
+        orderId,
+        subOrderIds,
+        reason: cancelReason || "Purchase order cancelled",
+        reopenedSubOrderIds: subOrderIds.filter(subId =>
+          !cancelLinkedItems &&
+          !orderCancelledLineIds.has(subId) &&
+          !existingCancelledItemIds.has(subId),
+        ),
+      },
+    }));
+  } catch { /* SSR safe */ }
+}
+
+async function hasActiveSupabaseAuth(): Promise<boolean> {
+  try {
+    if (typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession !== "function") {
+      return false;
+    }
+    const { data } = await supabase.auth.getSession();
+    return Boolean(data?.session?.user?.id);
+  } catch {
+    return false;
+  }
+}
+
+export async function updatePOAndPersist(
+  poNumber: string,
+  changes: Partial<StoredPO>,
+  options: { cancelLinkedItems?: boolean } = {},
+): Promise<StoredPO> {
+  const previousWrite = pendingPOWrites.get(poNumber);
+  const runWrite = async (): Promise<StoredPO> => {
+    if (previousWrite) {
+      await previousWrite.catch(() => undefined);
+    }
+    const all = [...getAllPOs()];
+    const idx = all.findIndex((p) => p.poNumber === poNumber);
+    if (idx < 0) {
+      throw new Error(`Purchase Order ${poNumber} is not loaded.`);
+    }
+    const existing = all[idx];
+    if (!canApplyPOChanges(existing, changes)) {
+      return existing;
+    }
+
+    const optimistic: StoredPO = { ...existing, ...changes };
+    const authed = await hasActiveSupabaseAuth();
+    let finalPO: StoredPO = optimistic;
+
+    if (authed) {
+      try {
+        const persisted = await updatePOInSupabase(poNumber, changes, existing);
+        if (persisted) {
+          finalPO = persisted;
+        }
+      } catch (err) {
+        upsertAuthoritativePO(existing);
+        void loadPurchaseOrderByNumberFromSupabase(poNumber).catch(() => undefined);
+        throw err;
+      }
+    }
+
+    const latestAll = [...getAllPOs()];
+    const latestIdx = latestAll.findIndex((p) => p.poNumber === poNumber);
+    if (latestIdx >= 0) {
+      latestAll[latestIdx] = finalPO;
+    } else {
+      latestAll.unshift(finalPO);
+    }
+    authoritativePOs = latestAll;
+
+    if (changes.status === "Cancelled") {
+      applyCancellationLinkedEffects(finalPO, changes.cancelReason, options.cancelLinkedItems === true);
+    } else if (changes.status !== undefined || changes.items !== undefined) {
+      syncPOIdentifiersToClientOrder(finalPO);
+    }
+
+    try {
+      window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber } }));
+      window.dispatchEvent(new CustomEvent("poCreated", { detail: { poNumber } }));
+    } catch { /* SSR safe */ }
+
+    return finalPO;
+  };
+
+  const writePromise = runWrite();
+  pendingPOWrites.set(poNumber, writePromise);
+  try {
+    return await writePromise;
+  } finally {
+    if (pendingPOWrites.get(poNumber) === writePromise) {
+      pendingPOWrites.delete(poNumber);
+    }
+  }
+}
+
 export function updatePO(
   poNumber: string,
   changes: Partial<StoredPO>,
@@ -319,122 +540,14 @@ export function updatePO(
   const idx = all.findIndex((p) => p.poNumber === poNumber);
   if (idx >= 0) {
     const existing = all[idx];
-    if (existing.status === "Delivered" && changes.status && changes.status !== "Delivered") return;
-    const hasShippedOrDeliveredItem = (existing.items || []).some((li) => {
-      const s = String(li.status || "").toLowerCase();
-      return s === "shipped" || s === "partially shipped" || s === "delivered" || s === "partially delivered";
-    });
-    if (
-      changes.status === "Delivered" &&
-      existing.status !== "Shipped" &&
-      existing.status !== "Partially Shipped" &&
-      existing.status !== "Partially Delivered" &&
-      existing.status !== "Delivered" &&
-      !hasShippedOrDeliveredItem
-    ) return;
+    if (!canApplyPOChanges(existing, changes)) return;
     all[idx] = { ...all[idx], ...changes };
     authoritativePOs = all;
-    syncPOAsync(() => updatePOInSupabase(poNumber, changes));
+    syncPOAsync(() => updatePOInSupabase(poNumber, changes, existing).then(() => undefined));
     window.dispatchEvent(new Event("poActivityUpdated"));
 
-    // A PO cancellation is recorded globally, but does not itself cancel the
-    // customer sub-orders. Active lines return to Pending with the old vendor
-    // allocation cleared so Order Details can source them again. Explicit
-    // sub-order/master-order cancellations remain terminal.
     if (changes.status === "Cancelled") {
-      const po = all[idx];
-      const orderId = po.orderId;
-      const cancelLinkedItems = options.cancelLinkedItems === true;
-      const subOrderIds: string[] = po.subOrderIds?.length
-        ? po.subOrderIds
-        : [po.subOrderId].filter(Boolean);
-      const orderCancelledLineIds = new Set<string>();
-      const vendorCancelledLineIds = new Set<string>();
-      (po.items || []).forEach((line, index) => {
-        const subId = line.subOrderId || po.subOrderIds?.[index];
-        if (!subId || String(line.status || "").toLowerCase() !== "cancelled") return;
-        if (line.cancelSource === "order-details") orderCancelledLineIds.add(subId);
-        if (line.cancelSource === "vendor-po") vendorCancelledLineIds.add(subId);
-      });
-
-      try {
-        // Remove createdPOs entries for these sub-orders
-        const posKey = `nido_pos_${orderId}`;
-        const createdPOs: Record<string, any> = JSON.parse(localStorage.getItem(posKey) || "{}");
-        let changed = false;
-        for (const key of Object.keys(createdPOs)) {
-          if (subOrderIds.includes(createdPOs[key]?.subOrderId)) {
-            delete createdPOs[key];
-            changed = true;
-          }
-        }
-        if (changed) localStorage.setItem(posKey, JSON.stringify(createdPOs));
-      } catch { /* storage unavailable */ }
-
-      try {
-        // Remove vendor selection entries for these sub-orders
-        const vendorsKey = `nido_vendors_${orderId}`;
-        const vendors: Record<string, string> = JSON.parse(localStorage.getItem(vendorsKey) || "{}");
-        let changed = false;
-        for (const subId of subOrderIds) {
-          if (subId in vendors) { delete vendors[subId]; changed = true; }
-        }
-        if (changed) localStorage.setItem(vendorsKey, JSON.stringify(vendors));
-      } catch { /* storage unavailable */ }
-
-      const existingCancelledItemIds = new Set<string>();
-      try {
-        const itemStateKey = `nido_subitems_${orderId}`;
-        const itemState: Record<string, any> = JSON.parse(localStorage.getItem(itemStateKey) || "{}");
-        for (const subId of subOrderIds) {
-          const previouslyCancelled = itemState[subId]?.itemStatus === "Cancelled";
-          if (previouslyCancelled && !vendorCancelledLineIds.has(subId)) {
-            existingCancelledItemIds.add(subId);
-          }
-          const itemCancelled = cancelLinkedItems ||
-            orderCancelledLineIds.has(subId) ||
-            (previouslyCancelled && !vendorCancelledLineIds.has(subId));
-          itemState[subId] = {
-            ...(itemState[subId] || {}),
-            itemStatus: itemCancelled ? "Cancelled" : "Pending",
-            cancelReason: itemCancelled
-              ? itemState[subId]?.cancelReason || changes.cancelReason || "Purchase order cancelled"
-              : "",
-            tracking: null,
-            trackingOwner: undefined,
-            updatedOn: new Date().toLocaleDateString("en-IN"),
-            ...(itemCancelled ? {} : {
-              selectedVendorId: null,
-              selectedVendorName: "",
-              vendorSelectionMeta: null,
-              stockAllocations: [],
-              referenceNumber: "",
-              serialNumber: "",
-            }),
-          };
-        }
-        localStorage.setItem(itemStateKey, JSON.stringify(itemState));
-        syncMasterOrderFulfillmentStatus(orderId);
-      } catch { /* storage unavailable */ }
-
-      // Notify OrderDetailsPage (same tab) to sync its React state from localStorage
-      try {
-        window.dispatchEvent(new CustomEvent("poCancelled", {
-          detail: { poNumber, orderId, subOrderIds },
-        }));
-        window.dispatchEvent(new CustomEvent("orderSubItemsUpdated", {
-          detail: {
-            orderId,
-            subOrderIds,
-            reason: changes.cancelReason || "Purchase order cancelled",
-            reopenedSubOrderIds: subOrderIds.filter(subId =>
-              !cancelLinkedItems &&
-              !orderCancelledLineIds.has(subId) &&
-              !existingCancelledItemIds.has(subId),
-            ),
-          },
-        }));
-      } catch { /* SSR safe */ }
+      applyCancellationLinkedEffects(all[idx], changes.cancelReason, options.cancelLinkedItems === true);
     }
 
     if (changes.status !== "Cancelled" && (changes.status !== undefined || changes.items !== undefined)) {

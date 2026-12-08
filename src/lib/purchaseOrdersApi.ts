@@ -5,6 +5,7 @@ import { getCatalogProducts } from '@/lib/catalogStore';
 import {
   getAllPOs,
   replacePOsFromSupabase,
+  upsertAuthoritativePO,
   type PODocument,
   type POLineItem,
   type PONote,
@@ -239,6 +240,31 @@ export async function loadPurchaseOrdersFromSupabase(): Promise<HydratedStoredPO
   return mapped;
 }
 
+export async function loadPurchaseOrderByNumberFromSupabase(
+  poNumber: string,
+): Promise<HydratedStoredPO | null> {
+  assertSupabaseFrom();
+  const normalized = String(poNumber || '').trim();
+  if (!normalized) return null;
+
+  const { data, error } = await supabase
+    .from('purchase_orders')
+    .select('*,purchase_order_items(*),purchase_order_status_history(*),purchase_order_documents(*)')
+    .eq('po_number', normalized)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message || `Unable to load Purchase Order ${normalized} from Supabase.`);
+  }
+  if (!data) {
+    return null;
+  }
+
+  const mapped = mapDbPurchaseOrderRow(data as DbPurchaseOrderRow);
+  upsertAuthoritativePO(mapped);
+  return mapped;
+}
+
 export async function createDraftPOsForOrderInSupabase(
   orderNumber: string,
   paymentTerms = 'Net 30',
@@ -292,13 +318,23 @@ export async function raisePOAndConsumeStockInSupabase(
 export async function cancelPOInSupabase(
   poNumber: string,
   cancelReason?: string,
+  items?: POLineItem[],
 ): Promise<void> {
   if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
     throw new Error('Supabase client is not initialized.');
   }
+  const pItems = items?.length
+    ? items.map((li) => ({
+        sub_order_id: li.subOrderId,
+        item_status: li.status || 'Pending',
+        cancel_reason: li.cancelReason || null,
+        cancel_source: li.cancelSource || null,
+      }))
+    : null;
   const { error } = await supabase.rpc('cancel_purchase_order_and_release', {
     p_po_number: poNumber,
     p_cancel_reason: cancelReason ?? null,
+    p_items: pItems,
   });
   if (error) {
     throw new Error(error.message || 'Unable to cancel Purchase Order.');
@@ -480,20 +516,60 @@ export async function savePOToSupabase(po: StoredPO): Promise<void> {
   }
 }
 
+function verifyPersistedLineCancellations(
+  poNumber: string,
+  expectedItems: POLineItem[] | undefined,
+  reloaded: HydratedStoredPO | null,
+): void {
+  if (!reloaded) {
+    throw new Error(`Purchase Order ${poNumber} could not be reloaded from Supabase after saving.`);
+  }
+  if (!expectedItems?.length) return;
+  for (const expected of expectedItems) {
+    if (String(expected.status || '').toLowerCase() !== 'cancelled') continue;
+    const match = (reloaded.items || []).find((li) =>
+      expected.subOrderId ? li.subOrderId === expected.subOrderId : li.item === expected.item,
+    );
+    if (!match || String(match.status || '').toLowerCase() !== 'cancelled') {
+      throw new Error(
+        `Purchase Order ${poNumber} line item "${expected.item}" cancellation was not persisted in Supabase.`,
+      );
+    }
+  }
+}
+
 export async function updatePOInSupabase(
   poNumber: string,
   changes: Partial<StoredPO>,
-): Promise<void> {
+  basePO?: StoredPO,
+): Promise<HydratedStoredPO | void> {
+  const existing = basePO || getAllPOs().find((p) => p.poNumber === poNumber);
+  const merged = existing ? { ...existing, ...changes } : undefined;
+
   if (changes.status === 'Confirmed') {
     await raisePOAndConsumeStockInSupabase(poNumber);
-  } else if (changes.status === 'Cancelled') {
-    await cancelPOInSupabase(poNumber, changes.cancelReason);
-    return;
+    if (merged && (changes.items || changes.notes || changes.metadata)) {
+      await savePOToSupabase({ ...merged, status: 'Confirmed' });
+    }
+    const reloaded = await loadPurchaseOrderByNumberFromSupabase(poNumber);
+    return reloaded ?? undefined;
   }
 
-  const full = getAllPOs().find((p) => p.poNumber === poNumber);
-  if (full) {
-    await savePOToSupabase({ ...full, ...changes });
+  if (changes.status === 'Cancelled') {
+    await cancelPOInSupabase(poNumber, changes.cancelReason, merged?.items);
+    const reloaded = await loadPurchaseOrderByNumberFromSupabase(poNumber);
+    if (!reloaded || reloaded.status !== 'Cancelled') {
+      throw new Error(`Purchase Order ${poNumber} cancellation was not confirmed in Supabase.`);
+    }
+    verifyPersistedLineCancellations(poNumber, changes.items, reloaded);
+    return reloaded;
+  }
+
+  if (merged) {
+    await savePOToSupabase(merged);
+    const reloaded = await loadPurchaseOrderByNumberFromSupabase(poNumber);
+    verifyPersistedLineCancellations(poNumber, changes.items, reloaded);
+    return reloaded ?? undefined;
   }
 }
 

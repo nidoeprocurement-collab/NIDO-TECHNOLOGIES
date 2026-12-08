@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getAllPOs, reopenSubOrderForVendorSelection, updatePO, type StoredPO } from "../purchaseOrderStore";
-
-const poStorageKey = "nido_all_purchase_orders";
+import {
+  getAllPOs,
+  reopenSubOrderForVendorSelection,
+  replacePOsFromSupabase,
+  resetAuthoritativePOsCache,
+  updatePO,
+  type StoredPO,
+} from "../purchaseOrderStore";
 
 function makePO(status: string, lineStatuses = ["Pending", "Pending"]): StoredPO {
   return {
@@ -85,12 +90,13 @@ function seedOrderItemState() {
 describe("PO cancellation projection", () => {
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem(poStorageKey, JSON.stringify([makePO("Confirmed")]));
+    resetAuthoritativePOsCache();
+    replacePOsFromSupabase([makePO("Confirmed")]);
     seedOrderItemState();
   });
 
   it.each(["Draft", "Confirmed"])("cancelling a %s PO reopens active order items for vendor selection", status => {
-    localStorage.setItem(poStorageKey, JSON.stringify([makePO(status)]));
+    replacePOsFromSupabase([makePO(status)]);
     const itemUpdate = vi.fn();
     window.addEventListener("orderSubItemsUpdated", itemUpdate);
 
@@ -114,7 +120,7 @@ describe("PO cancellation projection", () => {
   it("reopens a vendor-cancelled PO line instead of cancelling its customer order item", () => {
     const po = makePO("Confirmed", ["Pending", "Cancelled"]);
     po.items[1].cancelSource = "vendor-po";
-    localStorage.setItem(poStorageKey, JSON.stringify([po]));
+    replacePOsFromSupabase([po]);
 
     updatePO("PO-CANCEL-TEST", { status: "Cancelled", cancelReason: "Vendor unavailable" });
 
@@ -129,7 +135,7 @@ describe("PO cancellation projection", () => {
   it("keeps an item explicitly cancelled from Order Details terminal when its PO is cancelled", () => {
     const po = makePO("Confirmed", ["Pending", "Cancelled"]);
     po.items[1].cancelSource = "order-details";
-    localStorage.setItem(poStorageKey, JSON.stringify([po]));
+    replacePOsFromSupabase([po]);
     localStorage.setItem("nido_subitems_ORDER-CANCEL-TEST", JSON.stringify({
       "SUB-1": { itemStatus: "Processing", selectedVendorId: "VENDOR-1" },
       "SUB-2": { itemStatus: "Cancelled", cancelReason: "Customer cancelled item" },
@@ -146,7 +152,7 @@ describe("PO cancellation projection", () => {
   it("keeps an item permanently cancelled after its vendor-cancelled PO line is explicitly cancelled in Order Details", () => {
     const po = makePO("Confirmed", ["Cancelled", "Pending"]);
     po.items[0].cancelSource = "vendor-po";
-    localStorage.setItem(poStorageKey, JSON.stringify([po]));
+    replacePOsFromSupabase([po]);
     localStorage.setItem("nido_subitems_ORDER-CANCEL-TEST", JSON.stringify({
       "SUB-1": { itemStatus: "Pending" },
       "SUB-2": { itemStatus: "Processing" },
