@@ -2042,6 +2042,7 @@ export default function ShopPage() {
   const [selectedClientId, setSelectedClientId] = useState<string>(
     () => (isClientPortalUser ? user?.clientId ?? "" : localStorage.getItem("nido_shop_selected_client") ?? "")
   );
+  const portalVendorMatchRef = useRef<Map<string, VendorMatch>>(new Map());
 
   // Portal users only ever see their own assigned catalog — keep the
   // selected client pinned to their account even if it changes after mount.
@@ -2088,11 +2089,16 @@ export default function ShopPage() {
   const loadClientProducts = () => {
     if (!selectedClientId) { setCatalogProducts([]); return; }
     const entries = getClientCatalog(selectedClientId);
-    const vendorMatches = getVendorMatchMap();
+    const vendorMatches =
+      isClientPortalUser && portalVendorMatchRef.current.size > 0
+        ? portalVendorMatchRef.current
+        : getVendorMatchMap();
     setCatalogProducts(entries.map(e => entryToProduct(e, vendorMatches)));
   };
 
   useEffect(() => {
+    let active = true;
+    portalVendorMatchRef.current = new Map();
     loadClientProducts();
     if (selectedClientId && isSupabaseUuid(selectedClientId)) {
       const loaders: Array<Promise<unknown>> = [
@@ -2106,8 +2112,9 @@ export default function ShopPage() {
           loadVendorProductsFromSupabase(),
         );
       }
-      void Promise.all(loaders)
+      void Promise.allSettled(loaders)
         .then(async () => {
+          if (!active) return;
           if (isClientPortalUser) {
             const entries = getClientCatalog(selectedClientId);
             const matchMap = new Map<string, VendorMatch>();
@@ -2117,9 +2124,14 @@ export default function ShopPage() {
                 .map(async (e) => {
                   try {
                     const opts = await loadShopVendorOptionsFromSupabase(selectedClientId, e.masterCatalogueItemId!);
-                    const isDigitalEntry = isDigitalOnlyType(e.physicalType || e.productType || "");
-                    const active = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || isDigitalEntry);
-                    const best = active[0] || opts[0];
+                    const isDigitalEntry = isDigitalProduct({
+                      productType: e.productType,
+                      physicalType: e.physicalType,
+                      category: e.category,
+                      name: e.name,
+                    });
+                    const activeOpts = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || isDigitalEntry);
+                    const best = activeOpts[0] || opts[0];
                     const totalStock = opts.reduce((s, o) => s + Math.max(0, Number(o.available_stock ?? 0)), 0);
                     matchMap.set(e.productCode, {
                       leadTime: best?.lead_time || "",
@@ -2133,6 +2145,8 @@ export default function ShopPage() {
                   }
                 }),
             );
+            if (!active) return;
+            portalVendorMatchRef.current = matchMap;
             setCatalogProducts(entries.map((e) => entryToProduct(e, matchMap)));
             return;
           }
@@ -2145,9 +2159,10 @@ export default function ShopPage() {
     const events = ['clientCatalogUpdated', 'vendorProductsUpdated', 'nidoVendorsUpdated', 'catalogUpdated', 'priceEngineSettingsUpdated'];
     events.forEach(ev => window.addEventListener(ev, loadClientProducts));
     return () => {
+      active = false;
       events.forEach(ev => window.removeEventListener(ev, loadClientProducts));
     };
-  }, [selectedClientId]);
+  }, [selectedClientId, isClientPortalUser]);
 
   // Reset page on filter change
   const resetPage = () => setCurrentPage(1);

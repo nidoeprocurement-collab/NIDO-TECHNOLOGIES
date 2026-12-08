@@ -10,13 +10,33 @@ import * as masterCatalogueApi from "@/lib/masterCatalogueApi";
 import * as vendorProductsApi from "@/lib/vendorProductsApi";
 import * as clientPriceEngineApi from "@/lib/clientPriceEngineApi";
 import * as vendorsApi from "@/lib/vendorsApi";
+import * as cartAndStockApi from "@/lib/cartAndStockApi";
 import { saveClients, resetAuthoritativeClientsCache } from "@/lib/clientStore";
 import { saveClientCatalog, resetAuthoritativeClientCatalogCache } from "@/lib/clientCatalogStore";
 
 const clientUuid1 = "11111111-1111-4111-8111-111111111111";
+let mockPortalMode = false;
 
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({
+    user: mockPortalMode
+      ? {
+          id: "portal-user-1",
+          email: "portal@beta.example.com",
+          name: "Portal User",
+          role: "Procurement",
+          userType: "client_admin",
+          clientId: clientUuid1,
+          clientName: "Beta Corp",
+        }
+      : {
+          id: "user-1",
+          email: "admin@nido.example.com",
+          name: "Admin User",
+          role: "Super Admin",
+          userType: "nido_admin",
+        },
+    isClientPortalUser: mockPortalMode,
     currentAuthenticatedUser: {
       id: "user-1",
       email: "admin@nido.example.com",
@@ -59,6 +79,7 @@ describe("ClientCatalogPage & ShopPage Supabase integration", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    mockPortalMode = false;
     resetAuthoritativeClientsCache();
     resetAuthoritativeClientCatalogCache();
     saveClients([{ id: clientUuid1, name: "Beta Corp", status: "Active" }]);
@@ -237,5 +258,63 @@ describe("ClientCatalogPage & ShopPage Supabase integration", () => {
       expect(screen.getByText("Microsoft 365 Business Standard")).toBeTruthy();
     });
     expect(screen.queryByText("FortiGate 100F Firewall + 1Y UTM Subscription")).toBeNull();
+  });
+
+  it("populates Select Vendor dropdown in Client Portal even when client pricing rules query fails", async () => {
+    mockPortalMode = true;
+    const assignedVendorId = "4a2b95e0-e475-4b1d-9629-dac8c4a7b193";
+    const entry: clientCatalogApi.HydratedClientCatalogEntry = {
+      ...sampleEntry,
+      preferredVendorIds: [assignedVendorId],
+    };
+
+    vi.spyOn(clientPriceEngineApi, "loadClientPricingSettingsFromSupabase").mockRejectedValue(
+      new Error("permission denied for table global_category_pricing_rules"),
+    );
+    vi.spyOn(clientCatalogApi, "loadClientCatalogFromSupabase").mockImplementation(async (cid) => {
+      saveClientCatalog(cid, [entry]);
+      return [entry];
+    });
+    const vendorOptsSpy = vi.spyOn(cartAndStockApi, "loadShopVendorOptionsFromSupabase").mockResolvedValue([
+      {
+        vendor_id: assignedVendorId,
+        vendor_name: "Alpha IT Supplies Pvt Ltd",
+        vendor_rating: 4.8,
+        payment_terms: "Net 30",
+        vendor_product_id: "vp-1",
+        vendor_product_code: "VPC-001",
+        base_price: 55000,
+        moq: 1,
+        lead_time: "3 Days",
+        physical_stock: 20,
+        reserved_stock: 0,
+        available_stock: 20,
+        incoming_stock: 0,
+        digital_availability: null,
+        variations: [],
+      },
+    ]);
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <CartProvider>
+            <ShopPage />
+          </CartProvider>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Enterprise Laptop Pro")).toBeTruthy();
+      expect(vendorOptsSpy).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByText("Select Vendor"));
+    expect(screen.getByPlaceholderText("Search vendor...")).toBeTruthy();
+
+    await waitFor(() => {
+      expect(screen.getByText("Alpha IT Supplies Pvt Ltd")).toBeTruthy();
+    });
   });
 });
