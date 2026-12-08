@@ -5850,7 +5850,32 @@ export default function MyOrderPage() {
   // Ordered For is the option selected in Shop's Ordered By dropdown. Older
   // orders stored the selected person's resolved name, so preserve that as a
   // backward-compatible fallback instead of showing the client name.
-  const requesterName = order?.requester || user?.name || "—";
+  const requesterName = useMemo(() => {
+    const rawRequester = (order?.requester || "").trim();
+    if (rawRequester && !rawRequester.includes("@")) return rawRequester;
+    const lookupEmail = (order?.requesterEmail || (rawRequester.includes("@") ? rawRequester : "")).trim().toLowerCase();
+    const requesterId = order?.requesterId;
+    if (
+      user?.name &&
+      !user.name.includes("@") &&
+      ((requesterId && user.id === requesterId) || (lookupEmail && user.email?.toLowerCase() === lookupEmail))
+    ) {
+      return user.name;
+    }
+    const portalMatch = getPortalUsersByClient(order?.clientId).find(
+      pu =>
+        (requesterId && (pu.id === requesterId || (pu as { authUserId?: string }).authUserId === requesterId)) ||
+        (lookupEmail && pu.email?.toLowerCase() === lookupEmail),
+    );
+    if (portalMatch?.name && !portalMatch.name.includes("@")) return portalMatch.name;
+    const nidoMatch = getUsers().find(
+      u =>
+        (requesterId && (u.id === requesterId || (u as { authUserId?: string }).authUserId === requesterId)) ||
+        (lookupEmail && u.email?.toLowerCase() === lookupEmail),
+    );
+    if (nidoMatch?.name && !nidoMatch.name.includes("@")) return nidoMatch.name;
+    return rawRequester || user?.name || "—";
+  }, [order?.requester, order?.requesterEmail, order?.requesterId, order?.clientId, user?.id, user?.email, user?.name]);
   const orderedFor = order?.orderedFor || "Ordered by self";
   const requesterRole = order?.requesterRole
     || user?.role
@@ -6030,6 +6055,7 @@ export default function MyOrderPage() {
             <Field label="Requested By" value={requesterName} />
             <Field label="Ordered For" value={orderedFor} />
             <Field label="Role" value={requesterRole} />
+            <Field label="Order Notes" value={order?.orderNotes?.trim() || "—"} />
           </div>
           <OrderDetailsSummaryCard order={order} subOrders={subOrders} />
         </div>
