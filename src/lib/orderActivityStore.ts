@@ -1,3 +1,5 @@
+import { appendOrderNoteInSupabase } from "@/lib/ordersApi";
+
 export type ActivityEventType = "activity" | "status-change";
 
 export interface ActivityNote {
@@ -92,6 +94,14 @@ export function appendOrderActivity(
     // The business action should not fail because the optional audit trail
     // could not be written.
   }
+  void appendOrderNoteInSupabase({
+    orderIdOrNumber: orderId,
+    eventId: note.id,
+    eventType: note.kind || "activity",
+    noteText: note.text,
+    visibility: note.visibility === "Internal Note" ? "Internal Note" : "External Note",
+    actorName: note.author,
+  }).catch(() => undefined);
   return note;
 }
 

@@ -23,6 +23,7 @@ const REALTIME_TABLES = [
   'client_price_slabs',
   'client_invoices',
   'procurement_orders',
+  'order_status_history',
   'purchase_orders',
   'goods_receipts',
   'delivery_tracking',
@@ -117,6 +118,9 @@ export function RealtimeSyncManager(): null {
           break;
         case 'procurement_orders':
           scheduleRefresh('orders', () => dispatchWindowEvent('nidoOrdersRefreshRequested'));
+          break;
+        case 'order_status_history':
+          scheduleRefresh('order_notes', () => dispatchWindowEvent('orderNotesUpdated'));
           break;
         case 'purchase_orders':
         case 'goods_receipts':

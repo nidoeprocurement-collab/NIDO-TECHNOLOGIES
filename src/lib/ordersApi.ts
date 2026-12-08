@@ -416,3 +416,157 @@ export async function updateOrderAssignmentInSupabase(
     throw new Error(error.message || 'Unable to update order assignment.');
   }
 }
+
+export interface OrderStatusHistoryNote {
+  id: string;
+  orderId: string;
+  author: string;
+  date: string;
+  text: string;
+  visibility: 'Internal Note' | 'External Note';
+  kind?: 'activity' | 'status-change';
+  createdAt?: string;
+}
+
+interface DbOrderStatusHistoryRow {
+  id: string;
+  order_id: string;
+  client_id: string;
+  event_id: string | null;
+  event_type: string | null;
+  note_text: string;
+  visibility: string | null;
+  actor_name: string | null;
+  created_at: string;
+}
+
+function formatOrderNoteDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return (
+    parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) +
+    ' ' +
+    parsed.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+  );
+}
+
+function mapOrderHistoryRowToNote(row: DbOrderStatusHistoryRow): OrderStatusHistoryNote {
+  const eventType = String(row.event_type || '').toLowerCase();
+  const kind =
+    eventType === 'status-change'
+      ? 'status-change'
+      : eventType === 'activity'
+        ? 'activity'
+        : undefined;
+  return {
+    id: row.event_id || row.id,
+    orderId: row.order_id,
+    author: row.actor_name || 'System',
+    date: formatOrderNoteDate(row.created_at),
+    text: row.note_text,
+    visibility: row.visibility === 'Internal Note' ? 'Internal Note' : 'External Note',
+    ...(kind ? { kind } : {}),
+    createdAt: row.created_at,
+  };
+}
+
+async function resolveOrderUuidAndClientId(
+  orderIdOrNumber: string,
+  knownClientId?: string,
+): Promise<{ orderUuid: string; clientId: string } | null> {
+  if (!orderIdOrNumber) return null;
+  const col = isSupabaseUuid(orderIdOrNumber) ? 'id' : 'order_number';
+  const { data, error } = await supabase
+    .from('procurement_orders')
+    .select('id,client_id')
+    .eq(col, orderIdOrNumber)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const row = data as { id?: string; client_id?: string };
+  if (!row.id) return null;
+  const resolvedClientId = row.client_id || (knownClientId && isSupabaseUuid(knownClientId) ? knownClientId : '');
+  if (!resolvedClientId) return null;
+  return { orderUuid: row.id, clientId: resolvedClientId };
+}
+
+export async function loadOrderNotesFromSupabase(
+  orderIdOrNumber: string,
+): Promise<OrderStatusHistoryNote[]> {
+  if (!orderIdOrNumber || typeof (supabase as { from?: unknown })?.from !== 'function') {
+    return [];
+  }
+
+  const resolved = await resolveOrderUuidAndClientId(orderIdOrNumber);
+  if (!resolved) return [];
+
+  const { data, error } = await supabase
+    .from('order_status_history')
+    .select('id,order_id,client_id,event_id,event_type,note_text,visibility,actor_name,created_at')
+    .eq('order_id', resolved.orderUuid)
+    .order('created_at', { ascending: false });
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+
+  return (data as DbOrderStatusHistoryRow[]).map(mapOrderHistoryRowToNote);
+}
+
+export async function appendOrderNoteInSupabase(params: {
+  orderIdOrNumber: string;
+  clientId?: string;
+  eventId?: string;
+  eventType?: 'activity' | 'status-change' | 'note';
+  previousStatus?: string | null;
+  newStatus?: string | null;
+  noteText: string;
+  visibility?: 'Internal Note' | 'External Note';
+  actorName?: string;
+}): Promise<OrderStatusHistoryNote | null> {
+  const trimmed = params.noteText?.trim();
+  if (!trimmed || !params.orderIdOrNumber) return null;
+  if (typeof (supabase as { from?: unknown })?.from !== 'function') return null;
+
+  const resolved = await resolveOrderUuidAndClientId(params.orderIdOrNumber, params.clientId);
+  if (!resolved) return null;
+
+  const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+  const actorUserId = userData?.user?.id || null;
+  const actorName = params.actorName?.trim() || 'System';
+  const visibility = params.visibility === 'Internal Note' ? 'Internal Note' : 'External Note';
+  const eventId =
+    params.eventId || `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const { data, error } = await supabase
+    .from('order_status_history')
+    .upsert(
+      {
+        order_id: resolved.orderUuid,
+        client_id: resolved.clientId,
+        event_id: eventId,
+        event_type: params.eventType || 'note',
+        previous_status: params.previousStatus ?? null,
+        new_status: params.newStatus ?? null,
+        note_text: trimmed,
+        visibility,
+        actor_user_id: actorUserId,
+        actor_name: actorName,
+      },
+      { onConflict: 'event_id', ignoreDuplicates: true },
+    )
+    .select('id,order_id,client_id,event_id,event_type,note_text,visibility,actor_name,created_at')
+    .maybeSingle();
+
+  if (error) {
+    return null;
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('orderNotesUpdated', { detail: { orderId: params.orderIdOrNumber } }),
+    );
+  }
+
+  return data ? mapOrderHistoryRowToNote(data as DbOrderStatusHistoryRow) : null;
+}

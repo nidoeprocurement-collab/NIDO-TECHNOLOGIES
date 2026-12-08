@@ -28,6 +28,7 @@ import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { recordDeliveryTrackingUpdateInSupabase } from "@/lib/deliveryTrackingApi";
 import { loadGoodsReceiptsFromSupabase, processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
+import { appendOrderNoteInSupabase } from "@/lib/ordersApi";
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 
 // ── Mock Data ─────────────────────────────────────────────────────────────────
@@ -1415,6 +1416,7 @@ export default function VendorOrderDetailPage() {
   const isCancelled = isPOCancelled || isMasterOrderCancelled;
   const isDelivered = orderStatus === "Delivered";
   const isCancelPODisabled =
+    isDraft ||
     items.some(
       (item) =>
         !isDigitalDocumentProduct(item) &&
@@ -1426,6 +1428,28 @@ export default function VendorOrderDetailPage() {
     linkedMasterOrder.status !== "Cancelled" &&
     !isOrderAssignmentCompleted(linkedMasterOrder),
   );
+  const linkedOrderId = realPO?.orderId || initialData.orderId;
+  const syncActivityToOrderNotes = (note: {
+    id?: string;
+    author?: string;
+    text: string;
+    visibility?: string;
+    kind?: "activity" | "status-change";
+  }) => {
+    if (!linkedOrderId || !note.text?.trim()) return;
+    void appendOrderNoteInSupabase({
+      orderIdOrNumber: linkedOrderId,
+      eventId: note.id,
+      eventType: note.kind || "activity",
+      noteText: `[${initialData.poNumber}] ${note.text.trim()}`,
+      visibility: note.visibility === "Internal Note" ? "Internal Note" : "External Note",
+      actorName: note.author || getActivityActor("System"),
+    }).catch(() => undefined);
+  };
+  const recordPOActivity = (activity: PONote) => {
+    appendPOActivity(poKey, activity);
+    syncActivityToOrderNotes(activity);
+  };
 
   useEffect(() => {
     if (isDelivered) setShowUploadDocument(false);
@@ -1505,7 +1529,7 @@ export default function VendorOrderDetailPage() {
     : "40px 1fr 160px 60px 110px 110px 140px 160px 180px 100px";
 
   const handleItemStatusChange = (id: string, status: string) => {
-    if (isCancelled || isAssignmentPending) return; // PO is cancelled or master order assignment pending
+    if (isDraft || isCancelled || isAssignmentPending) return; // Draft/cancelled PO or master order assignment pending
     const currentItem = items.find(item => item.id === id);
     if (
       !currentItem ||
@@ -1601,7 +1625,7 @@ export default function VendorOrderDetailPage() {
       setOrderStatus(derivedStatus);
       const text = `${currentItem?.name || "Item"} status changed from ${previousStatus} to ${savedStatus}.`;
       const activity = makePOActivity(text, "status-change", `activity_item_status_${poKey}_${id}_${savedStatus}_${Date.now()}`);
-      appendPOActivity(poKey, activity);
+      recordPOActivity(activity);
 
       if (
         po.orderId &&
@@ -1638,7 +1662,7 @@ export default function VendorOrderDetailPage() {
     }
   };
   const confirmItemCancel = (reason: string) => {
-    if (!pendingItemCancel || isAssignmentPending) return;
+    if (!pendingItemCancel || isDraft || isAssignmentPending) return;
     const itemIndex = items.findIndex(it => it.id === pendingItemCancel.id);
     const itemToCancel = items[itemIndex];
     if (
@@ -1705,7 +1729,7 @@ export default function VendorOrderDetailPage() {
       }
       const text = `${pendingItemCancel.name} PO line changed from ${previousStatus} to Cancelled by the vendor. Reason: ${reason}`;
       const activity = makePOActivity(text, "status-change", `activity_item_cancel_${poKey}_${pendingItemCancel.id}_${Date.now()}`);
-      appendPOActivity(poKey, activity);
+      recordPOActivity(activity);
     }
     setPendingItemCancel(null);
   };
@@ -1760,7 +1784,7 @@ export default function VendorOrderDetailPage() {
           : `Method: Key received via mail${payload.provisioningDetails.documentName ? ` · Document: ${payload.provisioningDetails.documentName}` : ""}`;
         const text = `${name} status changed from ${previousStatus} to Provisioned. ${detailText}`;
         const activity = makePOActivity(text, "status-change", `activity_item_provisioned_${poKey}_${id}_${Date.now()}`);
-        appendPOActivity(poKey, activity);
+        recordPOActivity(activity);
       }
       toast.success("Provisioning details saved and status updated to Provisioned.");
       setPendingProvisionItem(null);
@@ -1774,7 +1798,7 @@ export default function VendorOrderDetailPage() {
     setItems(prev => prev.filter(it => it.id !== id));
   };
   const handleUpdateTracking = (id: string, shipment: any) => {
-    if (isCancelled) return;
+    if (isDraft || isCancelled) return;
     const currentItem = items.find(item => item.id === id);
     if (!currentItem || isDigitalDocumentProduct(currentItem)) return;
     const referenceNumber = String(shipment?.referenceNumber || "").trim();
@@ -1839,7 +1863,7 @@ export default function VendorOrderDetailPage() {
       normalizedTracking && previousStatus !== "Shipped" ? "status-change" : "activity",
       `activity_tracking_${poKey}_${id}_${Date.now()}`,
     );
-    appendPOActivity(poKey, activity);
+    recordPOActivity(activity);
 
   };
   const recordDocumentActivity = (action: "uploaded" | "downloaded", doc: any) => {
@@ -1849,13 +1873,14 @@ export default function VendorOrderDetailPage() {
       `activity_document_${action}_${poKey}_${doc.id || Date.now()}${action === "downloaded" ? `_${Date.now()}` : ""}`,
     );
     if (getPOByNumber(poKey)) {
-      appendPOActivity(poKey, activity);
+      recordPOActivity(activity);
     } else {
       setNotes(prev => [activity, ...prev]);
+      syncActivityToOrderNotes(activity);
     }
   };
   const handleUploadDocument = (doc: any) => {
-    if (isDelivered || isAssignmentPending) return;
+    if (isDraft || isDelivered || isAssignmentPending) return;
     const nextDocuments = [...documents, doc];
     if (getPOByNumber(poKey)) updatePO(poKey, { documents: nextDocuments });
     setDocuments(nextDocuments);
@@ -1914,23 +1939,23 @@ export default function VendorOrderDetailPage() {
     }
   };
   const handleDeleteDoc = (id: string) => {
-    if (isDelivered || isAssignmentPending) return;
+    if (isDraft || isDelivered || isAssignmentPending) return;
     const nextDocuments = documents.filter(doc => doc.id !== id);
     if (getPOByNumber(poKey)) updatePO(poKey, { documents: nextDocuments });
     setDocuments(nextDocuments);
   };
   const handleDeleteNote = (id: string) => {
-    if (isDelivered || isAssignmentPending) return;
+    if (isDraft || isDelivered || isAssignmentPending) return;
     const nextNotes = notes.filter(n => n.id !== id);
     updatePO(poKey, { notes: nextNotes });
     setNotes(nextNotes);
   };
   const handleAddNote = () => {
-    if (isDelivered || isAssignmentPending || !noteText.trim()) return;
+    if (isDraft || isDelivered || isAssignmentPending || !noteText.trim()) return;
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const actor = getActivityActor("System Owner");
-    const nextNotes = [{
+    const newNote: PONote = {
       id: "n" + Date.now(),
       author: actor,
       initials: actor.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "SO",
@@ -1938,9 +1963,11 @@ export default function VendorOrderDetailPage() {
       date: dateStr,
       text: noteText.trim(),
       visibility: noteVisibility,
-    }, ...notes];
+    };
+    const nextNotes = [newNote, ...notes];
     updatePO(poKey, { notes: nextNotes });
     setNotes(nextNotes);
+    syncActivityToOrderNotes(newNote);
     setNoteText("");
   };
 
@@ -1989,6 +2016,7 @@ export default function VendorOrderDetailPage() {
         : { ...li, status: "Processing" }
     );
     updatePO(poKey, { status: "Confirmed", items: updatedLineItems, notes: updatedNotes });
+    syncActivityToOrderNotes(auditNote);
     setItems(prev => prev.map(it =>
       String(it.status || "").toLowerCase() === "cancelled"
         ? it
@@ -2150,7 +2178,13 @@ export default function VendorOrderDetailPage() {
               <button
                 type="button"
                 disabled={isCancelPODisabled}
-                title={isCancelPODisabled ? "Cannot cancel PO once physical items are shipped" : undefined}
+                title={
+                  isDraft
+                    ? "Confirm this Purchase Order before performing any actions"
+                    : isCancelPODisabled
+                      ? "Cannot cancel PO once physical items are shipped"
+                      : undefined
+                }
                 onClick={() => { if (!isCancelPODisabled) setShowCancelPO(true); }}
                 style={{
                   padding: "9px 20px",
@@ -2171,6 +2205,15 @@ export default function VendorOrderDetailPage() {
           )}
         </div>
 
+        {isDraft && !isCancelled && (
+          <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "center", gap: 10, color: "#92400e", marginBottom: 16 }}>
+            <span style={{ fontSize: 16 }}>🔒</span>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>
+              Draft Purchase Order — All actions on this PO are locked until you click <span style={{ fontWeight: 800 }}>Confirm Purchase Order</span>.
+            </div>
+          </div>
+        )}
+
         {/* Cancellation Reason Banner */}
         <GrnInspectionModal
           open={grnModalOpen}
@@ -2186,6 +2229,14 @@ export default function VendorOrderDetailPage() {
               orderedQty: Math.max(1, Number(it.qty) || 1),
             }))}
           onSuccess={(grn, recordedSubOrderIds) => {
+            const grnLabel = (grn as { grn_number?: string })?.grn_number || "GRN";
+            recordPOActivity(
+              makePOActivity(
+                `Recorded Goods Receipt / Inspection (${grnLabel}) for ${(recordedSubOrderIds?.length || 1)} item(s).`,
+                "activity",
+                `activity_grn_${poKey}_${Date.now()}`,
+              ),
+            );
             setGrnRecordedSubOrderIds((prev) => {
               const next = new Set(prev);
               for (const subId of recordedSubOrderIds ?? []) {
@@ -2398,7 +2449,7 @@ export default function VendorOrderDetailPage() {
             <div style={card}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
-                {!isCancelled && (
+                {!isCancelled && !isDraft && (
                   <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>Edit</button>
                 )}
               </div>
@@ -2514,7 +2565,7 @@ export default function VendorOrderDetailPage() {
                   <StatusDropdown
                     status={item.status}
                     onChange={s => handleItemStatusChange(item.id, s)}
-                    disabled={isCancelled || item.status === "Cancelled" || item.status === "Validated" || item.status === "Delivered"}
+                    disabled={isDraft || isCancelled || item.status === "Cancelled" || item.status === "Validated" || item.status === "Delivered"}
                     allowCancel={false}
                     digital={isDigitalDocumentProduct(item)}
                     quantity={item.qty}
@@ -2585,7 +2636,7 @@ export default function VendorOrderDetailPage() {
                         })()}
                       </>
                     ) : <span style={{ color: "#d1d5db" }}>—</span>}
-                    {!isDigitalDocumentProduct(item) && !isCancelled && item.status === "Shipped" && (
+                    {!isDigitalDocumentProduct(item) && !isDraft && !isCancelled && item.status === "Shipped" && (
                       <div style={{ marginTop: 7 }}>
                         <button
                           onClick={() => setUpdateTrackingItem({
@@ -2606,14 +2657,16 @@ export default function VendorOrderDetailPage() {
                 <div style={{ minWidth: 0 }}>
                   {item.status === "Cancelled" ? (
                     <span style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>Cancelled</span>
-                  ) : item.status === "Shipped" || item.status === "Delivered" ||
+                  ) : item.status === "Shipped" || item.status === "Delivered" || isDraft ||
                     (isDigitalDocumentProduct(item) && hasDigitalLicenseBeenProvisioned(item.status, item.qty)) ? (
                     <button
                       type="button"
                       disabled
-                      title={isDigitalDocumentProduct(item)
-                        ? "Items cannot be cancelled after a license has been provisioned"
-                        : "Shipped and delivered items cannot be cancelled here"}
+                      title={isDraft
+                        ? "Confirm Purchase Order before performing actions"
+                        : isDigitalDocumentProduct(item)
+                          ? "Items cannot be cancelled after a license has been provisioned"
+                          : "Shipped and delivered items cannot be cancelled here"}
                       style={{ padding: "5px 12px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#f9fafb", color: "#9ca3af", cursor: "not-allowed", opacity: 0.7, fontSize: 11.5, fontWeight: 600, fontFamily: "inherit" }}
                     >
                       Cancel
@@ -2696,7 +2749,7 @@ export default function VendorOrderDetailPage() {
                     <span style={{ fontSize: 12, color: "#6b7280", transition: "transform 0.15s", display: "inline-block", transform: docsDropdownOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▶</span>
                     <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Documents ({documents.length})</div>
                   </div>
-                  {!isDelivered && (
+                  {!isDelivered && !isDraft && (
                     <button onClick={(e) => { e.stopPropagation(); setDocsDropdownOpen(true); setShowUploadDocument(true); }} style={{ padding: "7px 16px", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", color: "#374151", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>+ Upload Document</button>
                   )}
                 </div>
@@ -2723,7 +2776,7 @@ export default function VendorOrderDetailPage() {
                             <div style={{ fontSize: 12.5, color: "#6b7280" }}>{doc.uploadedOn}</div>
                             <DocActionsMenu
                               onDownload={() => handleDownloadDocument(doc)}
-                              onDelete={isDelivered ? undefined : () => handleDeleteDoc(doc.id)}
+                              onDelete={isDelivered || isDraft ? undefined : () => handleDeleteDoc(doc.id)}
                             />
                           </div>
                         ))}
@@ -2751,7 +2804,7 @@ export default function VendorOrderDetailPage() {
                 {notesDropdownOpen && (
                   <div style={{ padding: "20px 24px 28px" }}>
                     {/* Inline Add Note composer */}
-                    {!isDelivered && (
+                    {!isDelivered && !isDraft && (
                       <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 18 }}>
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
                           <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
@@ -2846,7 +2899,7 @@ export default function VendorOrderDetailPage() {
               // covered item inactive and prevent vendor re-selection.
               updatePO(poKey, { status: "Cancelled", cancelReason: reason });
               const activity = makePOActivity(`Purchase Order ${po.poNumber} status changed from ${po.status} to Cancelled. Reason: ${reason}`, "status-change", `activity_po_cancelled_${po.poNumber}_${Date.now()}`);
-              appendPOActivity(poKey, activity);
+              recordPOActivity(activity);
             }
             setCancelled(true);
             setOrderStatus("Cancelled");
@@ -2953,7 +3006,7 @@ export default function VendorOrderDetailPage() {
                                   "activity",
                                   `activity_doc_download_${poKey}_${Date.now()}`,
                                 );
-                                appendPOActivity(poKey, activity);
+                                recordPOActivity(activity);
                                 setNotes(prev => [activity, ...prev]);
                               }}
                               style={{

@@ -126,10 +126,11 @@ describe('RealtimeSyncManager', () => {
     expect(mocks.supabaseChannel).toHaveBeenCalledWith(
       'nido-live-sync:11111111-1111-4111-8111-111111111111',
     );
-    expect(mocks.tableHandlers.size).toBe(14);
+    expect(mocks.tableHandlers.size).toBe(15);
     expect(mocks.tableHandlers.has('client_invoices')).toBe(true);
     expect(mocks.tableHandlers.has('purchase_orders')).toBe(true);
     expect(mocks.tableHandlers.has('procurement_orders')).toBe(true);
+    expect(mocks.tableHandlers.has('order_status_history')).toBe(true);
     expect(mocks.tableHandlers.has('client_catalogue_items')).toBe(true);
     expect(mocks.channelMock.subscribe).toHaveBeenCalledTimes(1);
 

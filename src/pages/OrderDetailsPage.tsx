@@ -10,7 +10,11 @@ import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
-import { updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
+import {
+  appendOrderNoteInSupabase,
+  loadOrderNotesFromSupabase,
+  updateOrderAssignmentInSupabase,
+} from "@/lib/ordersApi";
 import { supabase } from "@/lib/supabase";
 import {
   getLiveAssignmentConfig,
@@ -1993,7 +1997,49 @@ function DocumentsNotesTab({
   const [docFeedback, setDocFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [uploadPreset, setUploadPreset] = useState<{ type: string; description: string } | null>(null);
   const [docsOpen, setDocsOpen] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(() => Boolean(currentOrder?.orderNotes?.trim()));
+
+  const mergeWithClientOrderNote = (baseNotes: OrderNote[]): OrderNote[] => {
+    const seen = new Set<string>();
+    const deduped: OrderNote[] = [];
+    for (const item of baseNotes) {
+      if (!item || !item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push(item);
+    }
+    const checkoutNote = currentOrder?.orderNotes?.trim();
+    if (checkoutNote) {
+      const checkoutId = `client-checkout-note-${orderId}`;
+      if (!seen.has(checkoutId)) {
+        const checkoutDate = [currentOrder?.orderDate, currentOrder?.orderTime].filter(Boolean).join(" ").trim() || "Order Placed";
+        deduped.push({
+          id: checkoutId,
+          author: currentOrder?.orderedBy || currentOrder?.client || "Client",
+          date: checkoutDate,
+          text: `Client Checkout Note: ${checkoutNote}`,
+          visibility: "External Note",
+        });
+      }
+    }
+    return deduped;
+  };
+
+  const syncRemoteOrderNotes = async () => {
+    try {
+      const remoteNotes = await loadOrderNotesFromSupabase(orderId);
+      setNotes(prev => mergeWithClientOrderNote([...remoteNotes, ...prev]));
+    } catch {
+      // Keep local notes if remote query is unavailable.
+    }
+  };
+
+  useEffect(() => {
+    if (currentOrder?.orderNotes?.trim()) {
+      setNotesOpen(true);
+    }
+    setNotes(prev => mergeWithClientOrderNote(prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentOrder?.orderNotes, orderId]);
 
   useEffect(() => {
     if (!licenseUploadRequest || locked || isClientPortalUser) return;
@@ -2008,15 +2054,26 @@ function DocumentsNotesTab({
   // Reload docs/notes when the order changes, and persist on every change so
   // both stay in sync between the owner platform and the client portal.
   useEffect(() => {
-    try { setNotes(JSON.parse(localStorage.getItem(notesKey) || "null") || INITIAL_NOTES); } catch { setNotes(INITIAL_NOTES); }
+    try {
+      const localNotes = JSON.parse(localStorage.getItem(notesKey) || "null") || INITIAL_NOTES;
+      setNotes(mergeWithClientOrderNote(localNotes));
+    } catch {
+      setNotes(mergeWithClientOrderNote(INITIAL_NOTES));
+    }
     try { setDocs(JSON.parse(localStorage.getItem(docsKey) || "null") || INITIAL_DOCS); } catch { setDocs(INITIAL_DOCS); }
+    void syncRemoteOrderNotes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
 
   useEffect(() => {
     const onOrderNotesUpdated = (event: Event) => {
-      if ((event as CustomEvent).detail?.orderId !== orderId) return;
-      try { setNotes(JSON.parse(localStorage.getItem(notesKey) || "null") || INITIAL_NOTES); } catch { /* ignore malformed notes */ }
+      const detailOrderId = (event as CustomEvent)?.detail?.orderId;
+      if (detailOrderId && detailOrderId !== orderId) return;
+      try {
+        const localNotes = JSON.parse(localStorage.getItem(notesKey) || "null") || INITIAL_NOTES;
+        setNotes(prev => mergeWithClientOrderNote([...localNotes, ...prev]));
+      } catch { /* ignore malformed notes */ }
+      void syncRemoteOrderNotes();
     };
     const onOrderDocsUpdated = (event: Event) => {
       if ((event as CustomEvent).detail?.orderId !== orderId) return;
@@ -2116,9 +2173,24 @@ function DocumentsNotesTab({
     const author = user?.name || (isClientPortalUser ? "Client" : "System Owner");
     // Portal notes are always external (visible to the owner platform) —
     // there's no "internal" concept on the client side.
-    const noteVisibility = isClientPortalUser ? "External Note" : visibility;
-    setNotes(prev => [{ id: "n" + Date.now(), author, date: dateStr, text: noteText.trim(), visibility: noteVisibility }, ...prev]);
+    const noteVisibility: "Internal Note" | "External Note" = isClientPortalUser
+      ? "External Note"
+      : visibility === "Internal Note"
+        ? "Internal Note"
+        : "External Note";
+    const noteId = `n_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const trimmedText = noteText.trim();
+    setNotes(prev => mergeWithClientOrderNote([{ id: noteId, author, date: dateStr, text: trimmedText, visibility: noteVisibility }, ...prev]));
     setNoteText("");
+    void appendOrderNoteInSupabase({
+      orderIdOrNumber: orderId,
+      clientId: currentOrder?.clientId,
+      eventId: noteId,
+      eventType: "note",
+      noteText: trimmedText,
+      visibility: noteVisibility,
+      actorName: author,
+    }).catch(() => undefined);
   };
 
   const handleSaveDocument = async (
@@ -4042,14 +4114,25 @@ export default function MyOrderPage() {
     const date = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
       + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const actor = user?.name || user?.email || (isClientPortalUser ? "Client" : "System Owner");
+    const id = `audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const fullText = `${text}\n\nActioned by: ${actor}\nActioned on: ${date}`;
     setDocumentsAuditNote({
-      id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id,
       author: actor,
       date,
-      text: `${text}\n\nActioned by: ${actor}\nActioned on: ${date}`,
+      text: fullText,
       visibility: "External Note",
       kind,
     });
+    void appendOrderNoteInSupabase({
+      orderIdOrNumber: orderId,
+      clientId: order?.clientId,
+      eventId: id,
+      eventType: kind,
+      noteText: fullText,
+      visibility: "External Note",
+      actorName: actor,
+    }).catch(() => undefined);
   };
 
   // Cancels the order and marks it as Cancelled (cascades to all sub-orders via context).
