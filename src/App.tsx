@@ -90,6 +90,7 @@ import ImpersonationBanner from "@/components/ImpersonationBanner";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ConfigProvider, useConfig } from "@/contexts/ConfigContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
+import { RealtimeSyncManager } from "@/lib/realtimeSync";
 import { OrganizationProvider } from "@/contexts/OrganizationContext";
 import { PageMetaProvider } from "@/contexts/PageMetaContext";
 import AppLayout from "@/components/layout/AppLayout";
@@ -1467,6 +1468,7 @@ const App = () => (
                                 <OrganizationProvider>
                                   <PageMetaProvider>
                                     <ActionConfirmationGuard />
+                                    <RealtimeSyncManager />
                                     <AppRoutes />
                                   </PageMetaProvider>
                                 </OrganizationProvider>

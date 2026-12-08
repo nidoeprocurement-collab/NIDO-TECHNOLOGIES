@@ -245,20 +245,25 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
     if (!effectiveUser?.id || !isSupabaseUuid(effectiveUser.id)) return;
     const clientFilter = (effectiveUser as { clientId?: string }).clientId;
     let cancelled = false;
-    void loadOrdersFromSupabase(clientFilter)
-      .then((remoteOrders) => {
-        if (cancelled) return;
-        setOrders((prev) => {
-          const remoteIds = new Set(remoteOrders.map((r) => r.id));
-          const localOnly = prev.filter((o) => !remoteIds.has(o.id) && !isSupabaseUuid((o as { dbOrderId?: string }).dbOrderId));
-          return [...remoteOrders, ...localOnly];
+    const refreshRemoteOrders = () => {
+      void loadOrdersFromSupabase(clientFilter)
+        .then((remoteOrders) => {
+          if (cancelled) return;
+          setOrders((prev) => {
+            const remoteIds = new Set(remoteOrders.map((r) => r.id));
+            const localOnly = prev.filter((o) => !remoteIds.has(o.id) && !isSupabaseUuid((o as { dbOrderId?: string }).dbOrderId));
+            return [...remoteOrders, ...localOnly];
+          });
+        })
+        .catch(() => {
+          // Keep cached orders if offline/unavailable
         });
-      })
-      .catch(() => {
-        // Keep cached orders if offline/unavailable
-      });
+    };
+    refreshRemoteOrders();
+    window.addEventListener("nidoOrdersRefreshRequested", refreshRemoteOrders);
     return () => {
       cancelled = true;
+      window.removeEventListener("nidoOrdersRefreshRequested", refreshRemoteOrders);
     };
   }, [effectiveUser?.id, (effectiveUser as { clientId?: string } | null)?.clientId]);
 
@@ -316,9 +321,9 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
       : undefined;
     const assignment = order.clientId
       ? assignOrderLocally({
-          clientTier: String(assignmentClient?.client_tier || assignmentClient?.tier || ""),
-          roster: getAssignmentRoster(),
-        })
+        clientTier: String(assignmentClient?.client_tier || assignmentClient?.tier || ""),
+        roster: getAssignmentRoster(),
+      })
       : null;
     const assignedUser = assignment?.assignedEmployeeId
       ? getUsers().find((entry) => entry.id === assignment.assignedEmployeeId)
@@ -382,7 +387,7 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
     const updatedAt = new Date().toISOString();
     const currentTarget = orders.find((o) => o.id === orderId);
     if (effectiveUser?.id && isSupabaseUuid(effectiveUser.id) && currentTarget && currentTarget.status !== "Cancelled" && currentTarget.status !== status) {
-      void updateOrderStatusInSupabase(orderId, status, cancelReason, (currentTarget as { dbOrderId?: string }).dbOrderId).catch(() => {});
+      void updateOrderStatusInSupabase(orderId, status, cancelReason, (currentTarget as { dbOrderId?: string }).dbOrderId).catch(() => { });
     }
     setOrders((prev) => {
       const target = prev.find((o) => o.id === orderId);
@@ -460,17 +465,17 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
       const extra = status === "Cancelled" && cancelReason ? { cancelReason } : {};
       return prev.map((o) => (
         idSet.has(o.id) &&
-        o.status !== status &&
-        o.status !== "Cancelled" &&
-        !(status === "Cancelled" && getAllPOs().some((po) => po.orderId === o.id && isPOConfirmed(po)))
+          o.status !== status &&
+          o.status !== "Cancelled" &&
+          !(status === "Cancelled" && getAllPOs().some((po) => po.orderId === o.id && isPOConfirmed(po)))
           ? {
-              ...o,
-              status,
-              ...extra,
-              updatedBy,
-              updatedAt,
-              updateCount: (Number(o.updateCount) || 0) + 1,
-            }
+            ...o,
+            status,
+            ...extra,
+            updatedBy,
+            updatedAt,
+            updateCount: (Number(o.updateCount) || 0) + 1,
+          }
           : o
       ));
     });

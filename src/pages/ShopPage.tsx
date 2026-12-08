@@ -2073,7 +2073,7 @@ export default function ShopPage() {
     const onUpdate = () => setClients(loadClients());
     window.addEventListener('nidoClientsUpdated', onUpdate);
     if (!isClientPortalUser && !isClientsHydrated()) {
-      void hydrateClientsFromSupabase().catch(() => {});
+      void hydrateClientsFromSupabase().catch(() => { });
     }
     return () => window.removeEventListener('nidoClientsUpdated', onUpdate);
   }, [isClientPortalUser]);
@@ -2102,8 +2102,8 @@ export default function ShopPage() {
   useEffect(() => {
     let active = true;
     portalVendorMatchRef.current = new Map();
-    loadClientProducts();
-    if (selectedClientId && isSupabaseUuid(selectedClientId)) {
+    const syncRemoteShopData = () => {
+      if (!selectedClientId || !isSupabaseUuid(selectedClientId)) return;
       const loaders: Array<Promise<unknown>> = [
         loadClientPricingSettingsFromSupabase(selectedClientId),
         loadClientCatalogFromSupabase(selectedClientId),
@@ -2158,12 +2158,16 @@ export default function ShopPage() {
         .catch(() => {
           // Keep cached catalog if offline/unavailable
         });
-    }
+    };
+    loadClientProducts();
+    syncRemoteShopData();
     const events = ['clientCatalogUpdated', 'vendorProductsUpdated', 'nidoVendorsUpdated', 'catalogUpdated', 'priceEngineSettingsUpdated'];
     events.forEach(ev => window.addEventListener(ev, loadClientProducts));
+    window.addEventListener('nidoShopRefreshRequested', syncRemoteShopData);
     return () => {
       active = false;
       events.forEach(ev => window.removeEventListener(ev, loadClientProducts));
+      window.removeEventListener('nidoShopRefreshRequested', syncRemoteShopData);
     };
   }, [selectedClientId, isClientPortalUser]);
 
