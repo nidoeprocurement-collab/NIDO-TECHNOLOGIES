@@ -155,19 +155,30 @@ function assertSupabaseFrom() {
 
 export function mapDbInvoiceToStoredInvoice(row: DbClientInvoiceRow): StoredInvoice {
   const bank = row.bank_snapshot || {};
-  const lineItems: InvoiceLineItem[] = (row.client_invoice_items || []).map((li, idx) => ({
-    id: String(li.id || `item_${idx}`),
-    description: String(li.description || ''),
-    itemDetails: li.item_details ? String(li.item_details) : undefined,
-    subOrderId: li.sub_order_id ? String(li.sub_order_id) : undefined,
-    hsnSac: li.hsn_sac ? String(li.hsn_sac) : undefined,
-    quantity: Number(li.quantity) || 1,
-    rate: Number(li.rate) || 0,
-    discount: Number(li.discount) || 0,
-    discountPct: Number(li.discount_pct) || 0,
-    taxPercent: Number(li.tax_percent) || 0,
-    taxType: li.tax_type ? String(li.tax_type) : undefined,
-  }));
+  const lineItems: InvoiceLineItem[] = (row.client_invoice_items || []).map((li, idx) => {
+    const meta = (li.metadata && typeof li.metadata === 'object' ? li.metadata : {}) as Record<string, unknown>;
+    return {
+      id: String(li.id || `item_${idx}`),
+      description: String(li.description || ''),
+      itemDetails: li.item_details ? String(li.item_details) : undefined,
+      subOrderId: li.sub_order_id ? String(li.sub_order_id) : undefined,
+      hsnSac: li.hsn_sac ? String(li.hsn_sac) : undefined,
+      quantity: Number(li.quantity) || 1,
+      rate: Number(li.rate) || 0,
+      discount: Number(li.discount) || 0,
+      discountPct: Number(li.discount_pct) || 0,
+      taxPercent: Number(li.tax_percent) || 0,
+      taxType: li.tax_type ? String(li.tax_type) : undefined,
+      productType: meta.productType ? String(meta.productType) : undefined,
+      physicalType: meta.physicalType ? String(meta.physicalType) : undefined,
+      fulfillmentType: meta.fulfillmentType ? String(meta.fulfillmentType) : undefined,
+      category: meta.category ? String(meta.category) : undefined,
+      commercialTerms:
+        meta.commercialTerms && typeof meta.commercialTerms === 'object'
+          ? (meta.commercialTerms as InvoiceLineItem['commercialTerms'])
+          : undefined,
+    };
+  });
 
   return {
     id: row.id,
@@ -589,6 +600,13 @@ export async function saveClientInvoiceAtomicInSupabase(
         discount_pct: li.discountPct || 0,
         tax_percent: li.taxPercent || 0,
         tax_type: li.taxType || null,
+        metadata: {
+          ...(li.productType ? { productType: li.productType } : {}),
+          ...(li.physicalType ? { physicalType: li.physicalType } : {}),
+          ...(li.fulfillmentType ? { fulfillmentType: li.fulfillmentType } : {}),
+          ...(li.category ? { category: li.category } : {}),
+          ...(li.commercialTerms ? { commercialTerms: li.commercialTerms } : {}),
+        },
       })),
     },
   });

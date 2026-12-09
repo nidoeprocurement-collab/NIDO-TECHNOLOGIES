@@ -49,6 +49,8 @@ import { savePODocumentToSupabase, getPODocumentSignedUrl } from '@/lib/purchase
 import { attachPOPdfToPO } from '@/lib/generatePO';
 import { savePO } from '@/lib/purchaseOrderStore';
 import { loadOrdersFromSupabase } from '@/lib/ordersApi';
+import { mapDbInvoiceToStoredInvoice } from '@/lib/financeApi';
+import { isProformaInvoiceEligible } from '@/lib/invoiceStore';
 
 describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
   beforeEach(() => {
@@ -346,6 +348,60 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     );
     expect(m79).toContain("lower(COALESCE(NEW.cancel_source, '')) = 'order-details'");
     expect(m79).toContain("SET item_status = 'Cancelled'");
+
+    const hydratedProforma = mapDbInvoiceToStoredInvoice({
+      id: 'inv-pro-1',
+      invoice_number: 'PI-00001',
+      source_proforma_id: null,
+      archived: false,
+      client_id: '22222222-2222-4222-8222-222222222222',
+      client_name: 'Alpha Solutions',
+      contact_person: 'Praveen G',
+      client_gstin: null,
+      client_contact: null,
+      client_contacts: [],
+      billing_address: 'Bengaluru',
+      shipping_address: 'Bengaluru',
+      place_of_supply: 'Karnataka',
+      invoice_date: '2026-12-09',
+      due_date: null,
+      originating_order_number: 'ORD-000020',
+      po_reference: null,
+      gross_subtotal: 1000,
+      total_discount: 0,
+      subtotal: 1000,
+      total_tax: 180,
+      shipping_charges: 0,
+      platform_fee: 0,
+      adjustment: 0,
+      grand_total: 1180,
+      terms_conditions: null,
+      bank_snapshot: {},
+      notes: null,
+      status: 'Proforma Invoice',
+      sent_at: null,
+      created_at: '2026-12-09T10:00:00Z',
+      updated_at: '2026-12-09T10:00:00Z',
+      client_invoice_items: [
+        {
+          id: 'li-1',
+          sub_order_id: 'SO-ORD-000020-001',
+          description: 'Laptop',
+          quantity: 1,
+          rate: 1000,
+          discount: 0,
+          discount_pct: 0,
+          tax_percent: 18,
+          metadata: {
+            productType: 'Physical',
+            physicalType: 'Physical',
+            fulfillmentType: 'physical',
+            category: 'IT Hardware',
+          },
+        },
+      ],
+    });
+    expect(isProformaInvoiceEligible(hydratedProforma)).toBe(true);
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
