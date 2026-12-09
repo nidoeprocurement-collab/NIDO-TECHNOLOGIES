@@ -314,6 +314,14 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m75).toContain("NEW.item_status := 'Pending'");
     expect(m75).toContain('BEFORE INSERT ON public.procurement_order_items');
     expect(m75).toContain("SET item_status = 'Pending'");
+
+    const m76 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000076_group_draft_pos_by_vendor.sql'),
+      'utf8',
+    );
+    expect(m76).toContain("AND status = 'Draft'");
+    expect(m76).toContain('SET sub_order_ids = v_sub_ids');
+    expect(m76).toContain('_internal_create_draft_pos_for_order');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
