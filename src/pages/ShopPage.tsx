@@ -495,7 +495,7 @@ function ZoomableImage({ src, alt }: { src: string; alt: string }) {
 
 function ProductDetailDialog({ product, open, onClose, onMoqChange, clientId, allProducts, onSelectProduct }: { product: Product | null; open: boolean; onClose: () => void; onMoqChange: (product: Product, newMoq: number) => void; clientId?: string; allProducts: Product[]; onSelectProduct: (p: Product) => void }) {
   const { items } = useCart();
-  const { isImpersonating } = useAuth();
+  const { isImpersonating, isClientPortalUser } = useAuth();
   const [qty, setQty] = useState(product?.moq ?? 1);
   const [qtyDraft, setQtyDraft] = useState(String(product?.moq ?? 1));
   const [editingMoq, setEditingMoq] = useState(false);
@@ -940,7 +940,7 @@ function ConfiguredServiceProductCard({
   isGrid: boolean;
 }) {
   const { addItem, items } = useCart();
-  const { isImpersonating } = useAuth();
+  const { isImpersonating, isClientPortalUser } = useAuth();
   const [vendorComps, setVendorComps] = useState<VendorComparisonRow[]>([]);
   const [selectedVendor, setSelectedVendor] = useState<VendorComparisonRow | null>(null);
   const [qty, setQty] = useState(1);
@@ -1007,7 +1007,7 @@ function ConfiguredServiceProductCard({
       window.removeEventListener("vendorProductsUpdated", refreshVendors);
       window.removeEventListener("nidoVendorsUpdated", refreshVendors);
     };
-  }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions]);
+  }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions, isClientPortalUser]);
 
   useEffect(() => {
     setSelectedVendor(current => {
@@ -1331,7 +1331,7 @@ function ConfiguredServiceProductCard({
 
 function ProductCard({ product, onPreview, clientId, isGrid }: { product: Product; onPreview: (p: Product) => void; clientId?: string; isGrid: boolean }) {
   const { addItem, items } = useCart();
-  const { isImpersonating } = useAuth();
+  const { isImpersonating, isClientPortalUser } = useAuth();
   const [qty, setQty] = useState(1);
   const [qtyDraft, setQtyDraft] = useState("1");
   const [vendorComps, setVendorComps] = useState<VendorComparisonRow[]>([]);
@@ -1364,7 +1364,9 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
       if (!product.productCode) return;
       const rawComparisons = product.vendorOptions
         ? buildVendorComparisonsFromShopOptions(product.vendorOptions, product.category)
-        : computeVendorComparisons(product.productCode, product.category);
+        : isClientPortalUser
+          ? []
+          : computeVendorComparisons(product.productCode, product.category);
       setVendorComps(
         filterVendorComparisonsByPreferred(
           rawComparisons,
@@ -1379,7 +1381,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
       window.removeEventListener("vendorProductsUpdated", refreshVendors);
       window.removeEventListener("nidoVendorsUpdated", refreshVendors);
     };
-  }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions]);
+  }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions, isClientPortalUser]);
 
   useEffect(() => {
     if (!selectedVendor) return;
@@ -1904,7 +1906,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
 
 function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product: Product; onPreview: (p: Product) => void; clientId?: string; isGrid: boolean }) {
   const { items } = useCart();
-  const { isImpersonating } = useAuth();
+  const { isImpersonating, isClientPortalUser } = useAuth();
   const [liked, setLiked] = useState(false);
   const kind = getShopProductKind(product);
   const productType = getProductType(product.physicalType);
@@ -2100,10 +2102,9 @@ export default function ShopPage() {
   const loadClientProducts = () => {
     if (!selectedClientId) { setCatalogProducts([]); return; }
     const entries = getClientCatalog(selectedClientId);
-    const vendorMatches =
-      isClientPortalUser && portalVendorMatchRef.current.size > 0
-        ? portalVendorMatchRef.current
-        : getVendorMatchMap();
+    const vendorMatches = isClientPortalUser
+      ? portalVendorMatchRef.current
+      : getVendorMatchMap();
     setCatalogProducts(entries.map(e => entryToProduct(e, vendorMatches)));
   };
 
@@ -2128,33 +2129,37 @@ export default function ShopPage() {
           if (!active) return;
           if (isClientPortalUser) {
             const entries = getClientCatalog(selectedClientId);
+            const masterProducts = getCatalogProducts();
             const matchMap = new Map<string, VendorMatch>();
             await Promise.all(
-              entries
-                .filter((e) => e.masterCatalogueItemId && isSupabaseUuid(e.masterCatalogueItemId))
-                .map(async (e) => {
-                  try {
-                    const opts = await loadShopVendorOptionsFromSupabase(selectedClientId, e.masterCatalogueItemId!);
-                    const isDigitalEntry = isDigitalProduct({
-                      productType: e.productType,
-                      physicalType: e.physicalType,
-                      category: e.category,
-                      name: e.name,
-                    });
-                    const activeOpts = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || isDigitalEntry);
-                    const best = activeOpts[0] || opts[0];
-                    const totalStock = opts.reduce((s, o) => s + Math.max(0, Number(o.available_stock ?? 0)), 0);
-                    matchMap.set(e.productCode, {
-                      leadTime: best?.lead_time || "",
-                      moq: Number(best?.moq ?? 1),
-                      totalStock,
-                      hasEligibleVendor: opts.length > 0,
-                      vendorOptions: opts,
-                    });
-                  } catch {
-                    // Keep cached vendor match if RPC unavailable
-                  }
-                }),
+              entries.map(async (e) => {
+                const masterId =
+                  (e.masterCatalogueItemId && isSupabaseUuid(e.masterCatalogueItemId)
+                    ? e.masterCatalogueItemId
+                    : masterProducts.find((m) => m.masterProductCode === e.productCode)?.id) || "";
+                if (!isSupabaseUuid(masterId)) return;
+                try {
+                  const opts = await loadShopVendorOptionsFromSupabase(selectedClientId, masterId);
+                  const isDigitalEntry = isDigitalProduct({
+                    productType: e.productType,
+                    physicalType: e.physicalType,
+                    category: e.category,
+                    name: e.name,
+                  });
+                  const activeOpts = opts.filter((o) => Number(o.available_stock ?? 0) > 0 || isDigitalEntry);
+                  const best = activeOpts[0] || opts[0];
+                  const totalStock = opts.reduce((s, o) => s + Math.max(0, Number(o.available_stock ?? 0)), 0);
+                  matchMap.set(e.productCode, {
+                    leadTime: best?.lead_time || "",
+                    moq: Number(best?.moq ?? 1),
+                    totalStock,
+                    hasEligibleVendor: opts.length > 0,
+                    vendorOptions: opts,
+                  });
+                } catch {
+                  // Keep cached vendor match if RPC unavailable
+                }
+              }),
             );
             if (!active) return;
             portalVendorMatchRef.current = matchMap;
