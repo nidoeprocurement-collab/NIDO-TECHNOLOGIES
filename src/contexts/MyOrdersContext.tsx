@@ -72,6 +72,20 @@ export interface OrderCartItem {
   stockReservationId?: string;
   /** Stable generated sub-order identifier assigned when the master order is created. */
   subOrderId?: string;
+  /** Supabase-authoritative item lifecycle fields */
+  itemStatus?: string;
+  shippedAt?: string;
+  deliveredAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  carrier?: string;
+  trackingNumber?: string;
+  trackingLink?: string;
+  dispatchNotes?: string;
+  serialNumbers?: string[];
+  dispatchedQty?: number;
+  deliveredQty?: number;
+  returnedQty?: number;
 }
 
 export interface MyOrder {

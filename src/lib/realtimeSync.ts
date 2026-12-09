@@ -23,10 +23,17 @@ const REALTIME_TABLES = [
   'client_price_slabs',
   'client_invoices',
   'procurement_orders',
+  'procurement_order_items',
   'order_status_history',
+  'item_status_history',
   'purchase_orders',
+  'purchase_order_items',
   'goods_receipts',
   'delivery_tracking',
+  'return_requests',
+  'return_request_items',
+  'return_receipts',
+  'credit_notes',
   'support_tickets',
   'cart_items',
 ] as const;
@@ -117,12 +124,20 @@ export function RealtimeSyncManager(): null {
           scheduleRefresh('invoices', () => hydrateInvoicesFromSupabase(true));
           break;
         case 'procurement_orders':
+        case 'procurement_order_items':
           scheduleRefresh('orders', () => dispatchWindowEvent('nidoOrdersRefreshRequested'));
           break;
         case 'order_status_history':
           scheduleRefresh('order_notes', () => dispatchWindowEvent('orderNotesUpdated'));
           break;
+        case 'item_status_history':
+          scheduleRefresh('item_history', () => {
+            dispatchWindowEvent('itemHistoryUpdated');
+            dispatchWindowEvent('nidoOrdersRefreshRequested');
+          });
+          break;
         case 'purchase_orders':
+        case 'purchase_order_items':
         case 'goods_receipts':
         case 'delivery_tracking':
           scheduleRefresh('purchase_orders', async () => {
@@ -130,6 +145,17 @@ export function RealtimeSyncManager(): null {
             replacePOsFromSupabase(rows);
             dispatchWindowEvent('nidoOrdersRefreshRequested');
           });
+          break;
+        case 'return_requests':
+        case 'return_request_items':
+        case 'return_receipts':
+          scheduleRefresh('returns', () => {
+            dispatchWindowEvent('returnRequestsUpdated');
+            dispatchWindowEvent('nidoOrdersRefreshRequested');
+          });
+          break;
+        case 'credit_notes':
+          scheduleRefresh('credit_notes', () => dispatchWindowEvent('creditNotesUpdated'));
           break;
         case 'support_tickets':
           scheduleRefresh('support_tickets', () => hydrateSupportTicketsFromSupabase());

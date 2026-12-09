@@ -40,6 +40,18 @@ export interface DbProcurementOrderItemRow {
   stock_reservation_id: string | null;
   vendor_allocations: OrderCartItem['vendorAllocations'] | null;
   item_status: string;
+  shipped_at?: string | null;
+  delivered_at?: string | null;
+  cancelled_at?: string | null;
+  cancel_reason?: string | null;
+  carrier?: string | null;
+  tracking_number?: string | null;
+  tracking_link?: string | null;
+  dispatch_notes?: string | null;
+  serial_numbers?: string[] | null;
+  dispatched_qty?: number | null;
+  delivered_qty?: number | null;
+  returned_qty?: number | null;
   metadata: Record<string, unknown> | null;
 }
 
@@ -157,6 +169,19 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
       configurationPriceAdjustment: Number(item.configuration_price_adjustment) || 0,
       stockReservationId: item.stock_reservation_id ?? undefined,
       subOrderId: item.sub_order_id,
+      itemStatus: item.item_status || undefined,
+      shippedAt: item.shipped_at ?? undefined,
+      deliveredAt: item.delivered_at ?? undefined,
+      cancelledAt: item.cancelled_at ?? undefined,
+      cancelReason: item.cancel_reason ?? undefined,
+      carrier: item.carrier ?? undefined,
+      trackingNumber: item.tracking_number ?? undefined,
+      trackingLink: item.tracking_link ?? undefined,
+      dispatchNotes: item.dispatch_notes ?? undefined,
+      serialNumbers: Array.isArray(item.serial_numbers) ? item.serial_numbers : undefined,
+      dispatchedQty: typeof item.dispatched_qty === 'number' ? item.dispatched_qty : undefined,
+      deliveredQty: typeof item.delivered_qty === 'number' ? item.delivered_qty : undefined,
+      returnedQty: typeof item.returned_qty === 'number' ? item.returned_qty : undefined,
     };
   });
 

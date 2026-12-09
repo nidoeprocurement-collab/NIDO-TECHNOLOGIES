@@ -17,6 +17,12 @@ export interface DbDeliveryTrackingRow {
   order_id: string | null;
   client_id: string | null;
   vendor_id: string;
+  purchase_order_item_id?: string | null;
+  procurement_order_item_id?: string | null;
+  sub_order_id?: string | null;
+  dispatch_qty?: number | null;
+  delivered_qty?: number | null;
+  serial_numbers?: string[] | null;
   carrier: string | null;
   tracking_number: string | null;
   tracking_link: string | null;

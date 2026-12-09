@@ -27,6 +27,14 @@ import { appendOrderActivity, createActivityNote, getActivityActor } from "@/lib
 import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { recordDeliveryTrackingUpdateInSupabase } from "@/lib/deliveryTrackingApi";
+import { recordPartialDispatchInSupabase } from "@/lib/itemLifecycleApi";
+import { useAuth } from "@/contexts/AuthContext";
+import {
+  loadReturnRequestsFromSupabase,
+  loadReturnedInventoryMovementsFromSupabase,
+  returnStockToVendorInSupabase,
+} from "@/lib/returnsApi";
+import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import { loadGoodsReceiptsFromSupabase, processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { appendOrderNoteInSupabase } from "@/lib/ordersApi";
@@ -1036,6 +1044,162 @@ function EditAssignmentModal({ data, onSave, onClose }: { data: any; onSave: (d:
   );
 }
 
+interface EligibleRtvOption {
+  returnRequestId: string;
+  returnNumber: string;
+  returnRequestItemId: string;
+  subOrderId: string;
+  productName: string;
+  resellableQty: number;
+  damagedQty: number;
+  alreadyRtvQty: number;
+  availableQty: number;
+}
+
+function ReturnToVendorModal({
+  itemName,
+  options,
+  isSubmitting,
+  onConfirm,
+  onClose,
+}: {
+  itemName: string;
+  options: EligibleRtvOption[];
+  isSubmitting: boolean;
+  onConfirm: (payload: { returnRequestItemId: string; qty: number; reason: string; idempotencyKey: string }) => void;
+  onClose: () => void;
+}) {
+  const [selectedItemId, setSelectedItemId] = useState<string>(options[0]?.returnRequestItemId || "");
+  const selected = options.find((o) => o.returnRequestItemId === selectedItemId) || options[0];
+  const [qtyInput, setQtyInput] = useState<string>(String(selected?.availableQty || 1));
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [submissionKey] = useState(() => `rtv_ui_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+
+  const parsedQty = Number(qtyInput);
+  const maxQty = selected?.availableQty || 0;
+  const qtyValid = Number.isInteger(parsedQty) && parsedQty >= 1 && parsedQty <= maxQty;
+  const ok = Boolean(selected && maxQty > 0 && qtyValid && reason.trim().length > 0 && confirmed && !isSubmitting);
+
+  return (
+    <div
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", zIndex: 550, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+      onClick={isSubmitting ? undefined : onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: "#fff", borderRadius: 12, width: 460, maxWidth: "100%", boxShadow: "0 8px 40px rgba(0,0,0,0.2)", overflow: "hidden" }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 22px", borderBottom: "1px solid #f3f4f6" }}>
+          <span style={{ fontSize: 15, fontWeight: 700, color: "#111827" }}>Return to Vendor (RTV)</span>
+          <button type="button" disabled={isSubmitting} onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#9ca3af" }}>×</button>
+        </div>
+        <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ fontSize: 13, color: "#4b5563" }}>
+            Item: <strong>{itemName}</strong>
+          </div>
+          {options.length > 1 && (
+            <div>
+              <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>
+                Inspected Return Item
+              </label>
+              <select
+                value={selected?.returnRequestItemId || ""}
+                onChange={(e) => {
+                  const next = options.find((o) => o.returnRequestItemId === e.target.value);
+                  setSelectedItemId(e.target.value);
+                  if (next) setQtyInput(String(next.availableQty));
+                }}
+                style={{ width: "100%", border: "1px solid #d1d5db", borderRadius: 7, padding: "8px 10px", fontSize: 13 }}
+              >
+                {options.map((opt) => (
+                  <option key={opt.returnRequestItemId} value={opt.returnRequestItemId}>
+                    {opt.returnNumber} — {opt.availableQty} available ({opt.resellableQty} resellable, {opt.damagedQty} damaged)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {selected && (
+            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "10px 12px", fontSize: 12.5, color: "#334155" }}>
+              <div>Return Ref: <strong>{selected.returnNumber}</strong></div>
+              <div>Available Inspected Qty: <strong>{selected.availableQty}</strong> (Resellable: {selected.resellableQty}, Damaged: {selected.damagedQty}, Already RTV: {selected.alreadyRtvQty})</div>
+            </div>
+          )}
+          <div>
+            <label htmlFor="rtv-qty-input" style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>
+              Return Quantity *
+            </label>
+            <input
+              id="rtv-qty-input"
+              type="number"
+              min={1}
+              max={maxQty}
+              step={1}
+              value={qtyInput}
+              onChange={(e) => setQtyInput(e.target.value)}
+              style={{ width: "100%", border: `1px solid ${qtyValid ? "#d1d5db" : "#ef4444"}`, borderRadius: 7, padding: "8px 10px", fontSize: 13, boxSizing: "border-box" }}
+            />
+            {!qtyValid && (
+              <div style={{ fontSize: 11.5, color: "#dc2626", marginTop: 4 }}>
+                Enter a whole number between 1 and {maxQty}.
+              </div>
+            )}
+          </div>
+          <div>
+            <label htmlFor="rtv-reason-input" style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>
+              RTV Reason *
+            </label>
+            <textarea
+              id="rtv-reason-input"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Enter reason for returning inspected goods to vendor..."
+              rows={3}
+              style={{ width: "100%", border: "1px solid #d1d5db", borderRadius: 7, padding: "8px 10px", fontSize: 13, resize: "vertical", boxSizing: "border-box" }}
+            />
+          </div>
+          <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, color: "#374151", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              style={{ marginTop: 2 }}
+            />
+            <span>I confirm returning these inspected units to the vendor and updating vendor stock.</span>
+          </label>
+        </div>
+        <div style={{ display: "flex", gap: 10, padding: "14px 22px", borderTop: "1px solid #f3f4f6" }}>
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            style={{ flex: 1, padding: "9px 0", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13 }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!ok}
+            onClick={() => {
+              if (!ok || !selected) return;
+              onConfirm({
+                returnRequestItemId: selected.returnRequestItemId,
+                qty: parsedQty,
+                reason: reason.trim(),
+                idempotencyKey: `${submissionKey}_${selected.returnRequestItemId}`,
+              });
+            }}
+            style={{ flex: 1, padding: "9px 0", border: "none", borderRadius: 7, background: ok ? "#2563eb" : "#93c5fd", color: "#fff", cursor: ok ? "pointer" : "not-allowed", fontWeight: 600, fontSize: 13 }}
+          >
+            {isSubmitting ? "Submitting..." : "Confirm Return to Vendor"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Cancel Item Status Modal ──────────────────────────────────────────────────
 function CancelItemStatusModal({ itemName, onConfirm, onClose }: { itemName: string; onConfirm: (reason: string) => void; onClose: () => void }) {
   const [reason, setReason] = useState("");
@@ -1411,6 +1575,68 @@ export default function VendorOrderDetailPage() {
   const [notesDropdownOpen, setNotesDropdownOpen] = useState(false);
   const [pendingItemCancel, setPendingItemCancel] = useState<{ id: string; name: string } | null>(null);
   const [pendingProvisionItem, setPendingProvisionItem] = useState<{ id: string; name: string } | null>(null);
+  const [eligibleRtvBySubOrder, setEligibleRtvBySubOrder] = useState<Map<string, EligibleRtvOption[]>>(new Map());
+  const [pendingRtvTarget, setPendingRtvTarget] = useState<{ subOrderId: string; itemName: string; options: EligibleRtvOption[] } | null>(null);
+  const [isSubmittingRtv, setIsSubmittingRtv] = useState(false);
+
+  const { authContext } = useAuth();
+  const canPerformRtv =
+    !authContext ||
+    Boolean(
+      authContext.role?.is_system_owner ||
+        authContext.effective_admin_scope ||
+        authContext.permissions?.purchase_orders?.edit ||
+        authContext.permissions?.orders?.edit,
+    );
+
+  const refreshEligibleRtvItems = async (targetOrderId?: string) => {
+    const resolvedOrderId = targetOrderId || realPO?.orderId;
+    if (!resolvedOrderId || !isSupabaseUuid(resolvedOrderId)) {
+      setEligibleRtvBySubOrder(new Map());
+      return;
+    }
+    try {
+      const [returnRequests, movements] = await Promise.all([
+        loadReturnRequestsFromSupabase(resolvedOrderId),
+        loadReturnedInventoryMovementsFromSupabase(),
+      ]);
+      const rtvQtyByItemId = new Map<string, number>();
+      for (const mv of movements) {
+        if (mv.movement_type === "vendor_rtv") {
+          rtvQtyByItemId.set(mv.return_request_item_id, (rtvQtyByItemId.get(mv.return_request_item_id) || 0) + Number(mv.quantity || 0));
+        }
+      }
+      const nextMap = new Map<string, EligibleRtvOption[]>();
+      for (const rr of returnRequests) {
+        for (const rri of rr.return_request_items || []) {
+          const inspectedTotal = Number(rri.accepted_resellable_qty || 0) + Number(rri.damaged_qty || 0);
+          const alreadyRtvQty = rtvQtyByItemId.get(rri.id) || 0;
+          const availableQty = Math.max(0, inspectedTotal - alreadyRtvQty);
+          if (availableQty <= 0) continue;
+          const list = nextMap.get(rri.sub_order_id) || [];
+          list.push({
+            returnRequestId: rr.id,
+            returnNumber: rr.return_number,
+            returnRequestItemId: rri.id,
+            subOrderId: rri.sub_order_id,
+            productName: rri.product_name,
+            resellableQty: Number(rri.accepted_resellable_qty || 0),
+            damagedQty: Number(rri.damaged_qty || 0),
+            alreadyRtvQty,
+            availableQty,
+          });
+          nextMap.set(rri.sub_order_id, list);
+        }
+      }
+      setEligibleRtvBySubOrder(nextMap);
+    } catch {
+      // Non-fatal; RTV button remains hidden when return records cannot be loaded
+    }
+  };
+
+  useEffect(() => {
+    void refreshEligibleRtvItems(realPO?.orderId);
+  }, [realPO?.orderId]);
 
   // A cancelled PO is a terminal state: no further status changes, item
   // edits, vendor/reference updates, or tracking changes are allowed. Derive
@@ -1749,7 +1975,7 @@ export default function VendorOrderDetailPage() {
       setCancelled(persistedPO.status === "Cancelled");
       setPoCancelReason(persistedPO.cancelReason || "");
 
-      if (currentLine?.productCode && po.vendorId && currentLine.qty > 0) {
+      if (currentLine?.productCode && po.vendorId && !isSupabaseUuid(po.vendorId) && currentLine.qty > 0) {
         if (poWasConfirmed) {
           restoreAllocatedPhysicalStock(
             po.vendorId,
@@ -1899,18 +2125,35 @@ export default function VendorOrderDetailPage() {
       ? (po.status === "Draft" ? "Draft" : "Processing")
       : trackedCount === activeLines.length ? "Shipped" : "Partially Shipped";
     updatePO(poKey, { items: updatedLines, status: shipmentStatus as StoredPO["status"] });
+    const subOrderId = updatedLines[itemIndex]?.subOrderId || po.subOrderIds?.[itemIndex] || po.subOrderId;
     if (isSupabaseUuid(po.vendorId)) {
-      void recordDeliveryTrackingUpdateInSupabase({
-        poNumber: po.poNumber,
-        deliveryStatus: shipmentStatus as "Shipped" | "Partially Shipped",
-        carrier: normalizedTracking.carrier,
-        trackingNumber: normalizedTracking.number,
-        trackingLink: normalizedTracking.link,
-        deliveryNotes: normalizedTracking.note,
-      }).catch(() => { });
+      if (subOrderId && normalizedTracking) {
+        void recordPartialDispatchInSupabase({
+          poNumber: po.poNumber,
+          subOrderId,
+          dispatchQty: Math.max(1, Number(updatedLines[itemIndex]?.qty || currentItem.qty || 1)),
+          carrier: normalizedTracking.carrier,
+          trackingNumber: normalizedTracking.number,
+          trackingLink: normalizedTracking.link,
+          deliveryNotes: normalizedTracking.note,
+          serialNumbers: serialNumber ? [serialNumber] : [],
+        }).catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to record dispatch in Supabase.");
+        });
+      } else {
+        void recordDeliveryTrackingUpdateInSupabase({
+          poNumber: po.poNumber,
+          deliveryStatus: shipmentStatus as "Shipped" | "Partially Shipped",
+          carrier: normalizedTracking?.carrier,
+          trackingNumber: normalizedTracking?.number,
+          trackingLink: normalizedTracking?.link,
+          deliveryNotes: normalizedTracking?.note,
+        }).catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to record delivery tracking in Supabase.");
+        });
+      }
     }
     setOrderStatus(derivePOFulfillmentStatus({ ...po, items: updatedLines }));
-    const subOrderId = updatedLines[itemIndex]?.subOrderId || po.subOrderIds?.[itemIndex] || po.subOrderId;
     if (subOrderId && po.orderId) {
       try {
         const itemStateKey = `nido_subitems_${po.orderId}`;
@@ -2799,6 +3042,35 @@ export default function VendorOrderDetailPage() {
                       Cancel
                     </button>
                   )}
+                  {(() => {
+                    const poLine = realPO?.items?.find((li) => li.id === item.id || li.name === item.name);
+                    const subId = poLine?.subOrderId || realPO?.subOrderId || item.id;
+                    const rtvOptions = eligibleRtvBySubOrder.get(subId) || [];
+                    if (rtvOptions.length === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        disabled={!canPerformRtv || isSubmittingRtv}
+                        title={canPerformRtv ? "Return inspected goods to vendor" : "Procurement edit permission required for RTV"}
+                        onClick={() => setPendingRtvTarget({ subOrderId: subId, itemName: item.name, options: rtvOptions })}
+                        style={{
+                          marginTop: 6,
+                          padding: "5px 10px",
+                          border: "1px solid #bfdbfe",
+                          borderRadius: 6,
+                          background: canPerformRtv ? "#eff6ff" : "#f9fafb",
+                          color: canPerformRtv ? "#1d4ed8" : "#9ca3af",
+                          cursor: canPerformRtv && !isSubmittingRtv ? "pointer" : "not-allowed",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          fontFamily: "inherit",
+                          display: "block",
+                        }}
+                      >
+                        Return to Vendor
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             ))}
@@ -3052,6 +3324,42 @@ export default function VendorOrderDetailPage() {
           itemName={pendingItemCancel.name}
           onConfirm={confirmItemCancel}
           onClose={() => setPendingItemCancel(null)}
+        />
+      )}
+      {pendingRtvTarget && (
+        <ReturnToVendorModal
+          itemName={pendingRtvTarget.itemName}
+          options={pendingRtvTarget.options}
+          isSubmitting={isSubmittingRtv}
+          onConfirm={async (payload) => {
+            if (isSubmittingRtv) return;
+            if (!canPerformRtv) {
+              toast.error("Forbidden: Procurement edit permission required for Return to Vendor.");
+              return;
+            }
+            setIsSubmittingRtv(true);
+            try {
+              await returnStockToVendorInSupabase(payload);
+              await Promise.all([
+                refreshEligibleRtvItems(realPO?.orderId),
+                loadVendorProductsFromSupabase().catch(() => []),
+              ]);
+              recordPOActivity(
+                makePOActivity(
+                  `Returned ${payload.qty} unit(s) of ${pendingRtvTarget.itemName} to vendor (${payload.reason}).`,
+                  "activity",
+                  `rtv_${poKey}_${payload.returnRequestItemId}_${Date.now()}`,
+                ),
+              );
+              toast.success(`Returned ${payload.qty} unit(s) to vendor and updated vendor stock.`);
+              setPendingRtvTarget(null);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : "Failed to complete Return to Vendor.");
+            } finally {
+              setIsSubmittingRtv(false);
+            }
+          }}
+          onClose={() => setPendingRtvTarget(null)}
         />
       )}
       {pendingProvisionItem && (

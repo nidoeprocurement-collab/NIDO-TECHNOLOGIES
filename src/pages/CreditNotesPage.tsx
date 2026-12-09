@@ -37,7 +37,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { safeReadJson } from "@/lib/utils";
-import { downloadCreditNotePdf } from "@/lib/creditNotePdf";
+import { useAuth } from "@/contexts/AuthContext";
+import {
+  approveReturnCreditNoteInSupabase,
+  loadReturnRequestsFromSupabase,
+} from "@/lib/returnsApi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Reason =
@@ -49,7 +53,9 @@ type Reason =
   | "Finalization of Provisional assessment"
   | "Others";
 
-type CreditStatus = "draft" | "open";
+import { downloadCreditNotePdf } from "@/lib/creditNotePdf";
+
+type CreditStatus = "draft" | "pending_approval" | "approved" | "open";
 
 interface CreditItem {
   itemName: string;
@@ -75,6 +81,9 @@ interface CreditNoteEntry {
   reason: Reason;
   placeOfSupply: string;
   status: CreditStatus;
+  rawStatus?: string;
+  returnRequestId?: string;
+  returnNumber?: string;
   item: CreditItem;
   shippingCharges: number;
   adjustment: number;
@@ -217,7 +226,14 @@ const normalize = (entry: Partial<CreditNoteEntry>): CreditNoteEntry => {
     total: toNumber(entry.total, computed.total),
     creditsRemaining: toNumber(entry.creditsRemaining, computed.creditsRemaining),
     totalInWords: entry.totalInWords || computed.totalInWords,
-    status: entry.status === "open" ? "open" : "draft",
+    status:
+      entry.status === "open"
+        ? "open"
+        : entry.status === "pending_approval"
+          ? "pending_approval"
+          : entry.status === "approved"
+            ? "approved"
+            : "draft",
     taxMode: entry.taxMode === "tcs" ? "tcs" : "tds",
   };
 };
@@ -234,8 +250,24 @@ function fmtDate(v: string) {
 
 const STATUS_STYLES: Record<CreditStatus, string> = {
   open: "bg-green-100 text-green-700",
+  approved: "bg-blue-100 text-blue-700",
+  pending_approval: "bg-amber-100 text-amber-800",
   draft: "bg-yellow-100 text-yellow-700",
 };
+
+const STATUS_LABELS: Record<CreditStatus, string> = {
+  open: "OPEN",
+  approved: "APPROVED",
+  pending_approval: "PENDING APPROVAL",
+  draft: "DRAFT",
+};
+
+function mapCreditStatusFromDb(rawStatus?: string | null): CreditStatus {
+  const normalized = String(rawStatus || "").trim();
+  if (normalized === "Pending Approval") return "pending_approval";
+  if (normalized === "Approved") return "approved";
+  return toUiCreditNoteStatus(normalized);
+}
 
 // ── Credit Note Document (light-color HTML preview) ────────────────────────────
 function CreditNoteDocument({
@@ -483,9 +515,11 @@ function CreditNotePreviewDrawer({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
-                  {note.status === "draft" && (
+                  {(note.status === "draft" || note.status === "pending_approval" || note.status === "approved") && (
                     <DropdownMenuItem className="gap-2 cursor-pointer" onSelect={onConvertToOpen}>
-                      Convert to Open
+                      {note.returnRequestId || note.status === "pending_approval" || note.status === "approved"
+                        ? "Approve & Issue"
+                        : "Convert to Open"}
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem className="gap-2 cursor-pointer" onSelect={() => toast.info("Credit note archived")}>
@@ -527,11 +561,13 @@ function CreditNotePreviewDrawer({
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
 
           {/* What's Next banner — always visible */}
-          {note.status === "draft" && (
+          {(note.status === "draft" || note.status === "pending_approval" || note.status === "approved") && (
             <div className="rounded-xl bg-blue-50 border border-blue-100 px-5 py-4">
               <p className="text-xs font-bold text-blue-700 uppercase tracking-widest mb-1">WHAT'S NEXT?</p>
               <p className="text-sm text-blue-600 mb-3">
-                Email this credit note to your customer or convert it to open.
+                {note.returnRequestId || note.status === "pending_approval" || note.status === "approved"
+                  ? `Return-linked credit note${note.returnNumber ? ` (${note.returnNumber})` : ""} requires Finance approval before issuance.`
+                  : "Email this credit note to your customer or convert it to open."}
               </p>
               <div className="flex gap-2">
                 <button
@@ -544,7 +580,9 @@ function CreditNotePreviewDrawer({
                   onClick={onConvertToOpen}
                   className="px-3 py-1.5 text-xs font-semibold text-blue-700 border border-blue-300 bg-white rounded-lg hover:bg-blue-50 transition-colors"
                 >
-                  Convert to Open
+                  {note.returnRequestId || note.status === "pending_approval" || note.status === "approved"
+                    ? "Approve & Issue"
+                    : "Convert to Open"}
                 </button>
               </div>
             </div>
@@ -716,7 +754,17 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
   const storageKey = isDebit ? DEBIT_STORAGE_KEY : STORAGE_KEY;
   const basePath = isDebit ? "/sales/debit-notes" : "/sales/credit-notes";
   const navigate = useNavigate();
+  const { authContext } = useAuth();
   const organization = loadConfig().organization;
+  const canApproveReturnCreditNote =
+    !authContext ||
+    Boolean(
+      authContext.role?.is_system_owner ||
+        authContext.effective_admin_scope ||
+        authContext.permissions?.finance?.approve ||
+        authContext.permissions?.finance?.edit ||
+        authContext.permissions?.sales?.approve,
+    );
 
   const [notes, setNotes] = useState<CreditNoteEntry[]>(() => {
     const fallback = isDebit ? [] : defaultNotes;
@@ -728,6 +776,7 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | CreditStatus>("all");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
   const [previewNote, setPreviewNote] = useState<CreditNoteEntry | null>(null);
 
   const companyLogoUrl = organization.logoUrl;
@@ -742,15 +791,26 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
     const loadRemote = async () => {
       if (!(await hasAuthenticatedSupabaseSession())) return;
       try {
-        const rows = isDebit
-          ? await loadDebitNotesFromSupabase()
-          : await loadCreditNotesFromSupabase();
+        const [rows, returnRows] = await Promise.all([
+          isDebit ? loadDebitNotesFromSupabase() : loadCreditNotesFromSupabase(),
+          isDebit ? Promise.resolve([]) : loadReturnRequestsFromSupabase().catch(() => []),
+        ]);
         if (!active) return;
+        const returnByCreditNoteId = new Map<string, { id: string; returnNumber: string }>();
+        for (const rr of returnRows) {
+          if (rr.credit_note_id) {
+            returnByCreditNoteId.set(rr.credit_note_id, {
+              id: rr.id,
+              returnNumber: rr.return_number,
+            });
+          }
+        }
         const clientRows = rows.filter((r) => r.party_type === "client");
         const mapped: CreditNoteEntry[] = clientRows.map((r) => {
           const items = (isDebit ? r.debit_note_items : r.credit_note_items) ?? [];
           const first = items[0];
           const grossTotal = Number(r.gross_total ?? r.total_amount ?? 0);
+          const linkedReturn = !isDebit ? returnByCreditNoteId.get(r.id) : undefined;
           return normalize({
             id: r.id,
             creditNoteNumber: (isDebit ? r.debit_note_number : r.credit_note_number) || r.id,
@@ -763,7 +823,10 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
             issueDate: r.note_date,
             reason: (r.reason as Reason) || "Others",
             placeOfSupply: "",
-            status: toUiCreditNoteStatus(r.status),
+            status: isDebit ? toUiCreditNoteStatus(r.status) : mapCreditStatusFromDb(r.status),
+            rawStatus: r.status,
+            returnRequestId: linkedReturn?.id,
+            returnNumber: linkedReturn?.returnNumber,
             item: first
               ? {
                 itemName: first.description,
@@ -810,6 +873,51 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
   }, [isDebit]);
 
   const convertToOpen = async (note: CreditNoteEntry) => {
+    if (approvingId === note.id) return;
+    if (note.status === "open" || note.rawStatus === "Issued" || note.rawStatus === "Applied") {
+      toast.info("This credit note has already been issued.");
+      return;
+    }
+
+    const isReturnLinked =
+      !isDebit &&
+      Boolean(
+        note.returnRequestId ||
+          note.rawStatus === "Pending Approval" ||
+          note.rawStatus === "Approved",
+      );
+
+    if (isReturnLinked) {
+      if (!canApproveReturnCreditNote) {
+        toast.error("Forbidden: Finance approval permission is required to approve or issue return-linked credit notes.");
+        return;
+      }
+      if (!note.returnRequestId) {
+        toast.error("Unable to approve: linked return request ID is missing.");
+        return;
+      }
+      setApprovingId(note.id);
+      try {
+        await approveReturnCreditNoteInSupabase({
+          returnRequestId: note.returnRequestId,
+          issue: true,
+          note: `Approved and issued from Credit Notes (${note.creditNoteNumber})`,
+        });
+        setNotes((prev) =>
+          prev.map((e) => (e.id === note.id ? { ...e, status: "open" as CreditStatus, rawStatus: "Issued" } : e)),
+        );
+        if (previewNote?.id === note.id) {
+          setPreviewNote((prev) => (prev ? { ...prev, status: "open", rawStatus: "Issued" } : prev));
+        }
+        toast.success("Return-linked credit note approved and issued");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Unable to approve return-linked credit note.");
+      } finally {
+        setApprovingId(null);
+      }
+      return;
+    }
+
     const authed = await hasAuthenticatedSupabaseSession();
     if (authed) {
       try {
@@ -1038,7 +1146,7 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
                       <td className="px-4 py-3 text-gray-500">{note.invoiceNumber || "—"}</td>
                       <td className="px-4 py-3">
                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[note.status]}`}>
-                          {note.status.toUpperCase()}
+                          {STATUS_LABELS[note.status]}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-gray-900 tabular-nums">
@@ -1077,12 +1185,21 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
                             >
                               <Mail size={14} /> Send Email
                             </DropdownMenuItem>
-                            {note.status === "draft" && (
+                            {(note.status === "draft" || note.status === "pending_approval" || note.status === "approved") && (
                               <DropdownMenuItem
                                 className="gap-2 cursor-pointer"
+                                disabled={
+                                  approvingId === note.id ||
+                                  ((Boolean(note.returnRequestId) || note.status === "pending_approval" || note.status === "approved") &&
+                                    !canApproveReturnCreditNote)
+                                }
                                 onSelect={() => convertToOpen(note)}
                               >
-                                Convert to Open
+                                {note.returnRequestId || note.status === "pending_approval" || note.status === "approved"
+                                  ? approvingId === note.id
+                                    ? "Approving..."
+                                    : "Approve & Issue"
+                                  : "Convert to Open"}
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuSeparator />
