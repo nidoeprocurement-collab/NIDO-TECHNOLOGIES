@@ -306,6 +306,14 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m74).toContain("SET item_status = 'Pending'");
     expect(m74).toContain('handle_procurement_item_auto_draft_po');
     expect(m74).toContain('SET search_path = pg_catalog, public');
+
+    const m75 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000075_backfill_pending_unconfirmed_order_items.sql'),
+      'utf8',
+    );
+    expect(m75).toContain("NEW.item_status := 'Pending'");
+    expect(m75).toContain('BEFORE INSERT ON public.procurement_order_items');
+    expect(m75).toContain("SET item_status = 'Pending'");
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
