@@ -289,6 +289,15 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m72).toContain('SET search_path = pg_catalog, public');
     expect(m72).toContain('pg_trigger_depth() = 0');
     expect(m72).toContain('REVOKE ALL ON FUNCTION public._internal_auto_assign_procurement_order(uuid) FROM PUBLIC, anon, authenticated');
+
+    const m73 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000073_sync_po_sequence_and_prevent_duplicate_po_number.sql'),
+      'utf8',
+    );
+    expect(m73).toContain("WHERE ds.seq_key = 'PO'");
+    expect(m73).toContain("WHERE ds.seq_key = 'ORD'");
+    expect(m73).toContain('EXIT WHEN NOT EXISTS');
+    expect(m73).toContain('_internal_create_draft_pos_for_order');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
