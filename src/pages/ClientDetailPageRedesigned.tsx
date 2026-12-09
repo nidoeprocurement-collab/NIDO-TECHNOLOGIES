@@ -23,7 +23,6 @@ import {
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { isClientCatalogHydrated } from "@/lib/clientCatalogStore";
 import { hydrateClientCatalogFromSupabase } from "@/lib/clientCatalogApi";
 import { hydrateInvoicesFromSupabase, isInvoicesHydrated } from "@/lib/invoiceStore";
 import { getClientForPortal, getClients, type StoredClient } from "@/lib/clientStore";
@@ -36,6 +35,8 @@ import {
   getClientDocuments,
   getClientOrders,
   getClientServices,
+  hydrateContractsFromSupabase,
+  loadClientOrdersFromSupabase,
   type ClientActivityRecord,
   type ClientDocumentRecord,
   type ClientOrderRecord,
@@ -43,7 +44,7 @@ import {
 } from "@/lib/clientDataStore";
 import { getClientCatalog, type ClientCatalogEntry } from "@/lib/clientCatalogStore";
 import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
-import { getSupportTickets, type SupportTicket } from "@/lib/supportTicketStore";
+import { getSupportTickets, hydrateSupportTicketsFromSupabase, type SupportTicket } from "@/lib/supportTicketStore";
 import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import { belongsToPortalUser, invoiceBelongsToPortalUser } from "@/lib/clientDashboardScoping";
 import RolesPage from "./ClientRolesPage";
@@ -385,11 +386,26 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
       setRemoteClient(org);
 
       if (org) {
-        try {
-          const access = await loadClientAccessDataFromSupabase(clientId);
-          if (!mountedRef.current || requestId !== clientRequestIdRef.current) return;
+        const [
+          accessRes,
+          ordersRes,
+          invoicesRes,
+          catalogRes,
+          contractsRes,
+          ticketsRes,
+        ] = await Promise.allSettled([
+          loadClientAccessDataFromSupabase(clientId),
+          loadClientOrdersFromSupabase(clientId, org.name),
+          hydrateInvoicesFromSupabase(true),
+          hydrateClientCatalogFromSupabase(clientId),
+          hydrateContractsFromSupabase(),
+          hydrateSupportTicketsFromSupabase(),
+        ]);
+        if (!mountedRef.current || requestId !== clientRequestIdRef.current) return;
+
+        if (accessRes.status === "fulfilled") {
           setPortalUsers(
-            access.users.map((u) => ({
+            accessRes.value.users.map((u) => ({
               id: u.id,
               clientId: u.client_id,
               clientName: org.name,
@@ -403,12 +419,44 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
               createdAt: u.created_at || new Date().toISOString(),
             })),
           );
-        } catch {
-          if (!mountedRef.current || requestId !== clientRequestIdRef.current) return;
+        } else {
           setPortalUsers([]);
         }
+
+        if (ordersRes.status === "fulfilled") {
+          setOrders(
+            ordersRes.value.map((ord) => ({
+              ...ord,
+              amount: Number.isFinite(Number(ord.amountNum))
+                ? formatMoney(Number(ord.amountNum), org.currency)
+                : ord.amount,
+            })),
+          );
+        } else {
+          setOrders(getClientOrders(clientId, org.name));
+        }
+
+        setInvoices(invoicesRes.status === "fulfilled" ? invoicesRes.value : getInvoices());
+        setCatalog(catalogRes.status === "fulfilled" ? catalogRes.value : getClientCatalog(clientId));
+        setContracts(
+          contractsRes.status === "fulfilled"
+            ? contractsRes.value.filter((item) => item.clientId === clientId)
+            : getClientContracts(clientId),
+        );
+        setTickets(ticketsRes.status === "fulfilled" ? ticketsRes.value : getSupportTickets());
+        setServices(getClientServices(clientId));
+        setActivities(getClientActivities(clientId));
+        setDocuments(getClientDocuments(clientId));
       } else {
         setPortalUsers([]);
+        setOrders([]);
+        setInvoices([]);
+        setCatalog([]);
+        setContracts([]);
+        setTickets([]);
+        setServices([]);
+        setActivities([]);
+        setDocuments([]);
       }
     } catch (err) {
       if (!mountedRef.current || requestId !== clientRequestIdRef.current) return;
@@ -462,6 +510,17 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
   );
 
   useEffect(() => {
+    const syncRemoteStores = () => {
+      setServices(getClientServices(clientId));
+      setActivities(getClientActivities(clientId));
+      setDocuments(getClientDocuments(clientId));
+      setCatalog(getClientCatalog(clientId));
+      setContracts(getClientContracts(clientId));
+      setInvoices(getInvoices());
+      setTickets(getSupportTickets());
+      setRefreshKey((value) => value + 1);
+    };
+
     if (isRemoteClient) {
       clientFetchInFlightRef.current = false;
       setRemoteClient(null);
@@ -475,7 +534,18 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
       setTickets([]);
       setPortalUsers([]);
       void fetchRemoteClientContext();
-      return;
+
+      const remoteEvents = [
+        "nidoClientDataUpdated",
+        "clientCatalogUpdated",
+        "catalogUpdated",
+        "nidoInvoicesUpdated",
+        "supportTicketsUpdated",
+      ] as const;
+      remoteEvents.forEach((event) => window.addEventListener(event, syncRemoteStores));
+      return () => {
+        remoteEvents.forEach((event) => window.removeEventListener(event, syncRemoteStores));
+      };
     }
 
     setLoadingClient(false);
@@ -493,9 +563,6 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
       setRefreshKey((value) => value + 1);
     };
     reload();
-    if (isSupabaseUuid(clientId) && !isClientCatalogHydrated(clientId)) {
-      void hydrateClientCatalogFromSupabase(clientId).catch(() => {});
-    }
     if (!isInvoicesHydrated()) {
       void hydrateInvoicesFromSupabase().catch(() => {});
     }

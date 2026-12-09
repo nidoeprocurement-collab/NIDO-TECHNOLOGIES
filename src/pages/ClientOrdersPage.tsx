@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Filter, MoreVertical, X } from "lucide-react";
-import { getClientOrders, saveClientOrder, type ClientOrderRecord } from "@/lib/clientDataStore";
+import { getClientOrders, loadClientOrdersFromSupabase, saveClientOrder, type ClientOrderRecord } from "@/lib/clientDataStore";
 import { getPrefix } from "@/lib/configService";
 import { useAuth } from "@/contexts/AuthContext";
 import { getPaginationItems } from "@/lib/pagination";
@@ -165,9 +165,18 @@ export default function ClientOrdersPage({
 
   const reload = () => setOrders(getClientOrders(clientId, clientName));
   useEffect(() => {
+    let active = true;
     reload();
+    void loadClientOrdersFromSupabase(clientId, clientName)
+      .then((remoteOrders) => {
+        if (active) setOrders(remoteOrders);
+      })
+      .catch(() => {});
     window.addEventListener("nidoClientDataUpdated", reload);
-    return () => window.removeEventListener("nidoClientDataUpdated", reload);
+    return () => {
+      active = false;
+      window.removeEventListener("nidoClientDataUpdated", reload);
+    };
   }, [clientId, clientName]);
 
   useEffect(() => {

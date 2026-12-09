@@ -1,4 +1,5 @@
 import { formatCurrency } from "./formatters";
+import { loadOrdersFromSupabase } from "./ordersApi";
 import {
   fetchContractsFromSupabase,
   isValidUuid,
@@ -294,6 +295,46 @@ export function getClientOrders(clientId: string, clientName?: string): ClientOr
   } catch {
     return saved;
   }
+}
+
+export async function loadClientOrdersFromSupabase(
+  clientId: string,
+  clientName?: string,
+): Promise<ClientOrderRecord[]> {
+  if (!isValidUuid(clientId)) {
+    return getClientOrders(clientId, clientName);
+  }
+  const remoteOrders = await loadOrdersFromSupabase(clientId);
+  return remoteOrders.map((ord) => ({
+    id: ord.id,
+    clientId,
+    date: ord.orderDate || "",
+    items:
+      ord.cartItems?.reduce((sum, item) => sum + Number(item.quantity || 0), 0) ||
+      ord.cartItems?.length ||
+      0,
+    amount: Number.isFinite(Number(ord.totalAmountNum))
+      ? formatCurrency(Number(ord.totalAmountNum))
+      : ord.totalAmount || "",
+    amountNum: Number(ord.totalAmountNum || 0),
+    client: ord.client || clientName || clientId,
+    status: ord.status || "Processing",
+    requestedBy: ord.requester || "",
+    requestedById: ord.requesterId || "",
+    requestedByEmail: ord.requesterEmail || "",
+    poNumber: ord.poNumber || "",
+    productDetails: Array.isArray(ord.cartItems)
+      ? ord.cartItems.map((item) => ({
+          id: item.id === undefined ? undefined : String(item.id),
+          productCode: item.productCode ? String(item.productCode) : undefined,
+          name: String(item.name || ""),
+          category: item.category ? String(item.category) : undefined,
+          priceNum: Number(item.priceNum || 0),
+          quantity: Number(item.quantity || 0),
+          subOrderId: item.subOrderId ? String(item.subOrderId) : undefined,
+        }))
+      : [],
+  }));
 }
 
 export function saveClientOrder(order: ClientOrderRecord): void {
