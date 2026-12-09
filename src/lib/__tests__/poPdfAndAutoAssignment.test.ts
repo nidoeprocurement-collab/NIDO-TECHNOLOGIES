@@ -278,6 +278,17 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m71Body).not.toContain('u.locked');
     expect(m71).toContain('SET search_path = pg_catalog, public');
     expect(m71).toContain('pg_trigger_depth() = 0');
+
+    const m72 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000072_fix_auto_assignment_history_column.sql'),
+      'utf8',
+    );
+    const m72Body = m72.slice(m72.indexOf('AS $$'));
+    expect(m72Body).toContain('order_id, client_id, event_id, event_type, note_text, actor_name, visibility');
+    expect(m72Body).not.toMatch(/\bkind\b/);
+    expect(m72).toContain('SET search_path = pg_catalog, public');
+    expect(m72).toContain('pg_trigger_depth() = 0');
+    expect(m72).toContain('REVOKE ALL ON FUNCTION public._internal_auto_assign_procurement_order(uuid) FROM PUBLIC, anon, authenticated');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
