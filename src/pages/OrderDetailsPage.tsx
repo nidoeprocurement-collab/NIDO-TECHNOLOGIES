@@ -4164,15 +4164,19 @@ export default function MyOrderPage() {
   const loadItemState = (): Record<string, any> => {
     try { return JSON.parse(localStorage.getItem(itemStateKey) || "{}"); } catch { return {}; }
   };
+  const orderSupabaseId =
+    order?.supabaseId ||
+    (order as { dbOrderId?: string } | undefined)?.dbOrderId ||
+    "";
   const applyItemState = (base: any[], saved: Record<string, any>) =>
     base.map(s => {
       const savedState = saved[s.id];
+      const useSupabaseAuthority = Boolean(orderSupabaseId);
       if (!savedState) return s;
-      const useSupabaseAuthority = Boolean(order?.supabaseId);
       return {
         ...s,
         ...savedState,
-        itemStatus: useSupabaseAuthority && s.itemStatus && s.itemStatus !== "Pending"
+        itemStatus: useSupabaseAuthority && s.itemStatus
           ? s.itemStatus
           : (savedState.itemStatus || s.itemStatus),
         statusOwner: savedState.statusOwner === "purchase-order" ? "order-details" : savedState.statusOwner,
@@ -4445,18 +4449,34 @@ export default function MyOrderPage() {
       { actor, eventType: "status-change" },
     );
     if (
-      order?.supabaseId &&
-      isSupabaseUuid(order.supabaseId) &&
+      orderSupabaseId &&
+      isSupabaseUuid(orderSupabaseId) &&
       !["Return Request Raised", "Pickup Scheduled", "Pickup Done"].includes(savedStatus)
     ) {
       void updateProcurementOrderItemStatusInSupabase({
-        orderId: order.supabaseId,
+        orderId: orderSupabaseId,
         subOrderId: subId,
         newStatus: savedStatus,
         deliveredAt: savedStatus === "Delivered" ? now : undefined,
-      }).catch((err) => {
-        toast.error(err instanceof Error ? err.message : "Failed to persist item status update in Supabase.");
-      });
+      })
+        .then(() => {
+          setOrders(prev => prev.map(ord => {
+            if (ord.id !== orderId) return ord;
+            const nextCartItems = (ord.cartItems || []).map((ci, idx) =>
+              getOrderSubOrderId(ord.id, ci, idx) === subId
+                ? { ...ci, itemStatus: savedStatus, ...(savedStatus === "Delivered" ? { deliveredAt: now.toISOString() } : {}) }
+                : ci,
+            );
+            const nextStatus = deriveMasterOrderFulfillmentStatus(
+              nextCartItems.map(ci => ci.itemStatus || "Pending"),
+              ord.status as FulfillmentStatus,
+            );
+            return { ...ord, status: nextStatus, cartItems: nextCartItems };
+          }));
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to persist item status update in Supabase.");
+        });
     }
   };
 
@@ -4618,9 +4638,9 @@ export default function MyOrderPage() {
     queueDocumentsAuditNote(
       `Return Request Raised\nItem: ${target.itemName}\nReason: ${reason}\nDetails: ${details || "No additional details provided."}`,
     );
-    if (order?.supabaseId && isSupabaseUuid(order.supabaseId)) {
+    if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
       void requestItemReturnInSupabase({
-        orderId: order.supabaseId,
+        orderId: orderSupabaseId,
         items: [{ sub_order_id: subId, requested_qty: Math.max(1, Number(target.qty || 1)), reason, condition_notes: details }],
         reason,
         notes: details,
@@ -4640,8 +4660,8 @@ export default function MyOrderPage() {
     queueDocumentsAuditNote(
       `Pickup Scheduled\nItem: ${target?.itemName || subId}\nPickup person: ${details.pickupPersonName}\nContact number: ${details.pickupContactNumber || "Not provided"}\nPickup date: ${details.pickupDate}\nPickup time/window: ${details.pickupTimeWindow}`,
     );
-    if (order?.supabaseId && isSupabaseUuid(order.supabaseId)) {
-      void loadReturnRequestsFromSupabase(order.supabaseId)
+    if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
+      void loadReturnRequestsFromSupabase(orderSupabaseId)
         .then((requests) => {
           const matching = requests.find(r =>
             r.status !== "Rejected" && r.status !== "Cancelled" &&
@@ -4672,8 +4692,8 @@ export default function MyOrderPage() {
     queueDocumentsAuditNote(
       `Pickup Done\nItem: ${target?.itemName || subId}\nPickup done date: ${details.pickupDoneDate}\nPickup done time: ${details.pickupDoneTime}`,
     );
-    if (order?.supabaseId && isSupabaseUuid(order.supabaseId)) {
-      void loadReturnRequestsFromSupabase(order.supabaseId)
+    if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
+      void loadReturnRequestsFromSupabase(orderSupabaseId)
         .then((requests) => {
           const matching = requests.find(r =>
             r.status === "Pickup Scheduled" &&
@@ -4748,18 +4768,35 @@ export default function MyOrderPage() {
         eventType: "status-change",
       });
     }
-    if (order?.supabaseId && isSupabaseUuid(order.supabaseId)) {
+    if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
+      const nextShippedStatus = shouldMarkShipped ? "Shipped" : target.itemStatus;
       void updateProcurementOrderItemStatusInSupabase({
-        orderId: order.supabaseId,
+        orderId: orderSupabaseId,
         subOrderId: trackingTarget,
-        newStatus: shouldMarkShipped ? "Shipped" : target.itemStatus,
+        newStatus: nextShippedStatus,
         carrier: tracking?.carrier,
         trackingNumber: tracking?.number,
         trackingLink: tracking?.link,
         note: tracking?.note,
-      }).catch((err) => {
-        toast.error(err instanceof Error ? err.message : "Failed to save item tracking in Supabase.");
-      });
+      })
+        .then(() => {
+          setOrders(prev => prev.map(ord => {
+            if (ord.id !== orderId) return ord;
+            const nextCartItems = (ord.cartItems || []).map((ci, idx) =>
+              getOrderSubOrderId(ord.id, ci, idx) === trackingTarget
+                ? { ...ci, itemStatus: nextShippedStatus, carrier: tracking?.carrier, trackingNumber: tracking?.number, trackingLink: tracking?.link }
+                : ci,
+            );
+            const nextStatus = deriveMasterOrderFulfillmentStatus(
+              nextCartItems.map(ci => ci.itemStatus || "Pending"),
+              ord.status as FulfillmentStatus,
+            );
+            return { ...ord, status: nextStatus, cartItems: nextCartItems };
+          }));
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to save item tracking in Supabase.");
+        });
     }
     setPendingShippedTarget(null);
   };
@@ -4806,7 +4843,7 @@ export default function MyOrderPage() {
           );
         }
       });
-    } else if (target.stockAllocations?.length && !isSupabaseUuid(order?.supabaseId)) {
+    } else if (target.stockAllocations?.length && !isSupabaseUuid(orderSupabaseId)) {
       // Preserve the legacy stock-engine path for older allocations that
       // include a vendor product ID; current Shop allocations use productCode.
       const legacyAllocations = target.stockAllocations.filter((allocation: any) => allocation.vendorProductId);
@@ -5017,9 +5054,9 @@ export default function MyOrderPage() {
       { actor, eventType: "activity" },
     );
 
-    if (needsReplacementPO && order?.supabaseId && isSupabaseUuid(order.supabaseId) && isSupabaseUuid(primary.vendorId)) {
+    if (needsReplacementPO && orderSupabaseId && isSupabaseUuid(orderSupabaseId) && isSupabaseUuid(primary.vendorId)) {
       void reassignProcurementItemVendorInSupabase({
-        orderId: order.supabaseId,
+        orderId: orderSupabaseId,
         subOrderId: subId,
         newVendorId: primary.vendorId,
         note: `Vendor reassigned to ${vendorName} in Order Details`,
@@ -5628,6 +5665,51 @@ export default function MyOrderPage() {
       window.removeEventListener("storage", onStorage);
     };
   }, [orderId]);
+
+  // Keep subOrders synchronized with Supabase-hydrated order.cartItems when
+  // RealtimeSyncManager or another tab/user updates the order.
+  useEffect(() => {
+    if (!orderSupabaseId || !order?.cartItems?.length) return;
+    const base = cartItemsToSubOrders(
+      order.cartItems,
+      orderId,
+      order.orderDate,
+      order.poNumber,
+      getOrderSnapshotDiscountPct(order),
+    );
+    const hydrated = applyItemState(base, loadItemState());
+    setSubOrders((prev) => {
+      const byId = new Map(prev.map((s) => [s.id, s]));
+      let changed = prev.length !== hydrated.length;
+      const merged = hydrated.map((nextSub) => {
+        const prevSub = byId.get(nextSub.id);
+        const canonicalPO = getCanonicalPOForSubOrder(orderPOs, nextSub);
+        const matchingLine = canonicalPO
+          ? (canonicalPO.items || []).find((line: any) => poLineMatchesSubOrder(line, nextSub.id, nextSub))
+          : undefined;
+        const poLineCancelled = Boolean(matchingLine && String(matchingLine.status || "").toLowerCase() === "cancelled");
+        const resolvedStatus =
+          (nextSub.itemStatus === "Pending" || nextSub.itemStatus === "Confirmed") &&
+          canonicalPO &&
+          isConfirmedPO(canonicalPO) &&
+          !poLineCancelled
+            ? "Processing"
+            : nextSub.itemStatus;
+        const finalSub = resolvedStatus !== nextSub.itemStatus ? { ...nextSub, itemStatus: resolvedStatus } : nextSub;
+        if (
+          !prevSub ||
+          prevSub.itemStatus !== finalSub.itemStatus ||
+          prevSub.selectedVendorName !== finalSub.selectedVendorName ||
+          prevSub.tracking?.number !== finalSub.tracking?.number ||
+          prevSub.tracking?.carrier !== finalSub.tracking?.carrier
+        ) {
+          changed = true;
+        }
+        return finalSub;
+      });
+      return changed ? merged : prev;
+    });
+  }, [orderSupabaseId, order?.cartItems, order?.orderDate, order?.poNumber, orderPOs]);
 
   // Reconcile sub-orders whose canonical PO is already confirmed (e.g., PO-00020
   // confirmed or delivered while procurement_order_items or local cache still held Pending)

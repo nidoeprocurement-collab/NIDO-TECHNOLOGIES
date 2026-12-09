@@ -194,6 +194,7 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
   const mappedOrder: HydratedMyOrder = {
     id: row.order_number,
     dbOrderId: row.id,
+    supabaseId: row.id,
     approvalStatus: row.approval_status,
     clientId: row.client_id,
     client: clientName,

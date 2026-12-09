@@ -160,6 +160,8 @@ describe("My Orders deduplication & active-item total alignment", () => {
 
     const mapped = mapDbOrderRowToMyOrder(row);
 
+    expect(mapped.dbOrderId).toBe("11111111-1111-4111-8111-111111111111");
+    expect((mapped as { supabaseId?: string }).supabaseId).toBe("11111111-1111-4111-8111-111111111111");
     expect(mapped.initialTotalAmountNum).toBe(73441.22);
     expect(mapped.totalAmountNum).toBeCloseTo(57827.73, 2);
     expect(mapped.totalAmount).toBe("₹57,827.73");
