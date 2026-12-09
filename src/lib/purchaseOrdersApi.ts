@@ -282,17 +282,17 @@ function base64DataUrlToBytes(dataUrl: string): Uint8Array {
 }
 
 async function assertAuthenticatedSession(actionLabel: string): Promise<void> {
-  const getSession = (
+  const auth = (
     supabase as {
       auth?: {
         getSession?: () => Promise<{ data?: { session?: { user?: unknown } | null } }>;
       };
     }
-  ).auth?.getSession;
-  if (typeof getSession !== 'function') {
+  ).auth;
+  if (!auth || typeof auth.getSession !== 'function') {
     throw new Error(`Authentication required: sign in to ${actionLabel}.`);
   }
-  const { data } = await getSession();
+  const { data } = await auth.getSession();
   if (!data?.session?.user) {
     throw new Error(`Authentication required: sign in to ${actionLabel}.`);
   }
