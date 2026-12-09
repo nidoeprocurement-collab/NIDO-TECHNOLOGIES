@@ -3,15 +3,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { supabase } from "@/lib/supabase";
 import {
+  appendPONoteInSupabase,
   cancelPOInSupabase,
   createDraftPOsForOrderInSupabase,
   deleteDraftPOInSupabase,
+  deletePONoteInSupabase,
   loadPurchaseOrdersFromSupabase,
   migrateLocalPOsToSupabaseIfNeeded,
   raisePOAndConsumeStockInSupabase,
   savePOToSupabase,
 } from "@/lib/purchaseOrdersApi";
-import { getAllPOs, resetAuthoritativePOsCache, type StoredPO } from "@/lib/purchaseOrderStore";
+import {
+  appendPOActivity,
+  getAllPOs,
+  getPOByNumber,
+  resetAuthoritativePOsCache,
+  upsertAuthoritativePO,
+  type StoredPO,
+} from "@/lib/purchaseOrderStore";
 
 describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", () => {
   const vendorUuid1 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -461,5 +470,167 @@ describe("purchaseOrdersApi & Wave 2.2 Purchase Orders RLS + Stock Transition", 
     expect(sql).toContain("CREATE OR REPLACE FUNCTION public.upsert_purchase_order_atomic");
     expect(sql).toContain("SECURITY INVOKER");
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.upsert_purchase_order_atomic(jsonb, jsonb) TO authenticated");
+  });
+
+  it("persists and deletes PO notes in purchase_order_status_history and sorts newest-first on load", async () => {
+    const upsertSpy = vi.fn().mockResolvedValue({ error: null });
+    const deleteEqSecond = vi.fn().mockResolvedValue({ error: null });
+    const deleteEqFirst = vi.fn(() => ({ eq: deleteEqSecond }));
+    const deleteSpy = vi.fn(() => ({ eq: deleteEqFirst }));
+
+    (supabase as unknown as { auth: unknown }).auth = {
+      getUser: vi.fn().mockResolvedValue({ data: { user: { id: "user-123" } }, error: null }),
+      getSession: vi.fn().mockResolvedValue({ data: { session: { user: { id: "user-123" } } }, error: null }),
+    };
+    (supabase as unknown as { from: unknown }).from = vi.fn((table: string) => {
+      if (table === "purchase_order_status_history") {
+        return {
+          upsert: upsertSpy,
+          delete: deleteSpy,
+        };
+      }
+      if (table === "purchase_orders") {
+        return {
+          select: vi.fn(() => ({
+            order: vi.fn().mockResolvedValue({
+              data: [
+                {
+                  ...makePoRow(poUuid1, "PO-000101", vendorUuid1, "Confirmed", true),
+                  purchase_order_status_history: [
+                    {
+                      id: "h-old",
+                      purchase_order_id: poUuid1,
+                      event_id: "evt-old",
+                      kind: "activity",
+                      note_text: "Draft PO created.",
+                      visibility: "Internal Note",
+                      actor_name: "System",
+                      initials: "SY",
+                      color: "#6b7280",
+                      display_date: "Dec 9, 2026 09:00 AM",
+                      created_at: "2026-12-09T09:00:00Z",
+                    },
+                    {
+                      id: "h-new",
+                      purchase_order_id: poUuid1,
+                      event_id: "evt-new",
+                      kind: "note",
+                      note_text: "Manual note from user",
+                      visibility: "External Note",
+                      actor_name: "Praveen",
+                      initials: "PR",
+                      color: "#2563eb",
+                      display_date: "Dec 9, 2026 10:30 AM",
+                      created_at: "2026-12-09T10:30:00Z",
+                    },
+                  ],
+                },
+              ],
+              error: null,
+            }),
+          })),
+        };
+      }
+      throw new Error(`Unexpected table ${table}`);
+    });
+
+    await appendPONoteInSupabase({
+      poNumber: "PO-000101",
+      dbPoId: poUuid1,
+      note: {
+        id: "activity_status_1",
+        author: "Praveen",
+        initials: "PR",
+        color: "#d97706",
+        date: "Dec 9, 2026 11:00 AM",
+        text: "Item status changed from Processing to Pending Shipping.",
+        visibility: "Internal Note",
+        kind: "status-change",
+      },
+    });
+
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        purchase_order_id: poUuid1,
+        event_id: "activity_status_1",
+        kind: "status-change",
+        note_text: "Item status changed from Processing to Pending Shipping.",
+        visibility: "Internal Note",
+        actor_user_id: "user-123",
+        actor_name: "Praveen",
+        display_date: "Dec 9, 2026 11:00 AM",
+      }),
+      { onConflict: "event_id", ignoreDuplicates: true },
+    );
+
+    await deletePONoteInSupabase("PO-000101", "activity_status_1", poUuid1);
+    expect(deleteEqFirst).toHaveBeenCalledWith("purchase_order_id", poUuid1);
+    expect(deleteEqSecond).toHaveBeenCalledWith("event_id", "activity_status_1");
+
+    const loaded = await loadPurchaseOrdersFromSupabase();
+    expect(loaded[0]?.notes.map((n) => n.id)).toEqual(["evt-new", "evt-old"]);
+    expect(loaded[0]?.notes[0]?.kind).toBeUndefined();
+    expect(loaded[0]?.notes[1]?.kind).toBe("activity");
+  });
+
+  it("preserves in-flight appendPOActivity notes across concurrent Supabase PO reloads", async () => {
+    let resolveInsert!: () => void;
+    const insertPromise = new Promise<void>((resolve) => {
+      resolveInsert = resolve;
+    });
+
+    (supabase as unknown as { auth: unknown }).auth = {
+      getUser: vi.fn().mockResolvedValue({ data: { user: { id: "user-123" } }, error: null }),
+      getSession: vi.fn().mockResolvedValue({ data: { session: { user: { id: "user-123" } } }, error: null }),
+    };
+    (supabase as unknown as { from: unknown }).from = vi.fn(() => ({
+      upsert: vi.fn(() => insertPromise.then(() => ({ error: null }))),
+    }));
+
+    const basePo: StoredPO = {
+      dbPoId: poUuid1,
+      poNumber: "PO-000102",
+      orderId: "ORD-000102",
+      subOrderId: "SO-1",
+      subOrderIds: ["SO-1"],
+      vendorId: vendorUuid1,
+      vendorName: "Apex Supplies",
+      item: "Laptop",
+      sku: "SKU-1",
+      qty: 1,
+      unitPrice: 1000,
+      subtotal: 1000,
+      sgstPct: 9,
+      cgstPct: 9,
+      sgstAmt: 90,
+      cgstAmt: 90,
+      grandTotal: 1180,
+      paymentTerms: "Net 30",
+      status: "Confirmed",
+      createdOn: "2026-12-09T09:00:00Z",
+      createdOnDisplay: "09/12/2026",
+      items: [],
+      documents: [],
+      notes: [],
+    };
+    upsertAuthoritativePO(basePo);
+
+    appendPOActivity("PO-000102", {
+      id: "activity_inflight_1",
+      author: "Praveen",
+      initials: "PR",
+      color: "#d97706",
+      date: "Dec 9, 2026 11:05 AM",
+      text: "Updated tracking details.",
+      visibility: "Internal Note",
+      kind: "status-change",
+    });
+
+    // Simulate a concurrent Supabase reload returning stale notes before upsert settles
+    upsertAuthoritativePO({ ...basePo, notes: [] });
+    expect(getPOByNumber("PO-000102")?.notes.map((n) => n.id)).toContain("activity_inflight_1");
+
+    resolveInsert();
+    await new Promise((r) => setTimeout(r, 10));
   });
 });

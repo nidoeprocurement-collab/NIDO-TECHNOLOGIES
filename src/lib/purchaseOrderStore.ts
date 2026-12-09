@@ -7,6 +7,8 @@ import type { ProductCommercialTerms } from "./productCommercialTerms";
 import { syncMasterOrderFulfillmentStatus } from "./orderFulfillmentStatus";
 import { supabase } from "./supabase";
 import {
+  appendPONoteInSupabase,
+  deletePONoteInSupabase,
   loadPurchaseOrderByNumberFromSupabase,
   savePOToSupabase,
   updatePOInSupabase,
@@ -290,18 +292,33 @@ export function replacePOsFromSupabase(pos: StoredPO[]): void {
   }
 }
 
+const pendingActivityNotes = new Map<string, PONote[]>();
+
+function mergePendingActivityNotes(po: StoredPO): StoredPO {
+  const pending = pendingActivityNotes.get(po.poNumber);
+  if (!pending || pending.length === 0) return po;
+  const existingIds = new Set((po.notes || []).map((n) => n.id));
+  const missing = pending.filter((n) => !existingIds.has(n.id));
+  if (missing.length === 0) return po;
+  return {
+    ...po,
+    notes: [...missing, ...(po.notes || [])],
+  };
+}
+
 export function upsertAuthoritativePO(po: StoredPO): void {
+  const merged = mergePendingActivityNotes(po);
   const all = [...authoritativePOs];
-  const idx = all.findIndex((p) => p.poNumber === po.poNumber);
+  const idx = all.findIndex((p) => p.poNumber === merged.poNumber);
   if (idx >= 0) {
-    all[idx] = po;
+    all[idx] = merged;
   } else {
-    all.unshift(po);
+    all.unshift(merged);
   }
   authoritativePOs = all;
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("poCreated", { detail: { poNumber: po.poNumber, synced: true } }));
-    window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber: po.poNumber } }));
+    window.dispatchEvent(new CustomEvent("poCreated", { detail: { poNumber: merged.poNumber, synced: true } }));
+    window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber: merged.poNumber } }));
   }
 }
 
@@ -567,16 +584,70 @@ export function appendPOActivity(
 ): void {
   const all = [...getAllPOs()];
   const idx = all.findIndex(po => po.poNumber === poNumber);
-  if (idx < 0) return;
-  const existing = all[idx].notes || [];
-  if (existing.some(item => item.id === note.id)) return;
-  all[idx] = { ...all[idx], notes: [note, ...existing] };
-  authoritativePOs = all;
+  let dbPoId: string | undefined;
+  if (idx >= 0) {
+    dbPoId = all[idx].dbPoId;
+    const existing = all[idx].notes || [];
+    if (existing.some(item => item.id === note.id)) return;
+    all[idx] = { ...all[idx], notes: [note, ...existing] };
+    authoritativePOs = all;
+  }
+
+  const queue = pendingActivityNotes.get(poNumber) || [];
+  if (!queue.some((item) => item.id === note.id)) {
+    pendingActivityNotes.set(poNumber, [note, ...queue]);
+  }
+
   try {
     window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber } }));
   } catch {
     /* SSR safe */
   }
+
+  syncPOAsync(async () => {
+    try {
+      await appendPONoteInSupabase({ poNumber, dbPoId, note });
+    } finally {
+      const current = pendingActivityNotes.get(poNumber);
+      if (current) {
+        const remaining = current.filter((item) => item.id !== note.id);
+        if (remaining.length > 0) {
+          pendingActivityNotes.set(poNumber, remaining);
+        } else {
+          pendingActivityNotes.delete(poNumber);
+        }
+      }
+    }
+  });
+}
+
+export function deletePONote(poNumber: string, noteId: string): void {
+  const all = [...getAllPOs()];
+  const idx = all.findIndex((po) => po.poNumber === poNumber);
+  let dbPoId: string | undefined;
+  if (idx >= 0) {
+    dbPoId = all[idx].dbPoId;
+    all[idx] = {
+      ...all[idx],
+      notes: (all[idx].notes || []).filter((n) => n.id !== noteId),
+    };
+    authoritativePOs = all;
+  }
+  const current = pendingActivityNotes.get(poNumber);
+  if (current) {
+    const remaining = current.filter((item) => item.id !== noteId);
+    if (remaining.length > 0) {
+      pendingActivityNotes.set(poNumber, remaining);
+    } else {
+      pendingActivityNotes.delete(poNumber);
+    }
+  }
+  try {
+    window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber } }));
+  } catch {
+    /* SSR safe */
+  }
+  syncPOAsync(() => deletePONoteInSupabase(poNumber, noteId, dbPoId));
 }
 
 /**

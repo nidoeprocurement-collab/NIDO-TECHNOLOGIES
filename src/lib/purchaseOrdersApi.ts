@@ -47,7 +47,7 @@ export interface DbPurchaseOrderHistoryRow {
   id: string;
   purchase_order_id: string;
   event_id: string | null;
-  kind: 'activity' | 'status-change';
+  kind: 'activity' | 'status-change' | 'note';
   note_text: string;
   visibility: string;
   actor_name: string;
@@ -157,16 +157,18 @@ export function mapDbPurchaseOrderRow(row: DbPurchaseOrderRow): HydratedStoredPO
     tracking: li.tracking || null,
   }));
 
-  const notes: PONote[] = (row.purchase_order_status_history || []).map((n) => ({
-    id: n.event_id || n.id,
-    author: n.actor_name,
-    initials: n.initials || n.actor_name.slice(0, 2).toUpperCase() || 'SY',
-    color: n.color || (n.kind === 'status-change' ? '#d97706' : '#6b7280'),
-    date: n.display_date || n.created_at,
-    text: n.note_text,
-    visibility: n.visibility || 'Internal Note',
-    kind: n.kind,
-  }));
+  const notes: PONote[] = [...(row.purchase_order_status_history || [])]
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+    .map((n) => ({
+      id: n.event_id || n.id,
+      author: n.actor_name,
+      initials: n.initials || n.actor_name.slice(0, 2).toUpperCase() || 'SY',
+      color: n.color || (n.kind === 'status-change' ? '#d97706' : '#6b7280'),
+      date: n.display_date || n.created_at,
+      text: n.note_text,
+      visibility: n.visibility || 'Internal Note',
+      ...(n.kind === 'status-change' || n.kind === 'activity' ? { kind: n.kind } : {}),
+    }));
 
   const documents: PODocument[] = (row.purchase_order_documents || []).map((d) => ({
     id: d.doc_key || d.id,
@@ -717,4 +719,99 @@ export async function deleteDraftPOInSupabase(poNumber: string): Promise<void> {
  */
 export async function migrateLocalPOsToSupabaseIfNeeded(): Promise<void> {
   return;
+}
+
+async function resolvePurchaseOrderUuid(poNumber: string, dbPoId?: string): Promise<string | null> {
+  if (dbPoId && isSupabaseUuid(dbPoId)) return dbPoId;
+  const normalized = String(poNumber || '').trim();
+  if (!normalized || typeof (supabase as { from?: unknown })?.from !== 'function') return null;
+  const { data, error } = await supabase
+    .from('purchase_orders')
+    .select('id')
+    .eq('po_number', normalized)
+    .maybeSingle();
+  if (error || !data) return null;
+  return (data as { id: string }).id || null;
+}
+
+export async function appendPONoteInSupabase(params: {
+  poNumber: string;
+  dbPoId?: string;
+  note: PONote;
+  previousStatus?: string | null;
+  newStatus?: string | null;
+}): Promise<PONote | null> {
+  const trimmed = params.note?.text?.trim();
+  if (!trimmed || !params.poNumber) return null;
+  if (typeof (supabase as { from?: unknown })?.from !== 'function') return null;
+
+  const poUuid = await resolvePurchaseOrderUuid(params.poNumber, params.dbPoId);
+  if (!poUuid) return null;
+
+  const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+  const actorUserId = userData?.user?.id || null;
+  const actorName = params.note.author?.trim() || 'System';
+  const visibility = params.note.visibility === 'External Note' ? 'External Note' : 'Internal Note';
+  const kind =
+    params.note.kind === 'status-change' || params.note.kind === 'activity'
+      ? params.note.kind
+      : 'note';
+  const eventId =
+    params.note.id || `po_note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const { error } = await supabase
+    .from('purchase_order_status_history')
+    .upsert(
+      {
+        purchase_order_id: poUuid,
+        event_id: eventId,
+        kind,
+        previous_status: params.previousStatus ?? null,
+        new_status: params.newStatus ?? null,
+        note_text: trimmed,
+        visibility,
+        actor_user_id: actorUserId,
+        actor_name: actorName,
+        initials:
+          params.note.initials ||
+          actorName
+            .split(/\s+/)
+            .map((p) => p[0])
+            .join('')
+            .slice(0, 2)
+            .toUpperCase() ||
+          'SY',
+        color: params.note.color || (kind === 'status-change' ? '#d97706' : '#6b7280'),
+        display_date: params.note.date || null,
+      },
+      { onConflict: 'event_id', ignoreDuplicates: true },
+    );
+
+  if (error) {
+    throw new Error(error.message || 'Unable to save Purchase Order note in Supabase.');
+  }
+
+  return { ...params.note, id: eventId };
+}
+
+export async function deletePONoteInSupabase(
+  poNumber: string,
+  noteId: string,
+  dbPoId?: string,
+): Promise<void> {
+  if (!poNumber || !noteId) return;
+  if (typeof (supabase as { from?: unknown })?.from !== 'function') return;
+  const poUuid = await resolvePurchaseOrderUuid(poNumber, dbPoId);
+  if (!poUuid) return;
+
+  const column = isSupabaseUuid(noteId) ? 'id' : 'event_id';
+  const { error } = await supabase
+    .from('purchase_order_status_history')
+    .delete()
+    .eq('purchase_order_id', poUuid)
+    .eq(column, noteId);
+
+  if (error) {
+    throw new Error(error.message || 'Unable to delete Purchase Order note in Supabase.');
+  }
 }

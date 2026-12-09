@@ -3,7 +3,7 @@ import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS, resolveTrac
 import { useParams, useNavigate } from "react-router-dom";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
-import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
+import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, deletePONote, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
 import { loadPurchaseOrderByNumberFromSupabase } from "@/lib/purchaseOrdersApi";
 import { generateBillPdf } from "@/lib/billPdf";
 import { downloadPaymentMadePdf } from "@/lib/paymentMadePdf";
@@ -1681,6 +1681,7 @@ export default function VendorOrderDetailPage() {
     }).catch(() => undefined);
   };
   const recordPOActivity = (activity: PONote) => {
+    setNotes(prev => (prev.some(n => n.id === activity.id) ? prev : [activity, ...prev]));
     appendPOActivity(poKey, activity);
     syncActivityToOrderNotes(activity);
   };
@@ -2180,18 +2181,13 @@ export default function VendorOrderDetailPage() {
     recordPOActivity(activity);
 
   };
-  const recordDocumentActivity = (action: "uploaded" | "downloaded", doc: any) => {
+  const recordDocumentActivity = (action: "uploaded" | "downloaded" | "deleted", doc: any) => {
     const activity = makePOActivity(
       `Document ${action}: ${doc.name || "Untitled document"} (${doc.type || "Document"}).`,
       "activity",
       `activity_document_${action}_${poKey}_${doc.id || Date.now()}${action === "downloaded" ? `_${Date.now()}` : ""}`,
     );
-    if (getPOByNumber(poKey)) {
-      recordPOActivity(activity);
-    } else {
-      setNotes(prev => [activity, ...prev]);
-      syncActivityToOrderNotes(activity);
-    }
+    recordPOActivity(activity);
   };
   const handleUploadDocument = (doc: any) => {
     if (isDraft || isDelivered || isAssignmentPending) return;
@@ -2272,14 +2268,16 @@ export default function VendorOrderDetailPage() {
   };
   const handleDeleteDoc = (id: string) => {
     if (isDraft || isDelivered || isAssignmentPending) return;
+    const deletedDoc = documents.find(doc => doc.id === id);
     const nextDocuments = documents.filter(doc => doc.id !== id);
     if (getPOByNumber(poKey)) updatePO(poKey, { documents: nextDocuments });
     setDocuments(nextDocuments);
+    if (deletedDoc) recordDocumentActivity("deleted", deletedDoc);
   };
   const handleDeleteNote = (id: string) => {
     if (isDraft || isDelivered || isAssignmentPending) return;
     const nextNotes = notes.filter(n => n.id !== id);
-    updatePO(poKey, { notes: nextNotes });
+    deletePONote(poKey, id);
     setNotes(nextNotes);
   };
   const handleAddNote = () => {
@@ -2296,10 +2294,7 @@ export default function VendorOrderDetailPage() {
       text: noteText.trim(),
       visibility: noteVisibility,
     };
-    const nextNotes = [newNote, ...notes];
-    updatePO(poKey, { notes: nextNotes });
-    setNotes(nextNotes);
-    syncActivityToOrderNotes(newNote);
+    recordPOActivity(newNote);
     setNoteText("");
   };
 
@@ -2409,6 +2404,9 @@ export default function VendorOrderDetailPage() {
   // ── Inline-edit qty / unit price on Draft items ───────────────────────────────
   const handleDraftItemQtyChange = (itemId: string, newQty: number) => {
     if (!isDraft || isCancelled) return;
+    const currentItem = items.find(it => it.id === itemId);
+    if (!currentItem || String(currentItem.status || "").toLowerCase() === "cancelled") return;
+    const oldQty = Number(currentItem.qty);
     setItems(prev => {
       if (prev.some(it => it.id === itemId && String(it.status || "").toLowerCase() === "cancelled")) return prev;
       const updated = prev.map(it => {
@@ -2433,10 +2431,24 @@ export default function VendorOrderDetailPage() {
       }
       return updated;
     });
+    if (oldQty !== newQty) {
+      recordPOActivity(
+        makePOActivity(
+          `${currentItem.name} quantity updated from ${oldQty} to ${newQty}.`,
+          "activity",
+          `activity_qty_${poKey}_${itemId}_${newQty}_${Date.now()}`,
+        ),
+      );
+    }
   };
 
   const handleDraftItemPriceChange = (itemId: string, newPrice: number) => {
     if (!isDraft || isCancelled) return;
+    const currentItem = items.find(it => it.id === itemId);
+    if (!currentItem || String(currentItem.status || "").toLowerCase() === "cancelled") return;
+    const poSnapshot = getPOByNumber(poKey);
+    const currentIdx = items.findIndex(it => it.id === itemId);
+    const oldPrice = poSnapshot?.items[currentIdx]?.unitPrice;
     setItems(prev => {
       if (prev.some(it => it.id === itemId && String(it.status || "").toLowerCase() === "cancelled")) return prev;
       const updated = prev.map(it => {
@@ -2458,6 +2470,16 @@ export default function VendorOrderDetailPage() {
       }
       return updated;
     });
+    if (oldPrice !== newPrice) {
+      const fmtPrice = (n: number) => "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      recordPOActivity(
+        makePOActivity(
+          `${currentItem.name} unit price updated from ${oldPrice !== undefined ? fmtPrice(oldPrice) : currentItem.unitPrice} to ${fmtPrice(newPrice)}.`,
+          "activity",
+          `activity_price_${poKey}_${itemId}_${newPrice}_${Date.now()}`,
+        ),
+      );
+    }
   };
 
   if (!realPO && poLoadState === "loading") {
@@ -3309,12 +3331,20 @@ export default function VendorOrderDetailPage() {
                 }
               }
               const activity = makePOActivity(`Purchase Order ${po.poNumber} status changed from ${po.status} to Cancelled. Reason: ${reason}`, "status-change", `activity_po_cancelled_${po.poNumber}_${Date.now()}`);
-              recordPOActivity(activity);
               const reconciled = storedPOToDetail(persistedPO);
+              const hasServerCancelNote = reconciled.notes.some(
+                (n) => n.kind === "status-change" && /cancelled/i.test(n.text || ""),
+              );
               setItems(reconciled.items);
               setCancelled(true);
               setOrderStatus("Cancelled");
               setPoCancelReason(persistedPO.cancelReason || reason);
+              if (hasServerCancelNote) {
+                setNotes(reconciled.notes);
+                syncActivityToOrderNotes(activity);
+              } else {
+                recordPOActivity(activity);
+              }
               toast.success(`Purchase Order ${po.poNumber} cancelled.`);
             } catch (err) {
               toast.error(err instanceof Error ? err.message : "Unable to cancel Purchase Order in Supabase.");
@@ -3507,7 +3537,18 @@ export default function VendorOrderDetailPage() {
       {showEditAssignment && (
         <EditAssignmentModal
           data={assignment}
-          onSave={d => setAssignment(d)}
+          onSave={d => {
+            setAssignment(d);
+            if (d.assignedTo !== assignment.assignedTo || d.team !== assignment.team || d.notes !== assignment.notes) {
+              recordPOActivity(
+                makePOActivity(
+                  `Assignment updated: ${d.assignedTo || "Unassigned"} (${d.team || "—"}).`,
+                  "activity",
+                  `activity_assignment_${poKey}_${Date.now()}`,
+                ),
+              );
+            }
+          }}
           onClose={() => setShowEditAssignment(false)}
         />
       )}
