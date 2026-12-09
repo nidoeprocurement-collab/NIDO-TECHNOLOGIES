@@ -4443,11 +4443,7 @@ export default function MyOrderPage() {
         }
       : s
     ));
-    appendOrderActivity(
-      orderId,
-      `${target.itemName} status changed from ${previousStatus} to ${savedStatus}.`,
-      { actor, eventType: "status-change" },
-    );
+    const noteText = `${target.itemName} status changed from ${previousStatus} to ${savedStatus}.`;
     if (
       orderSupabaseId &&
       isSupabaseUuid(orderSupabaseId) &&
@@ -4457,6 +4453,7 @@ export default function MyOrderPage() {
         orderId: orderSupabaseId,
         subOrderId: subId,
         newStatus: savedStatus,
+        note: noteText,
         deliveredAt: savedStatus === "Delivered" ? now : undefined,
       })
         .then(() => {
@@ -4473,10 +4470,14 @@ export default function MyOrderPage() {
             );
             return { ...ord, status: nextStatus, cartItems: nextCartItems };
           }));
+          window.dispatchEvent(new CustomEvent("orderNotesUpdated", { detail: { orderId } }));
         })
         .catch((err) => {
+          setSubOrders(prev => prev.map(s => (s.id === subId ? { ...s, itemStatus: previousStatus } : s)));
           toast.error(err instanceof Error ? err.message : "Failed to persist item status update in Supabase.");
         });
+    } else {
+      appendOrderActivity(orderId, noteText, { actor, eventType: "status-change" });
     }
   };
 
