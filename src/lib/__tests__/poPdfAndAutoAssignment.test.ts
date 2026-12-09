@@ -298,6 +298,14 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m73).toContain("WHERE ds.seq_key = 'ORD'");
     expect(m73).toContain('EXIT WHEN NOT EXISTS');
     expect(m73).toContain('_internal_create_draft_pos_for_order');
+
+    const m74 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000074_initial_order_items_pending_until_po_confirm.sql'),
+      'utf8',
+    );
+    expect(m74).toContain("SET item_status = 'Pending'");
+    expect(m74).toContain('handle_procurement_item_auto_draft_po');
+    expect(m74).toContain('SET search_path = pg_catalog, public');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
