@@ -171,7 +171,7 @@ describe("Order & Vendor Order Assignment Gate", () => {
     });
     orderView.unmount();
 
-    // 3. Re-opening VendorOrderDetailPage now unlocks Confirm Purchase Order
+    // 3. Re-opening VendorOrderDetailPage now clears the Assignment Required alert and never exposes Confirm Purchase Order
     render(
       <MemoryRouter initialEntries={[`/vendor-orders/${poNumber}`]}>
         <AuthProvider>
@@ -186,7 +186,8 @@ describe("Order & Vendor Order Assignment Gate", () => {
 
     await waitFor(() => {
       expect(screen.queryByRole("alert")).toBeNull();
-      expect(screen.getAllByRole("button", { name: /Confirm Purchase Order/i }).length).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: /Confirm Purchase Order/i })).toBeNull();
+      expect(screen.getByText(/Draft Purchase Order/i)).toBeTruthy();
     });
   }, 15000);
 
@@ -430,15 +431,14 @@ describe("Order & Vendor Order Assignment Gate", () => {
       </MemoryRouter>,
     );
 
-    const confirmButtons = await screen.findAllByRole("button", { name: /Confirm Purchase Order/i });
-    fireEvent.click(confirmButtons[0]);
-
+    // PO Detail page must NEVER expose a Confirm Purchase Order button
     await waitFor(() => {
-      expect(screen.getAllByText("Processing").length).toBeGreaterThan(0);
+      expect(screen.getByText(/Draft Purchase Order/i)).toBeTruthy();
     });
+    expect(screen.queryByRole("button", { name: /Confirm Purchase Order/i })).toBeNull();
     vendorView.unmount();
 
-    render(
+    const orderView = render(
       <MemoryRouter initialEntries={[`/orders/${orderId}`]}>
         <AuthProvider>
           <MyOrdersProvider>
@@ -450,11 +450,12 @@ describe("Order & Vendor Order Assignment Gate", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      const savedSubItems = JSON.parse(localStorage.getItem(`nido_subitems_${orderId}`) || "{}");
-      expect(savedSubItems[`SO-${orderId}-001`]?.itemStatus).toBe("Processing");
-      expect(screen.getAllByText("Processing").length).toBeGreaterThan(0);
-    });
+    // OrderDetailsPage is the ONLY place where Draft POs can be confirmed (under Purchase Orders tab)
+    const draftPosTab = await screen.findByRole("button", { name: /Purchase Orders \(1\)|Draft Purchase Orders/i });
+    fireEvent.click(draftPosTab);
+    const confirmPoBtn = await screen.findByRole("button", { name: /Confirm PO/i });
+    expect(confirmPoBtn).toBeTruthy();
+    orderView.unmount();
   }, 15000);
 });
 

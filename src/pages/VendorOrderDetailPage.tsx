@@ -2550,14 +2550,6 @@ export default function VendorOrderDetailPage() {
                   Record GRN / Inspect
                 </button>
               )}
-              {isDraft && (
-                <button
-                  onClick={handleConfirmPO}
-                  style={{ padding: "9px 20px", border: "none", borderRadius: 8, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
-                >
-                  ✓ Confirm Purchase Order
-                </button>
-              )}
               <button
                 type="button"
                 disabled={isCancelPODisabled}
@@ -2592,7 +2584,7 @@ export default function VendorOrderDetailPage() {
           <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "center", gap: 10, color: "#92400e", marginBottom: 16 }}>
             <span style={{ fontSize: 16 }}>🔒</span>
             <div style={{ fontSize: 13, fontWeight: 600 }}>
-              Draft Purchase Order — All actions on this PO are locked until you click <span style={{ fontWeight: 800 }}>Confirm Purchase Order</span>.
+              Draft Purchase Order — All actions on this PO are locked until the PO is confirmed from NIDO Order Details.
             </div>
           </div>
         )}
@@ -2808,17 +2800,9 @@ export default function VendorOrderDetailPage() {
                 ) : isAssignmentPending ? (
                   <span style={{ fontSize: 12.5, color: "#92400e", fontStyle: "italic" }}>Complete Assignment on the master order before confirming or updating this PO.</span>
                 ) : isDraft ? (
-                  <>
-                    <span style={{ fontSize: 12.5, color: "#92400e", background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 7, padding: "6px 12px", fontWeight: 500 }}>
-                      Draft – Review items, then confirm to send to vendor
-                    </span>
-                    <button
-                      onClick={handleConfirmPO}
-                      style={{ padding: "8px 18px", border: "none", borderRadius: 8, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}
-                    >
-                      ✓ Confirm Purchase Order
-                    </button>
-                  </>
+                  <span style={{ fontSize: 12.5, color: "#92400e", background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 7, padding: "6px 12px", fontWeight: 500 }}>
+                    Draft – Confirm this PO from NIDO Order Details to send to vendor
+                  </span>
                 ) : isDelivered ? (
                   <span style={{ fontSize: 12.5, color: "#166534", fontStyle: "italic" }}>This PO is Delivered and can no longer be updated.</span>
                 ) : (
@@ -3046,7 +3030,7 @@ export default function VendorOrderDetailPage() {
                       type="button"
                       disabled
                       title={isDraft
-                        ? "Confirm Purchase Order before performing actions"
+                        ? "Confirm this PO from NIDO Order Details before performing actions"
                         : isDigitalDocumentProduct(item)
                           ? "Items cannot be cancelled after a license has been provisioned"
                           : "Shipped and delivered items cannot be cancelled here"}

@@ -5,7 +5,7 @@ import { POLink, OrderLink } from "@/components/shared/IdLinks";
 import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePOAndPersist, type StoredPO } from "@/lib/purchaseOrderStore";
 import { loadPurchaseOrdersFromSupabase } from "@/lib/purchaseOrdersApi";
 import { derivePOFulfillmentStatus } from "@/lib/orderFulfillmentStatus";
-import { getProcurementSLA } from "@/lib/slaEngine";
+import { getProcurementSLA, hydrateSlaEngineFromSupabase } from "@/lib/slaEngine";
 import { computeSLAStatus } from "@/lib/slaUtils";
 import SLABadge from "@/components/shared/SLABadge";
 import { useOrderStatusConfig } from "@/lib/orderStatusStore";
@@ -23,6 +23,7 @@ interface Order {
   orderId: string;
   vendor: string;
   date: string;
+  createdAtIso: string;
   dateStr: string;
   status: OrderStatus;
   amount: number;
@@ -95,6 +96,7 @@ function storedPOToOrder(po: StoredPO): Order {
     orderId: po.orderId,
     vendor: po.vendorName,
     date: hasValidDate ? createdDate.toISOString().split("T")[0] : "",
+    createdAtIso: hasValidDate ? createdDate.toISOString() : "",
     dateStr: hasValidDate ? createdDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : po.createdOnDisplay || "—",
     status: derivePOFulfillmentStatus(po),
     amount: po.grandTotal,
@@ -271,7 +273,16 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   const [bulkNote, setBulkNote] = useState("");
   const [confirmBulkCancel, setConfirmBulkCancel] = useState(false);
   const [bulkCancelReason, setBulkCancelReason] = useState("");
+  const [, setSlaVersion] = useState(0);
   const toast = useToast();
+
+  // Hydrate SLA engine from Supabase and refresh on SLA updates
+  useEffect(() => {
+    void hydrateSlaEngineFromSupabase().catch(() => {});
+    const onSlaUpdated = () => setSlaVersion(v => v + 1);
+    window.addEventListener("slaEngineUpdated", onSlaUpdated);
+    return () => window.removeEventListener("slaEngineUpdated", onSlaUpdated);
+  }, []);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -749,23 +760,29 @@ export default function VendorOrderList(scope: VendorScope = {}) {
                   <td style={s.td}>{row.delivery}</td>
                   <td style={s.td} onClick={e => e.stopPropagation()}>
                     {(() => {
+                      if (row.status === "Cancelled" || !row.createdAtIso) {
+                        return <span style={{ color: muted }}>—</span>;
+                      }
                       const stages = getProcurementSLA();
                       const stageMap: Record<string, string> = {
                         "Draft": "Purchase Order Creation",
                         "Pending": "Purchase Order Approval",
                         "Processing": "Vendor Confirmation",
                         "Confirmed": "Vendor Confirmation",
+                        "Pending Shipping": "Goods Dispatch",
                         "Partially Shipped": "Goods Dispatch",
                         "Shipped": "Goods Dispatch",
                         "Partially Delivered": "Goods Receipt",
                         "Delivered": "Payment Processing",
                         "Closed": "Payment Processing",
                       };
-                      const stageName = stageMap[row.status] ?? "Purchase Order Creation";
-                      const stage = stages.find(s => s.stage === stageName);
-                      const targetHrs = stage?.targetTimeHrs ?? 24;
+                      const stageName = stageMap[row.status];
+                      const stage = stageName ? stages.find(s => s.stage === stageName) : undefined;
+                      if (!stage || !stage.enabled || !Number.isFinite(stage.targetTimeHrs) || stage.targetTimeHrs <= 0) {
+                        return <span style={{ color: muted }}>—</span>;
+                      }
                       const done = row.status === "Delivered" || row.status === "Closed";
-                      const sla = computeSLAStatus(row.date, targetHrs, done);
+                      const sla = computeSLAStatus(row.createdAtIso, stage.targetTimeHrs, done);
                       return <SLABadge sla={sla} compact />;
                     })()}
                   </td>
