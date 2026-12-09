@@ -358,11 +358,14 @@ export default function InvoiceFormPage() {
       || (order as any).placeOfSupply || '',
     );
     const clientEmails = [
+      (order as any).requesterEmail,
       ...(Array.isArray((client as any)?.emails) ? (client as any).emails : []),
       client?.email,
       ...((order as any).emails || []),
       (order as any).clientContactEmail,
-    ].map(String).map((email) => email.trim()).filter(Boolean);
+    ]
+      .filter((email): email is string => typeof email === 'string' && email.trim().length > 0)
+      .map((email) => email.trim());
     const uniqueEmails = Array.from(new Set(clientEmails));
     const contact = client?.rep || client?.contact_person || client?.representative
       || order.orderedFor || order.requester || (order as any).contactPerson || '';
@@ -974,8 +977,8 @@ export default function InvoiceFormPage() {
                     type="button"
                     onClick={() => handleSourceChange(key)}
                     className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-colors ${importSource === key
-                        ? 'bg-blue-600 border-blue-600 text-white'
-                        : 'bg-white border-blue-300 text-blue-700 hover:bg-blue-100'
+                      ? 'bg-blue-600 border-blue-600 text-white'
+                      : 'bg-white border-blue-300 text-blue-700 hover:bg-blue-100'
                       }`}
                   >
                     {label}
