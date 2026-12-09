@@ -322,6 +322,15 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m76).toContain("AND status = 'Draft'");
     expect(m76).toContain('SET sub_order_ids = v_sub_ids');
     expect(m76).toContain('_internal_create_draft_pos_for_order');
+
+    const m77 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000077_fix_profiles_lookup_in_lifecycle_rpcs.sql'),
+      'utf8',
+    );
+    expect(m77).toContain('public._resolve_actor_name');
+    expect(m77).toContain('public.nido_users');
+    expect(m77).toContain('public.client_users');
+    expect(m77).toContain('SET search_path = pg_catalog, public');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
