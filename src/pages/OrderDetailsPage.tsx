@@ -51,6 +51,7 @@ import { SecureProvisioningModal } from "@/components/provisioning/SecureProvisi
 import {
   calculateRemainingOrderPricing,
   getOrderLineUnitPriceInclusive,
+  getOrderSubOrderId,
 } from "@/lib/orderPricing";
 import { formatCurrency } from "@/lib/formatters";
 import { getEffectiveTaxPctForCategory } from "@/lib/taxEngine";
@@ -4454,7 +4455,7 @@ export default function MyOrderPage() {
         subOrderId: subId,
         newStatus: savedStatus,
         note: noteText,
-        deliveredAt: savedStatus === "Delivered" ? now : undefined,
+        deliveredAt: savedStatus === "Delivered" ? now.toISOString() : undefined,
       })
         .then(() => {
           setOrders(prev => prev.map(ord => {
@@ -5602,7 +5603,7 @@ export default function MyOrderPage() {
         tracking: s.tracking,
         trackingOwner: s.tracking ? "order-details" : undefined,
         updatedOn: s.updatedOn,
-        deliveredAt: s.deliveredAt ? s.deliveredAt.toISOString() : null,
+        deliveredAt: s.deliveredAt instanceof Date ? s.deliveredAt.toISOString() : (typeof s.deliveredAt === "string" && s.deliveredAt ? s.deliveredAt : null),
         returnRequestedAt: s.returnRequestedAt || null,
         returnReason: s.returnReason || "",
         returnDetails: s.returnDetails || "",
@@ -5667,10 +5668,31 @@ export default function MyOrderPage() {
     };
   }, [orderId]);
 
+  const supabaseCartSyncKey = useMemo(
+    () =>
+      orderSupabaseId && Array.isArray(order?.cartItems)
+        ? JSON.stringify(
+            order.cartItems.map((ci: any, idx: number) => ({
+              id: getOrderSubOrderId(orderId, ci, idx),
+              s: ci.itemStatus || "",
+              v: ci.selectedVendorId || "",
+              vn: ci.selectedVendorName || "",
+              tn: ci.trackingNumber || "",
+              c: ci.carrier || "",
+              d: ci.deliveredAt || "",
+            })),
+          )
+        : "",
+    [orderSupabaseId, order?.cartItems, orderId],
+  );
+  const lastSyncedCartKeyRef = useRef<string>("");
+
   // Keep subOrders synchronized with Supabase-hydrated order.cartItems when
   // RealtimeSyncManager or another tab/user updates the order.
   useEffect(() => {
     if (!orderSupabaseId || !order?.cartItems?.length) return;
+    if (!supabaseCartSyncKey || supabaseCartSyncKey === lastSyncedCartKeyRef.current) return;
+    lastSyncedCartKeyRef.current = supabaseCartSyncKey;
     const base = cartItemsToSubOrders(
       order.cartItems,
       orderId,
@@ -5710,7 +5732,7 @@ export default function MyOrderPage() {
       });
       return changed ? merged : prev;
     });
-  }, [orderSupabaseId, order?.cartItems, order?.orderDate, order?.poNumber, orderPOs]);
+  }, [orderSupabaseId, supabaseCartSyncKey, orderPOs]);
 
   // Reconcile sub-orders whose canonical PO is already confirmed (e.g., PO-00020
   // confirmed or delivered while procurement_order_items or local cache still held Pending)
