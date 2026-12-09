@@ -5629,6 +5629,29 @@ export default function MyOrderPage() {
     };
   }, [orderId]);
 
+  // Reconcile sub-orders whose canonical PO is already confirmed (e.g., PO-00020
+  // confirmed or delivered while procurement_order_items or local cache still held Pending)
+  useEffect(() => {
+    if (!orderPOs.length) return;
+    setSubOrders((prev) => {
+      let changed = false;
+      const next = prev.map((sub) => {
+        if (sub.itemStatus !== "Pending" && sub.itemStatus !== "Confirmed") return sub;
+        const canonicalPO = getCanonicalPOForSubOrder(orderPOs, sub);
+        if (!canonicalPO || !isConfirmedPO(canonicalPO)) return sub;
+        const matchingLine = (canonicalPO.items || []).find((line: any) =>
+          poLineMatchesSubOrder(line, sub.id, sub),
+        );
+        if (matchingLine && String(matchingLine.status || "").toLowerCase() === "cancelled") {
+          return sub;
+        }
+        changed = true;
+        return { ...sub, itemStatus: "Processing" };
+      });
+      return changed ? next : prev;
+    });
+  }, [orderPOs]);
+
   // Hydrate authoritative POs from Supabase when opening Order Details and
   // idempotently create any missing Draft POs for active, approved orders
   // (e.g. orders placed by Client Portal users who cannot create POs directly).
@@ -7044,6 +7067,24 @@ export default function MyOrderPage() {
                                           ? { ...sub, itemStatus: "Processing", updatedOn }
                                           : sub,
                                       ));
+                                      setOrders(prev => prev.map(ord => {
+                                        if (ord.id !== po.orderId) return ord;
+                                        const nextCartItems = (ord.cartItems || []).map((ci, idx) => {
+                                          const subId = getOrderSubOrderId(ord.id, ci, idx);
+                                          if (
+                                            poCoversSubOrder(po, subId) &&
+                                            (!ci.itemStatus || ci.itemStatus === "Pending" || ci.itemStatus === "Confirmed")
+                                          ) {
+                                            return { ...ci, itemStatus: "Processing" };
+                                          }
+                                          return ci;
+                                        });
+                                        const nextStatus = deriveMasterOrderFulfillmentStatus(
+                                          nextCartItems.map(ci => ci.itemStatus || "Pending"),
+                                          ord.status as FulfillmentStatus,
+                                        );
+                                        return { ...ord, status: nextStatus, cartItems: nextCartItems };
+                                      }));
                                       try {
                                         await attachPOPdfToPO(po.poNumber);
                                         setPdfRetryPoNumber(null);

@@ -72,12 +72,17 @@ export function normalizeOrdersForList(value: unknown): { orders: MyOrder[]; inv
   }
 
   const orders: MyOrder[] = [];
+  const seenIds = new Set<string>();
   let invalidCount = 0;
 
   for (const item of value) {
     const order = normalizeOrder(item);
-    if (order) orders.push(order);
-    else invalidCount += 1;
+    if (order) {
+      if (!seenIds.has(order.id)) {
+        seenIds.add(order.id);
+        orders.push(order);
+      }
+    } else invalidCount += 1;
   }
 
   return { orders, invalidCount };

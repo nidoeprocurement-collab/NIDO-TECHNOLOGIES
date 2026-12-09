@@ -1,6 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { notifyBusinessEvent } from '@/lib/businessNotifications';
+import { formatCurrency } from '@/lib/formatters';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { calculateRemainingOrderPricing } from '@/lib/orderPricing';
 import type { MyOrder, MyOrderStatus, OrderCartItem } from '@/contexts/MyOrdersContext';
 
 export interface DbProcurementOrderItemRow {
@@ -189,7 +191,7 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
   const reqName = row.requester_name || 'User';
   const assignedName = row.assigned_name || 'Unassigned';
 
-  return {
+  const mappedOrder: HydratedMyOrder = {
     id: row.order_number,
     dbOrderId: row.id,
     approvalStatus: row.approval_status,
@@ -252,6 +254,19 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
     updateCount: row.update_count ?? 0,
     cartItems: items,
   };
+
+  const cancelledSubOrderIds = new Set(
+    items
+      .filter((it) => String(it.itemStatus || '').toLowerCase() === 'cancelled' && it.subOrderId)
+      .map((it) => it.subOrderId as string),
+  );
+  if (cancelledSubOrderIds.size > 0 && cancelledSubOrderIds.size < items.length) {
+    const remaining = calculateRemainingOrderPricing(mappedOrder, cancelledSubOrderIds);
+    mappedOrder.totalAmountNum = remaining.grandTotal;
+    mappedOrder.totalAmount = formatCurrency(remaining.grandTotal, undefined, { decimals: 2 });
+  }
+
+  return mappedOrder;
 }
 
 export async function loadOrdersFromSupabase(clientId?: string): Promise<HydratedMyOrder[]> {
