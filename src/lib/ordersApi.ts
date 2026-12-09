@@ -586,7 +586,17 @@ export async function appendOrderNoteInSupabase(params: {
 
   const { data: userData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
   const actorUserId = userData?.user?.id || null;
-  const actorName = params.actorName?.trim() || 'System';
+  const meta = (userData?.user as { user_metadata?: Record<string, unknown> } | null)?.user_metadata;
+  const authDisplayName =
+    (typeof meta?.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta?.name === 'string' && meta.name.trim()) ||
+    userData?.user?.email?.trim() ||
+    '';
+  const requestedActor = params.actorName?.trim() || '';
+  const actorName =
+    requestedActor && requestedActor !== 'System' && requestedActor !== 'System Owner'
+      ? requestedActor
+      : authDisplayName || requestedActor || 'System';
   const visibility = params.visibility === 'Internal Note' ? 'Internal Note' : 'External Note';
   const eventId =
     params.eventId || `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

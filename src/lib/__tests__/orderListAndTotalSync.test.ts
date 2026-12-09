@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeOrdersForList } from "@/lib/orderListData";
 import { mapDbOrderRowToMyOrder, type DbProcurementOrderRow } from "@/lib/ordersApi";
+import { getActivityActor, setActivityActorName } from "@/lib/orderActivityStore";
 
 describe("My Orders deduplication & active-item total alignment", () => {
   it("deduplicates duplicate order IDs in normalizeOrdersForList", () => {
@@ -162,5 +163,12 @@ describe("My Orders deduplication & active-item total alignment", () => {
     expect(mapped.initialTotalAmountNum).toBe(73441.22);
     expect(mapped.totalAmountNum).toBeCloseTo(57827.73, 2);
     expect(mapped.totalAmount).toBe("₹57,827.73");
+  });
+
+  it("uses the authenticated user name for getActivityActor instead of System Owner", () => {
+    setActivityActorName("Pavan R K");
+    expect(getActivityActor("System Owner")).toBe("Pavan R K");
+    setActivityActorName(null);
+    expect(getActivityActor("System Owner")).toBe("System Owner");
   });
 });

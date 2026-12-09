@@ -16,6 +16,7 @@ import { resetAuthoritativeClientsCache } from '@/lib/clientStore';
 import { resetAuthoritativeCatalogCache } from '@/lib/catalogStore';
 import { resetAuthoritativeClientCatalogCache } from '@/lib/clientCatalogStore';
 import { resetAuthoritativeInvoicesCache } from '@/lib/invoiceStore';
+import { setActivityActorName } from '@/lib/orderActivityStore';
 import type { ActionKey, ModulePermissions } from '@/lib/permissionsStore';
 import {
   getImpersonationSession,
@@ -706,6 +707,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       endImpersonation,
     ],
   );
+
+  useEffect(() => {
+    setActivityActorName(effectiveUser?.name || effectiveUser?.email || null);
+  }, [effectiveUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

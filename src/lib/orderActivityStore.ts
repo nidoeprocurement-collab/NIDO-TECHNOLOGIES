@@ -27,7 +27,15 @@ function formatDate(date = new Date()): string {
   });
 }
 
+let activeActivityActor: string | null = null;
+
+export function setActivityActorName(name: string | null | undefined): void {
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  activeActivityActor = trimmed || null;
+}
+
 export function getActivityActor(fallback = "System"): string {
+  if (activeActivityActor) return activeActivityActor;
   try {
     const session = JSON.parse(localStorage.getItem("nido_user") || "null");
     return session?.name || session?.email || fallback;

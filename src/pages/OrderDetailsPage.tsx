@@ -1720,7 +1720,7 @@ function UploadDocModal({
       ext,
       size: (documentFile.size / 1024).toFixed(0) + " KB",
       type: form.type,
-      uploadedBy: "System Owner",
+      uploadedBy: getActivityActor("System Owner"),
       uploadedOn: dateStr,
       description: form.description,
       dataUrl,
