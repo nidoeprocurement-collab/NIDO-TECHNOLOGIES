@@ -6285,8 +6285,8 @@ export default function MyOrderPage() {
                 let label = tab;
                 if (tab === "Sub Orders / Items") label = `Sub Orders / Items (${subOrders.length})`;
                 if (tab === "Draft Purchase Orders") {
-                  const purchaseOrderCount = Array.from(new Map(orderPOs.map(po => [po.poNumber, po])).values()).length;
-                  label = purchaseOrderCount > 0 ? `Purchase Orders (${purchaseOrderCount})` : "Draft Purchase Orders";
+                  const draftCount = getUniqueDraftPOs(orderPOs).length;
+                  label = draftCount > 0 ? `Draft Purchase Orders (${draftCount})` : "Draft Purchase Orders";
                 }
                 return (
                   <button key={tab} onClick={() => setActiveTab(tab)}
@@ -6883,9 +6883,29 @@ export default function MyOrderPage() {
           {activeTab === "Draft Purchase Orders" && (() => {
             const orderPurchaseOrders = getAllPOs().filter(po => po.orderId === orderId);
             const draftPOs = getUniqueDraftPOs(orderPurchaseOrders);
-            const visiblePOs = Array.from(new Map(orderPurchaseOrders.map(po => [po.poNumber, po])).values());
+            const visiblePOs = draftPOs;
             return (
               <div style={{ padding: 20 }}>
+                {pdfRetryPoNumber && (
+                  <div style={{ marginBottom: 14, padding: "10px 18px", border: "1px solid #fecaca", borderRadius: 8, background: "#fef2f2", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <span style={{ fontSize: 12, color: "#991b1b" }}>PDF attachment failed for {pdfRetryPoNumber}. Stock and confirmation are already saved.</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await attachPOPdfToPO(pdfRetryPoNumber);
+                          setPdfRetryPoNumber(null);
+                          toast.success(`PO PDF attached to ${pdfRetryPoNumber}.`);
+                        } catch (err: any) {
+                          toast.error(err?.message || "Retry PDF attachment failed.");
+                        }
+                      }}
+                      style={{ padding: "5px 12px", border: "1px solid #fca5a5", borderRadius: 6, background: "#fff", color: "#dc2626", cursor: "pointer", fontWeight: 600, fontSize: 11.5 }}
+                    >
+                      Retry PDF Attachment
+                    </button>
+                  </div>
+                )}
                 {visiblePOs.length === 0 ? (
                   <div style={{ padding: "40px 20px", textAlign: "center", color: "#9ca3af" }}>
                     <div style={{ fontSize: 36, marginBottom: 12 }}>📋</div>
