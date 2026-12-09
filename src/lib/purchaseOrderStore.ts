@@ -565,13 +565,13 @@ export function appendPOActivity(
   poNumber: string,
   note: PONote,
 ): void {
-  const all = getAllPOs();
+  const all = [...getAllPOs()];
   const idx = all.findIndex(po => po.poNumber === poNumber);
   if (idx < 0) return;
   const existing = all[idx].notes || [];
   if (existing.some(item => item.id === note.id)) return;
   all[idx] = { ...all[idx], notes: [note, ...existing] };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+  authoritativePOs = all;
   try {
     window.dispatchEvent(new CustomEvent("poActivityUpdated", { detail: { poNumber } }));
   } catch {
