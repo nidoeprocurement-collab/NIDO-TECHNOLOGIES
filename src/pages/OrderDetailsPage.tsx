@@ -4790,20 +4790,6 @@ export default function MyOrderPage() {
     // is confirmed, its reservation has been converted to allocated stock, so
     // restore the vendor's physical stock when cancelling before shipment.
     const confirmedPOs = targetPOs.filter(isConfirmedPO);
-    const supabaseTargetPOs = targetPOs.filter((po: any) => isSupabaseUuid(po.vendorId));
-    if (supabaseTargetPOs.length > 0) {
-      void Promise.all(
-        supabaseTargetPOs.map((po: any) =>
-          cancelPOInSupabase(po.poNumber, reason, [{ sub_order_id: subId, cancel_reason: reason }]),
-        ),
-      )
-        .then(() => {
-          setPoRefreshKey((k) => k + 1);
-        })
-        .catch((err) => {
-          toast.error(err instanceof Error ? err.message : "Failed to cancel item in Supabase.");
-        });
-    }
     if (confirmedPOs.length > 0) {
       confirmedPOs.forEach((po: any) => {
         const line = findPOLineForSubOrder(po, subId, target);
@@ -4836,11 +4822,13 @@ export default function MyOrderPage() {
       }
     }
 
-    // Remove the cancelled line from editable Draft POs. Once a PO is confirmed,
-    // retain its cancelled line as the procurement audit trail instead.
-    removeSubOrderFromDraftPOs(orderId, subId);
+    // Update both Draft and Confirmed POs in Supabase/store: cancel only the matching
+    // line item, recalculate PO totals, and cancel the PO header only if 0 active lines remain.
     targetPOs.forEach((po: any) => {
-      if (po.status === "Draft") return;
+      if (po.status === "Draft" && !isSupabaseUuid(po.vendorId)) {
+        removeSubOrderFromDraftPOs(orderId, subId);
+        return;
+      }
       const nextItems = (po.items || []).map((line: any) =>
           poLineMatchesSubOrder(line, subId, target)
             ? { ...line, status: "Cancelled", cancelReason: reason, cancelSource: "order-details" }
