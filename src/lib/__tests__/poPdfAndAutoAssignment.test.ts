@@ -339,6 +339,13 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m78).toContain('vendor_id = CASE WHEN vendor_id = v_po.vendor_id THEN NULL ELSE vendor_id END');
     expect(m78).toContain('handle_purchase_order_item_lifecycle');
     expect(m78).toContain('public._resolve_actor_name');
+
+    const m79 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000079_cancel_order_item_from_order_details.sql'),
+      'utf8',
+    );
+    expect(m79).toContain("lower(COALESCE(NEW.cancel_source, '')) = 'order-details'");
+    expect(m79).toContain("SET item_status = 'Cancelled'");
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {

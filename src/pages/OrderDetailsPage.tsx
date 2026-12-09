@@ -4872,22 +4872,6 @@ export default function MyOrderPage() {
         }
       });
 
-    // Post-confirmation cancellation is vendor-side only: keep client item active for reassignment!
-    if (confirmedPOs.length > 0) {
-      setSubOrders(prev => prev.map(s =>
-        s.id === subId
-          ? { ...s, itemStatus: "Pending", updatedOn: new Date().toLocaleDateString("en-IN") }
-          : s,
-      ));
-      appendOrderActivity(
-        orderId,
-        `Vendor PO allocation for ${target.itemName} (${subId}) was cancelled (${reason}). Item remains active for vendor reassignment.`,
-        { actor: getActivityActor("System Owner"), eventType: "status-change" },
-      );
-      setPoRefreshKey((k) => k + 1);
-      return;
-    }
-
     const cancelledSubOrderIds = new Set([
       ...subOrders.filter((sub) => sub.itemStatus === "Cancelled").map((sub) => sub.id),
       subId,
