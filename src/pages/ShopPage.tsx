@@ -1002,7 +1002,11 @@ function ConfiguredServiceProductCard({
     };
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
-    return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
+    window.addEventListener("nidoVendorsUpdated", refreshVendors);
+    return () => {
+      window.removeEventListener("vendorProductsUpdated", refreshVendors);
+      window.removeEventListener("nidoVendorsUpdated", refreshVendors);
+    };
   }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions]);
 
   useEffect(() => {
@@ -1370,7 +1374,11 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
     };
     refreshVendors();
     window.addEventListener("vendorProductsUpdated", refreshVendors);
-    return () => window.removeEventListener("vendorProductsUpdated", refreshVendors);
+    window.addEventListener("nidoVendorsUpdated", refreshVendors);
+    return () => {
+      window.removeEventListener("vendorProductsUpdated", refreshVendors);
+      window.removeEventListener("nidoVendorsUpdated", refreshVendors);
+    };
   }, [product.productCode, product.category, product.preferredVendorIds, product.vendorOptions]);
 
   useEffect(() => {

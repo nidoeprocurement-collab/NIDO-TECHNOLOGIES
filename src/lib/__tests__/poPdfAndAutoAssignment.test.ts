@@ -257,6 +257,15 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m69).toContain('REVOKE ALL ON FUNCTION public.handle_new_procurement_order_defaults() FROM PUBLIC, anon, authenticated');
     expect(m69).toContain('FOR UPDATE');
     expect(m69).toContain('vendor_documents_storage_delete');
+
+    const m70 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000070_fix_auto_assign_org_settings_table.sql'),
+      'utf8',
+    );
+    expect(m70).toContain('public.organization_settings');
+    expect(m70).toContain("scope_type = 'nido_org'");
+    expect(m70).toContain('v_org_settings.settings');
+    expect(m70).not.toContain('v_org.settings');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {

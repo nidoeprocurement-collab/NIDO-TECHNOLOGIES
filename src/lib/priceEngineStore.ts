@@ -568,7 +568,12 @@ export function computeVendorComparisons(
       )
     );
     if (!match) return;
-    const info = allVendors.find(v => v.id === vendorId);
+    const info = allVendors.find(
+      v => v.id.toLowerCase() === vendorId.toLowerCase()
+        || (v.vendorCode && v.vendorCode.toLowerCase() === vendorId.toLowerCase()),
+    );
+    const isUuidVendorKey = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId);
+    const resolvedVendorName = info?.name || (isUuidVendorKey ? 'Vendor' : vendorId);
     const rawTerms = info?.paymentTerms || '';
     const basePrice = parseFloat(match.price) || 0;
     const vendorSettings = getVendorCommonSettings(vendorId);
@@ -580,8 +585,8 @@ export function computeVendorComparisons(
     const availableStock = getAvailableStock(match);
     rows.push({
       vendorId,
-      vendorName: info?.name || vendorId,
-      primaryContact: info?.primaryContact || info?.name || vendorId,
+      vendorName: resolvedVendorName,
+      primaryContact: info?.primaryContact || resolvedVendorName,
       vendorProductCode: match.vendorProductCode || '—',
       variations: Array.isArray(match.variations) ? match.variations : [],
       digitalAvailability: match.digitalAvailability,
