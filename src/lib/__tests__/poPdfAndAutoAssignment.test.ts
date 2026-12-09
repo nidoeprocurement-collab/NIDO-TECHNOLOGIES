@@ -266,6 +266,18 @@ describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
     expect(m70).toContain("scope_type = 'nido_org'");
     expect(m70).toContain('v_org_settings.settings');
     expect(m70).not.toContain('v_org.settings');
+
+    const m71 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000071_fix_auto_assignment_user_schema.sql'),
+      'utf8',
+    );
+    const m71Body = m71.slice(m71.indexOf('AS $$'));
+    expect(m71Body).toContain('u.name');
+    expect(m71Body).toContain('u.deactivated_at IS NULL');
+    expect(m71Body).not.toContain('u.full_name');
+    expect(m71Body).not.toContain('u.locked');
+    expect(m71).toContain('SET search_path = pg_catalog, public');
+    expect(m71).toContain('pg_trigger_depth() = 0');
   });
 
   it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
