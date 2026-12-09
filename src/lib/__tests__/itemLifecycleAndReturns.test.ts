@@ -19,6 +19,7 @@ import {
   loadItemStatusHistoryFromSupabase,
   recordPartialDispatchInSupabase,
   confirmDispatchDeliveryInSupabase,
+  reassignProcurementItemVendorInSupabase,
 } from '@/lib/itemLifecycleApi';
 import {
   loadReturnRequestsFromSupabase,
@@ -442,5 +443,40 @@ describe('Item-Level Lifecycle, Partial Dispatch & Return Management', () => {
       reason: 'Vendor agreed to RMA',
     });
     expect(rtv.destination_owner).toBe('vendor');
+  });
+
+  it('calls reassign_procurement_item_vendor RPC and enforces migration 67 authoritative lifecycle invariants', async () => {
+    mockRpc.mockResolvedValueOnce({ data: [{ po_number: 'PO-1002' }], error: null });
+    mockFrom.mockReturnValueOnce({
+      select: vi.fn(() => ({
+        order: vi.fn().mockResolvedValue({ data: [], error: null }),
+      })),
+    });
+
+    await reassignProcurementItemVendorInSupabase({
+      orderId: '11111111-1111-1111-1111-111111111111',
+      subOrderId: 'SO-1',
+      newVendorId: '22222222-2222-2222-2222-222222222222',
+      note: 'Reassigned to Vendor C',
+    });
+
+    expect(mockRpc).toHaveBeenCalledWith('reassign_procurement_item_vendor', {
+      p_order_id: '11111111-1111-1111-1111-111111111111',
+      p_sub_order_id: 'SO-1',
+      p_new_vendor_id: '22222222-2222-2222-2222-222222222222',
+      p_note: 'Reassigned to Vendor C',
+    });
+
+    const m67 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000067_authoritative_order_po_lifecycle.sql'),
+      'utf8',
+    );
+    expect(m67).toContain('trg_procurement_order_initial_pending');
+    expect(m67).toContain('trg_procurement_item_auto_draft_po');
+    expect(m67).toContain('raise_purchase_order_and_consume_stock');
+    expect(m67).toContain('Do NOT alter procurement_order_items.item_status here');
+    expect(m67).toContain("('shipped', 'partially delivered', 'delivered')");
+    expect(m67).toContain('Keep procurement_order_items active');
+    expect(m67).toContain('reassign_procurement_item_vendor');
   });
 });

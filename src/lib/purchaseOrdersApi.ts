@@ -66,6 +66,9 @@ export interface DbPurchaseOrderDocRow {
   doc_type: string;
   uploaded_by: string;
   uploaded_on: string;
+  storage_bucket?: string | null;
+  storage_path?: string | null;
+  file_size?: string | null;
   data_url: string | null;
 }
 
@@ -172,6 +175,9 @@ export function mapDbPurchaseOrderRow(row: DbPurchaseOrderRow): HydratedStoredPO
     type: d.doc_type,
     uploadedBy: d.uploaded_by,
     uploadedOn: d.uploaded_on,
+    size: d.file_size || undefined,
+    storageBucket: d.storage_bucket || undefined,
+    storagePath: d.storage_path || undefined,
     dataUrl: d.data_url || undefined,
   }));
 
@@ -263,6 +269,124 @@ export async function loadPurchaseOrderByNumberFromSupabase(
   const mapped = mapDbPurchaseOrderRow(data as DbPurchaseOrderRow);
   upsertAuthoritativePO(mapped);
   return mapped;
+}
+
+function base64DataUrlToBytes(dataUrl: string): Uint8Array {
+  const base64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl;
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function assertAuthenticatedSession(actionLabel: string): Promise<void> {
+  const getSession = (
+    supabase as {
+      auth?: {
+        getSession?: () => Promise<{ data?: { session?: { user?: unknown } | null } }>;
+      };
+    }
+  ).auth?.getSession;
+  if (typeof getSession !== 'function') {
+    throw new Error(`Authentication required: sign in to ${actionLabel}.`);
+  }
+  const { data } = await getSession();
+  if (!data?.session?.user) {
+    throw new Error(`Authentication required: sign in to ${actionLabel}.`);
+  }
+}
+
+export async function savePODocumentToSupabase(params: {
+  poNumber: string;
+  docKey: string;
+  name: string;
+  ext: string;
+  docType: string;
+  uploadedBy: string;
+  uploadedOn: string;
+  fileSize?: string;
+  pdfDataUrl: string;
+}): Promise<HydratedStoredPO> {
+  await assertAuthenticatedSession('attach PO PDFs');
+
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+
+  const storageBucket = 'vendor-documents';
+  const storagePath = `po-pdfs/${params.poNumber}/${params.docKey}.${params.ext || 'pdf'}`;
+  const fileBytes = base64DataUrlToBytes(params.pdfDataUrl);
+
+  const storageClient = (supabase as { storage?: { from?: (b: string) => any } }).storage;
+  if (!storageClient || typeof storageClient.from !== 'function') {
+    throw new Error('Supabase storage client is not available.');
+  }
+
+  const { error: uploadError } = await storageClient
+    .from(storageBucket)
+    .upload(storagePath, fileBytes, {
+      contentType: 'application/pdf',
+      upsert: true,
+    });
+
+  if (uploadError) {
+    throw new Error(uploadError.message || `Failed to upload PO PDF for ${params.poNumber}.`);
+  }
+
+  const { error: rpcError } = await supabase.rpc('upsert_purchase_order_document', {
+    p_po_number: params.poNumber,
+    p_doc_key: params.docKey,
+    p_name: params.name,
+    p_ext: params.ext,
+    p_doc_type: params.docType,
+    p_uploaded_by: params.uploadedBy,
+    p_uploaded_on: params.uploadedOn,
+    p_storage_bucket: storageBucket,
+    p_storage_path: storagePath,
+    p_file_size: params.fileSize ?? null,
+    p_data_url: null,
+  });
+
+  if (rpcError) {
+    // Best-effort cleanup of orphan storage object when metadata persistence fails
+    try {
+      await storageClient.from(storageBucket).remove?.([storagePath]);
+    } catch {
+      // Ignore cleanup errors so the original metadata error surfaces for retry
+    }
+    throw new Error(rpcError.message || `Failed to save PO document metadata for ${params.poNumber}.`);
+  }
+
+  const reloaded = await loadPurchaseOrderByNumberFromSupabase(params.poNumber);
+  if (!reloaded) {
+    throw new Error(`Purchase Order ${params.poNumber} could not be reloaded after attaching PDF.`);
+  }
+  return reloaded;
+}
+
+export async function getPODocumentSignedUrl(
+  storageBucket: string,
+  storagePath: string,
+): Promise<string> {
+  await assertAuthenticatedSession('download PO documents');
+
+  if (storageBucket !== 'vendor-documents' || !storagePath || storagePath.includes('..')) {
+    throw new Error('Invalid private PO document storage location.');
+  }
+
+  const storageClient = (supabase as { storage?: { from?: (b: string) => any } }).storage;
+  if (!storageClient || typeof storageClient.from !== 'function') {
+    throw new Error('Supabase storage client is not available.');
+  }
+  const { data, error } = await storageClient
+    .from(storageBucket)
+    .createSignedUrl(storagePath, 60);
+  if (error || !data?.signedUrl) {
+    throw new Error(error?.message || 'Unable to generate signed download URL for PO document.');
+  }
+  return String(data.signedUrl);
 }
 
 export async function createDraftPOsForOrderInSupabase(

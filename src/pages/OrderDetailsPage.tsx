@@ -32,8 +32,8 @@ import {
 import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, getAllPOs, deleteDraftPO, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
-import { createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
-import { updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
+import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
+import { reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import {
   completeReturnPickupInSupabase,
   loadReturnRequestsFromSupabase,
@@ -4086,6 +4086,8 @@ export default function MyOrderPage() {
     ? "Complete and save Assignment for this order before performing any actions."
     : "Order status changes are locked until its Draft Purchase Orders are confirmed.";
   const [approvalError, setApprovalError] = useState("");
+  const [confirmingPoNumber, setConfirmingPoNumber] = useState<string | null>(null);
+  const [pdfRetryPoNumber, setPdfRetryPoNumber] = useState<string | null>(null);
   const [pendingCancelStatus, setPendingCancelStatus] = useState(false);
   const [pendingItemDelivered, setPendingItemDelivered] = useState<string | null>(null);
   const [documentsAuditNote, setDocumentsAuditNote] = useState<OrderNote | null>(null);
@@ -4788,6 +4790,20 @@ export default function MyOrderPage() {
     // is confirmed, its reservation has been converted to allocated stock, so
     // restore the vendor's physical stock when cancelling before shipment.
     const confirmedPOs = targetPOs.filter(isConfirmedPO);
+    const supabaseTargetPOs = targetPOs.filter((po: any) => isSupabaseUuid(po.vendorId));
+    if (supabaseTargetPOs.length > 0) {
+      void Promise.all(
+        supabaseTargetPOs.map((po: any) =>
+          cancelPOInSupabase(po.poNumber, reason, [{ sub_order_id: subId, cancel_reason: reason }]),
+        ),
+      )
+        .then(() => {
+          setPoRefreshKey((k) => k + 1);
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to cancel item in Supabase.");
+        });
+    }
     if (confirmedPOs.length > 0) {
       confirmedPOs.forEach((po: any) => {
         const line = findPOLineForSubOrder(po, subId, target);
@@ -4867,6 +4883,22 @@ export default function MyOrderPage() {
           });
         }
       });
+
+    // Post-confirmation cancellation is vendor-side only: keep client item active for reassignment!
+    if (confirmedPOs.length > 0) {
+      setSubOrders(prev => prev.map(s =>
+        s.id === subId
+          ? { ...s, itemStatus: "Pending", updatedOn: new Date().toLocaleDateString("en-IN") }
+          : s,
+      ));
+      appendOrderActivity(
+        orderId,
+        `Vendor PO allocation for ${target.itemName} (${subId}) was cancelled (${reason}). Item remains active for vendor reassignment.`,
+        { actor: getActivityActor("System Owner"), eventType: "status-change" },
+      );
+      setPoRefreshKey((k) => k + 1);
+      return;
+    }
 
     const cancelledSubOrderIds = new Set([
       ...subOrders.filter((sub) => sub.itemStatus === "Cancelled").map((sub) => sub.id),
@@ -5012,6 +5044,24 @@ export default function MyOrderPage() {
       `${previousSubOrder?.itemName || subId} was assigned to vendor ${vendorName}.`,
       { actor, eventType: "activity" },
     );
+
+    if (needsReplacementPO && order?.supabaseId && isSupabaseUuid(order.supabaseId) && isSupabaseUuid(primary.vendorId)) {
+      void reassignProcurementItemVendorInSupabase({
+        orderId: order.supabaseId,
+        subOrderId: subId,
+        newVendorId: primary.vendorId,
+        note: `Vendor reassigned to ${vendorName} in Order Details`,
+      })
+        .then(() => {
+          setPoRefreshKey((k) => k + 1);
+          toast.success(`Reassigned ${previousSubOrder?.itemName || subId} to ${vendorName} and created a new Draft PO.`);
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to reassign vendor in Supabase.");
+        });
+      setVendorTarget(null);
+      return;
+    }
 
     // A draft PO may already have been created automatically. A single-line
     // draft can be re-pointed in place. When the new vendor already has a
@@ -5647,6 +5697,7 @@ export default function MyOrderPage() {
         }
       } catch (err) {
         console.error("[OrderDetailsPage] Failed to load/sync Draft POs from Supabase:", err);
+        toast.error(err instanceof Error ? err.message : "Unable to load or generate Draft POs from Supabase.");
       }
     })();
     return () => {
@@ -5801,16 +5852,10 @@ export default function MyOrderPage() {
 
       savePO(po);
       if (isSupabaseUuid(vendorId)) {
-        void savePOToSupabase(po)
-          .then(() => raisePOAndConsumeStockInSupabase(poNumber))
-          .catch(() => {});
+        void savePOToSupabase(po).catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to save Draft PO to Supabase.");
+        });
       }
-      void attachPOPdfToPO(poNumber).catch((e) => {
-        console.warn("PDF generation failed:", e);
-      });
-      void downloadPOPdf(po).catch((e) => {
-        console.warn("PDF download failed:", e);
-      });
       appendOrderActivity(
         orderId,
         `Purchase Order ${poNumber} was generated for vendor ${meta.vendorName}. Status: Draft.`,
@@ -6228,7 +6273,7 @@ export default function MyOrderPage() {
                 let label = tab;
                 if (tab === "Sub Orders / Items") label = `Sub Orders / Items (${subOrders.length})`;
                 if (tab === "Draft Purchase Orders") {
-                  const purchaseOrderCount = draftPOCount + orderPOs.filter(po => po.status === "Cancelled").length;
+                  const purchaseOrderCount = Array.from(new Map(orderPOs.map(po => [po.poNumber, po])).values()).length;
                   label = purchaseOrderCount > 0 ? `Purchase Orders (${purchaseOrderCount})` : "Draft Purchase Orders";
                 }
                 return (
@@ -6826,11 +6871,7 @@ export default function MyOrderPage() {
           {activeTab === "Draft Purchase Orders" && (() => {
             const orderPurchaseOrders = getAllPOs().filter(po => po.orderId === orderId);
             const draftPOs = getUniqueDraftPOs(orderPurchaseOrders);
-            const cancelledPOs = orderPurchaseOrders.filter(po => po.status === "Cancelled");
-            const visiblePOs = [
-              ...draftPOs,
-              ...cancelledPOs.filter(po => !draftPOs.some(draft => draft.poNumber === po.poNumber)),
-            ];
+            const visiblePOs = Array.from(new Map(orderPurchaseOrders.map(po => [po.poNumber, po])).values());
             return (
               <div style={{ padding: 20 }}>
                 {visiblePOs.length === 0 ? (
@@ -6848,11 +6889,13 @@ export default function MyOrderPage() {
                     <p style={{ fontSize: 12, color: "#6b7280", marginBottom: 16 }}>
                       {draftPOs.length > 0
                         ? `${draftPOs.length} Draft PO${draftPOs.length !== 1 ? "s" : ""} pending your confirmation. Confirm to lock the vendor and send; Reject to cancel this PO.`
-                      : "Cancelled POs remain here as history. Resolve affected items from Sub Orders / Items by selecting a replacement vendor or cancelling the sub-order."}
+                      : "Confirmed and historical POs for this order are shown below."}
                     </p>
                     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                       {visiblePOs.map(po => {
                         const isCancelledPO = po.status === "Cancelled";
+                        const isDraftPO = po.status === "Draft";
+                        const badgeLabel = isDraftPO ? "Pending" : po.status === "Confirmed" ? "Processing" : po.status;
                         return (
                         <div key={po.poNumber} style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden" }}>
                           {/* PO header */}
@@ -6860,7 +6903,7 @@ export default function MyOrderPage() {
                             <div>
                               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                                 <span style={{ fontWeight: 700, fontSize: 14 }}>{po.poNumber}</span>
-                                <span style={{ fontSize: 10, background: isCancelledPO ? "#fef2f2" : "#fef9c3", color: isCancelledPO ? "#991b1b" : "#92400e", padding: "2px 8px", borderRadius: 6, fontWeight: 700 }}>{isCancelledPO ? "Cancelled" : "Draft"}</span>
+                                <span style={{ fontSize: 10, background: isCancelledPO ? "#fef2f2" : isDraftPO ? "#fef9c3" : "#dcfce7", color: isCancelledPO ? "#991b1b" : isDraftPO ? "#92400e" : "#166534", padding: "2px 8px", borderRadius: 6, fontWeight: 700 }}>{badgeLabel}</span>
                               </div>
                               <div style={{ fontSize: 12, color: "#6b7280", marginTop: 3 }}>
                                 <span style={{ fontWeight: 600 }}>Vendor:</span> {po.vendorName}
@@ -6932,102 +6975,111 @@ export default function MyOrderPage() {
                               <button
                                 onClick={async () => {
                                   setApprovalError("");
-                                  try {
-                                    const existingApproval = (await loadApprovalBootstrap()).requests
-                                      .filter(request =>
-                                        request.module === "Purchase Order" &&
-                                        request.reference === po.poNumber,
-                                      )
-                                      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-                                    // The central engine decides whether this PO
-                                    // needs approval. With no matching active
-                                    // workflow, the existing confirmation flow
-                                    // continues unchanged.
-                                    const requests = existingApproval?.status === "Approved"
-                                      ? []
-                                      : existingApproval && ["Pending", "In Progress", "Sent Back", "Escalated"].includes(existingApproval.status)
-                                        ? [existingApproval]
-                                        : await createApprovalRequest({
-                                            module: "Purchase Order",
-                                            trigger: "PO created",
-                                            reference: po.poNumber,
-                                            amount: po.grandTotal,
-                                            requestedBy: user?.id || "system",
-                                            requestedByName: user?.name || "System",
-                                            requestedByRole: user?.role || "",
-                                            context: {
+                                    if (confirmingPoNumber === po.poNumber) return;
+                                    setConfirmingPoNumber(po.poNumber);
+                                    try {
+                                      const existingApproval = (await loadApprovalBootstrap()).requests
+                                        .filter(request =>
+                                          request.module === "Purchase Order" &&
+                                          request.reference === po.poNumber,
+                                        )
+                                        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+                                      const requests = existingApproval?.status === "Approved"
+                                        ? []
+                                        : existingApproval && ["Pending", "In Progress", "Sent Back", "Escalated"].includes(existingApproval.status)
+                                          ? [existingApproval]
+                                          : await createApprovalRequest({
+                                              module: "Purchase Order",
+                                              trigger: "PO created",
+                                              reference: po.poNumber,
                                               amount: po.grandTotal,
-                                              poNumber: po.poNumber,
-                                              vendor: po.vendorName,
-                                              orderId: po.orderId,
-                                            },
-                                          });
-                                    if (requests.length) {
-                                      setApprovalError(`${po.poNumber} is pending approval. Review it from Configuration → Approval Workflow.`);
-                                      setPoRefreshKey(k => k + 1);
-                                      return;
-                                    }
-                                      // Lock the selected vendor's quantity into
-                                      // allocated stock when this draft is confirmed.
-                                      (po.items || []).forEach((line: any) => {
-                                        if (line.productCode && po.vendorId && line.qty > 0 && String(line.status || "").toLowerCase() !== "cancelled") {
-                                          convertReservedToAllocated(po.vendorId, line.productCode, line.qty, po.poNumber);
-                                        }
+                                              requestedBy: user?.id || "system",
+                                              requestedByName: user?.name || "System",
+                                              requestedByRole: user?.role || "",
+                                              context: {
+                                                amount: po.grandTotal,
+                                                poNumber: po.poNumber,
+                                                vendor: po.vendorName,
+                                                orderId: po.orderId,
+                                              },
+                                            });
+                                      if (requests.length) {
+                                        setApprovalError(`${po.poNumber} is pending approval. Review it from Configuration → Approval Workflow.`);
+                                        setPoRefreshKey(k => k + 1);
+                                        return;
+                                      }
+                                      if (isSupabaseUuid(po.vendorId)) {
+                                        await raisePOAndConsumeStockInSupabase(po.poNumber);
+                                      } else {
+                                        (po.items || []).forEach((line: any) => {
+                                          if (line.productCode && po.vendorId && line.qty > 0 && String(line.status || "").toLowerCase() !== "cancelled") {
+                                            convertReservedToAllocated(po.vendorId, line.productCode, line.qty, po.poNumber);
+                                          }
+                                        });
+                                        const updatedLineItems = (po.items || []).map((li: any) =>
+                                          String(li.status || "").toLowerCase() === "cancelled"
+                                            ? li
+                                            : { ...li, status: "Processing" },
+                                        );
+                                        updatePO(po.poNumber, { status: "Confirmed", items: updatedLineItems });
+                                      }
+                                      const actor = getActivityActor("System Owner");
+                                      const confirmationActivity = createActivityNote(
+                                        `Purchase Order ${po.poNumber} status changed from Pending to Processing.`,
+                                        { actor, eventType: "status-change", id: `activity_po_confirmed_${po.poNumber}_${Date.now()}` },
+                                      );
+                                      appendOrderActivity(po.orderId, confirmationActivity.text, {
+                                        actor,
+                                        eventType: "status-change",
+                                        id: confirmationActivity.id,
                                       });
-                                     const actor = getActivityActor("System Owner");
-                                     const confirmationActivity = createActivityNote(
-                                       `Purchase Order ${po.poNumber} status changed from ${po.status} to Confirmed.`,
-                                       { actor, eventType: "status-change", id: `activity_po_confirmed_${po.poNumber}_${Date.now()}` },
-                                     );
-                                     const updatedLineItems = (po.items || []).map((li: any) =>
-                                       String(li.status || "").toLowerCase() === "cancelled"
-                                         ? li
-                                         : { ...li, status: "Processing" },
-                                     );
-                                     updatePO(po.poNumber, { status: "Confirmed", items: updatedLineItems });
-                                     appendOrderActivity(po.orderId, confirmationActivity.text, {
-                                       actor,
-                                       eventType: "status-change",
-                                       id: confirmationActivity.id,
-                                     });
-                                     const updatedOn = new Date().toLocaleDateString("en-IN");
-                                     const updatedSubOrders = subOrders.map(sub =>
-                                       poCoversSubOrder(po, sub.id) &&
-                                       (sub.itemStatus === "Pending" || sub.itemStatus === "Confirmed")
-                                         ? { ...sub, itemStatus: "Processing", updatedOn }
-                                         : sub
-                                     );
-                                     setSubOrders(updatedSubOrders);
-                                     // Persist immediately because navigation to the
-                                     // vendor-order page follows this action.
-                                     const persistedState: Record<string, any> = {};
-                                     updatedSubOrders.forEach(sub => {
-                                       persistedState[sub.id] = {
-                                         itemStatus: sub.itemStatus,
-                                         tracking: sub.tracking,
-                                         updatedOn: sub.updatedOn,
-                                         deliveredAt: sub.deliveredAt ? sub.deliveredAt.toISOString() : null,
-                                         referenceNumber: sub.referenceNumber,
-                                         serialNumber: sub.serialNumber,
-                                       };
-                                     });
-                                     localStorage.setItem(itemStateKey, JSON.stringify(persistedState));
-                                     try {
-                                       await attachPOPdfToPO(po.poNumber);
-                                       const latestConfirmedPO = getPOByNumber(po.poNumber) || { ...po, status: "Confirmed" as const, items: updatedLineItems };
-                                       await downloadPOPdf(latestConfirmedPO);
-                                     } catch (pdfError) {
-                                       console.warn("Confirmed PO PDF generation failed:", pdfError);
-                                     }
-                                    setPoRefreshKey(k => k + 1);
-                                    toast.success(`Purchase Order ${po.poNumber} confirmed.`);
-                                  } catch (error: any) {
-                                    setApprovalError(error?.message || "Approval service is unavailable. The PO was not confirmed.");
+                                      const updatedOn = new Date().toLocaleDateString("en-IN");
+                                      setSubOrders(prev => prev.map(sub =>
+                                        poCoversSubOrder(po, sub.id) &&
+                                        (sub.itemStatus === "Pending" || sub.itemStatus === "Confirmed")
+                                          ? { ...sub, itemStatus: "Processing", updatedOn }
+                                          : sub,
+                                      ));
+                                      try {
+                                        await attachPOPdfToPO(po.poNumber);
+                                        setPdfRetryPoNumber(null);
+                                      } catch (pdfError: any) {
+                                        setPdfRetryPoNumber(po.poNumber);
+                                        toast.error(`PO ${po.poNumber} confirmed, but PDF attachment failed: ${pdfError?.message || "Unknown error"}. Click Retry PDF Attachment.`);
+                                      }
+                                      setPoRefreshKey(k => k + 1);
+                                      toast.success(`Purchase Order ${po.poNumber} confirmed.`);
+                                    } catch (error: any) {
+                                      setApprovalError(error?.message || "Approval service is unavailable. The PO was not confirmed.");
+                                      toast.error(error?.message || "Unable to confirm Purchase Order.");
+                                    } finally {
+                                      setConfirmingPoNumber(null);
+                                    }
+                                }}
+                                disabled={confirmingPoNumber === po.poNumber}
+                                style={{ padding: "7px 18px", border: "none", borderRadius: 7, background: confirmingPoNumber === po.poNumber ? "#93c5fd" : "#2563eb", color: "#fff", cursor: confirmingPoNumber === po.poNumber ? "not-allowed" : "pointer", fontWeight: 700, fontSize: 12, fontFamily: "inherit" }}
+                              >
+                                {confirmingPoNumber === po.poNumber ? "Confirming..." : "Confirm PO →"}
+                              </button>
+                            </div>
+                          )}
+                          {pdfRetryPoNumber === po.poNumber && (
+                            <div style={{ padding: "10px 18px", borderTop: "1px solid #fecaca", background: "#fef2f2", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                              <span style={{ fontSize: 12, color: "#991b1b" }}>PDF attachment failed for {po.poNumber}. Stock and confirmation are already saved.</span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await attachPOPdfToPO(po.poNumber);
+                                    setPdfRetryPoNumber(null);
+                                    toast.success(`PO PDF attached to ${po.poNumber}.`);
+                                  } catch (err: any) {
+                                    toast.error(err?.message || "Retry PDF attachment failed.");
                                   }
                                 }}
-                                style={{ padding: "7px 18px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 12, fontFamily: "inherit" }}
+                                style={{ padding: "5px 12px", border: "1px solid #fca5a5", borderRadius: 6, background: "#fff", color: "#dc2626", cursor: "pointer", fontWeight: 600, fontSize: 11.5 }}
                               >
-                                Confirm PO →
+                                Retry PDF Attachment
                               </button>
                             </div>
                           )}

@@ -34,6 +34,9 @@ export interface PODocument {
   type: string;
   uploadedBy: string;
   uploadedOn: string;
+  size?: string;
+  storageBucket?: string;
+  storagePath?: string;
   dataUrl?: string; // base64 data-URI for in-app download
 }
 

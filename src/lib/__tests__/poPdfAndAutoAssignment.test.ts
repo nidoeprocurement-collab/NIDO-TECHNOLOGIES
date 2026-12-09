@@ -1,0 +1,291 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const {
+  mockUpload,
+  mockRemove,
+  mockCreateSignedUrl,
+  mockRpc,
+  mockFrom,
+  mockHasSession,
+} = vi.hoisted(() => ({
+  mockUpload: vi.fn(),
+  mockRemove: vi.fn(),
+  mockCreateSignedUrl: vi.fn(),
+  mockRpc: vi.fn(),
+  mockFrom: vi.fn(),
+  mockHasSession: vi.fn(),
+}));
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    auth: {
+      getSession: vi.fn(async () => ({
+        data: { session: mockHasSession() ? { user: { id: 'u-1' } } : null },
+      })),
+    },
+    storage: {
+      from: vi.fn(() => ({
+        upload: mockUpload,
+        remove: mockRemove,
+        createSignedUrl: mockCreateSignedUrl,
+      })),
+    },
+    rpc: mockRpc,
+    from: mockFrom,
+  },
+}));
+
+vi.mock('@/lib/financeApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/financeApi')>();
+  return {
+    ...actual,
+    hasAuthenticatedSupabaseSession: vi.fn(async () => Boolean(mockHasSession())),
+  };
+});
+
+import { savePODocumentToSupabase, getPODocumentSignedUrl } from '@/lib/purchaseOrdersApi';
+import { attachPOPdfToPO } from '@/lib/generatePO';
+import { savePO } from '@/lib/purchaseOrderStore';
+import { loadOrdersFromSupabase } from '@/lib/ordersApi';
+
+describe('PO PDF Supabase Storage & Server-Side Auto-Assignment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mockHasSession.mockReturnValue(true);
+  });
+
+  it('uploads PO PDF to private vendor-documents bucket, upserts purchase_order_documents, and never attaches to Order Details nido_docs', async () => {
+    savePO({
+      poNumber: 'PO-2026-0099',
+      orderId: 'ORD-2026-0099',
+      vendorId: '22222222-2222-4222-8222-222222222222',
+      vendorName: 'Dell Partner',
+      paymentTerms: 'Net 30',
+      status: 'Confirmed',
+      createdOn: '2026-12-09T08:00:00.000Z',
+      createdOnDisplay: '09/12/2026',
+      requestedDelivery: 'Within 7 days',
+      subtotal: 1000,
+      sgstPct: 9,
+      sgstAmt: 90,
+      cgstPct: 9,
+      cgstAmt: 90,
+      grandTotal: 1180,
+      items: [
+        {
+          subOrderId: 'SO-99',
+          productCode: 'PRD-99',
+          item: 'Laptop',
+          qty: 1,
+          unitPrice: 1000,
+          gstPct: 18,
+          lineSubtotal: 1000,
+          status: 'Processing',
+        },
+      ],
+      documents: [],
+      notes: [],
+    });
+
+    mockUpload.mockResolvedValue({ data: { path: 'po-pdfs/PO-2026-0099/doc-PO-2026-0099-pdf.pdf' }, error: null });
+    mockRpc.mockResolvedValue({ data: { id: 'doc-row-1' }, error: null });
+    mockFrom.mockReturnValue({
+      select: vi.fn(() => ({
+        eq: vi.fn(() => ({
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: {
+              id: 'po-uuid-99',
+              po_number: 'PO-2026-0099',
+              order_number: 'ORD-2026-0099',
+              vendor_id: '22222222-2222-4222-8222-222222222222',
+              vendor_name: 'Dell Partner',
+              status: 'Confirmed',
+              created_on: '2026-12-09T08:00:00.000Z',
+              created_on_display: '09/12/2026',
+              qty: 1,
+              unit_price: 1000,
+              subtotal: 1000,
+              sgst_pct: 9,
+              cgst_pct: 9,
+              sgst_amt: 90,
+              cgst_amt: 90,
+              grand_total: 1180,
+              purchase_order_items: [],
+              purchase_order_status_history: [],
+              purchase_order_documents: [
+                {
+                  id: 'doc-row-1',
+                  purchase_order_id: 'po-uuid-99',
+                  doc_key: 'doc-PO-2026-0099-pdf',
+                  name: 'PO-2026-0099.pdf',
+                  ext: 'pdf',
+                  doc_type: 'Purchase Order',
+                  uploaded_by: 'System',
+                  uploaded_on: '09 Dec 2026',
+                  storage_bucket: 'vendor-documents',
+                  storage_path: 'po-pdfs/PO-2026-0099/doc-PO-2026-0099-pdf.pdf',
+                  file_size: '12 KB',
+                  data_url: null,
+                },
+              ],
+            },
+            error: null,
+          }),
+        })),
+      })),
+    });
+
+    const docs = await attachPOPdfToPO('PO-2026-0099');
+    expect(mockUpload).toHaveBeenCalledWith(
+      'po-pdfs/PO-2026-0099/doc-PO-2026-0099-pdf.pdf',
+      expect.any(Uint8Array),
+      { contentType: 'application/pdf', upsert: true },
+    );
+    expect(mockRpc).toHaveBeenCalledWith(
+      'upsert_purchase_order_document',
+      expect.objectContaining({
+        p_po_number: 'PO-2026-0099',
+        p_doc_key: 'doc-PO-2026-0099-pdf',
+        p_storage_bucket: 'vendor-documents',
+        p_storage_path: 'po-pdfs/PO-2026-0099/doc-PO-2026-0099-pdf.pdf',
+      }),
+    );
+    expect(docs).toHaveLength(1);
+    expect(docs[0].storageBucket).toBe('vendor-documents');
+    // Must NEVER write PO PDF to client Order Details nido_docs_<orderId>
+    expect(localStorage.getItem('nido_docs_ORD-2026-0099')).toBeNull();
+  });
+
+  it('throws on failed upload so retry works without reconfirming PO or consuming stock, and generates signed download URL', async () => {
+    mockUpload.mockResolvedValueOnce({ data: null, error: { message: 'Storage unavailable' } });
+    await expect(
+      savePODocumentToSupabase({
+        poNumber: 'PO-2026-0100',
+        docKey: 'doc-PO-2026-0100-pdf',
+        name: 'PO-2026-0100.pdf',
+        ext: 'pdf',
+        docType: 'Purchase Order',
+        uploadedBy: 'System',
+        uploadedOn: '09 Dec 2026',
+        pdfDataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=',
+      }),
+    ).rejects.toThrow('Storage unavailable');
+    expect(mockRpc).not.toHaveBeenCalled();
+
+    mockCreateSignedUrl.mockResolvedValueOnce({
+      data: { signedUrl: 'https://supabase.local/storage/v1/object/sign/vendor-documents/po.pdf?token=abc' },
+      error: null,
+    });
+    const signedUrl = await getPODocumentSignedUrl('vendor-documents', 'po-pdfs/PO-2026-0100/doc-PO-2026-0100-pdf.pdf');
+    expect(signedUrl).toContain('token=abc');
+  });
+
+  it('hydrates auto-assignment fields for NIDO internal views and isolates them for Client Portal queries', async () => {
+    const sampleDbOrder = {
+      id: '11111111-1111-4111-8111-111111111111',
+      order_number: 'ORD-2026-0101',
+      client_id: '22222222-2222-4222-8222-222222222222',
+      client_name: 'Acme Corp',
+      requester_name: 'Alice Client',
+      assigned_name: 'Priya Ops',
+      assigned_role: 'Procurement Manager',
+      assigned_on: '09/12/2026',
+      auto_assignment_status: 'assigned',
+      assignment_completed: true,
+      order_date: '09/12/2026',
+      status: 'Pending',
+      approval_status: 'Not Required',
+      subtotal: 1000,
+      total_gst: 180,
+      total_discount: 0,
+      total_amount: 1180,
+      procurement_order_items: [],
+    };
+
+    // Internal NIDO query (no clientId filter) retains server-assigned user & status
+    mockFrom.mockReturnValue({
+      select: vi.fn(() => ({
+        order: vi.fn().mockResolvedValue({ data: [sampleDbOrder], error: null }),
+      })),
+    });
+    const internalOrders = await loadOrdersFromSupabase();
+    expect(internalOrders[0].assigned).toBe('Priya Ops');
+    expect(internalOrders[0].assignedRole).toBe('Procurement Manager');
+    expect(internalOrders[0].autoAssignmentStatus).toBe('assigned');
+    expect(internalOrders[0].assignmentCompleted).toBe(true);
+
+    // Client Portal query (with clientId UUID) masks internal NIDO assignment fields
+    mockFrom.mockReturnValue({
+      select: vi.fn(() => ({
+        order: vi.fn(() => ({
+          eq: vi.fn().mockResolvedValue({ data: [sampleDbOrder], error: null }),
+        })),
+      })),
+    });
+    const clientOrders = await loadOrdersFromSupabase('22222222-2222-4222-8222-222222222222');
+    expect(clientOrders[0].status).toBe('Pending');
+    expect(clientOrders[0].assigned).toBe('Unassigned');
+    expect(clientOrders[0].assignedRole).toBe('');
+    expect(clientOrders[0].autoAssignmentStatus).toBeUndefined();
+    expect(clientOrders[0].assignmentCompleted).toBe(false);
+  });
+
+  it('enforces private bucket RLS, idempotent document upsert, and idempotent server auto-assignment in migration 68', () => {
+    const m68 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000068_po_pdf_storage_and_server_auto_assign.sql'),
+      'utf8',
+    );
+    expect(m68).toContain('purchase_order_documents_po_id_doc_key_uniq');
+    expect(m68).toContain('ON CONFLICT (purchase_order_id, doc_key) DO UPDATE');
+    expect(m68).toContain('app.is_nido_internal()');
+    expect(m68).toContain('_internal_auto_assign_procurement_order');
+    expect(m68).toContain("v_order.auto_assignment_status IN ('assigned', 'disabled')");
+    expect(m68).toContain("ON CONFLICT (event_id) DO NOTHING");
+    expect(m68).toContain("fallbackBehavior') = 'fallback_employee'");
+    expect(m68).toContain("auto_assignment_status = 'unassigned'");
+
+    const m69 = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/20261209000069_harden_auto_assign_and_po_docs.sql'),
+      'utf8',
+    );
+    expect(m69).toContain('SET search_path = pg_catalog, public');
+    expect(m69).toContain('pg_trigger_depth() = 0');
+    expect(m69).toContain('REVOKE ALL ON FUNCTION public._internal_auto_assign_procurement_order(uuid) FROM PUBLIC, anon, authenticated');
+    expect(m69).toContain('REVOKE ALL ON FUNCTION public.handle_new_procurement_order_defaults() FROM PUBLIC, anon, authenticated');
+    expect(m69).toContain('FOR UPDATE');
+    expect(m69).toContain('vendor_documents_storage_delete');
+  });
+
+  it('cleans up orphan storage objects when metadata RPC fails and blocks unauthenticated/invalid signed URL access', async () => {
+    mockUpload.mockResolvedValueOnce({ data: { path: 'po-pdfs/PO-2026-0102/doc-PO-2026-0102-pdf.pdf' }, error: null });
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'Metadata write failed' } });
+    mockRemove.mockResolvedValueOnce({ data: [], error: null });
+
+    await expect(
+      savePODocumentToSupabase({
+        poNumber: 'PO-2026-0102',
+        docKey: 'doc-PO-2026-0102-pdf',
+        name: 'PO-2026-0102.pdf',
+        ext: 'pdf',
+        docType: 'Purchase Order',
+        uploadedBy: 'System',
+        uploadedOn: '09 Dec 2026',
+        pdfDataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=',
+      }),
+    ).rejects.toThrow('Metadata write failed');
+
+    expect(mockRemove).toHaveBeenCalledWith(['po-pdfs/PO-2026-0102/doc-PO-2026-0102-pdf.pdf']);
+
+    await expect(
+      getPODocumentSignedUrl('public-bucket', 'po-pdfs/PO-2026-0102/doc-PO-2026-0102-pdf.pdf'),
+    ).rejects.toThrow(/Invalid private PO document storage location/i);
+
+    mockHasSession.mockReturnValue(false);
+    await expect(
+      getPODocumentSignedUrl('vendor-documents', 'po-pdfs/PO-2026-0102/doc-PO-2026-0102-pdf.pdf'),
+    ).rejects.toThrow(/Authentication required/i);
+  });
+});

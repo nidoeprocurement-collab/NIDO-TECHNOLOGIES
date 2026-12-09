@@ -36,6 +36,7 @@ import {
 } from "@/lib/returnsApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import { loadGoodsReceiptsFromSupabase, processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
+import { getPODocumentSignedUrl } from "@/lib/purchaseOrdersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { appendOrderNoteInSupabase } from "@/lib/ordersApi";
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
@@ -1840,10 +1841,15 @@ export default function VendorOrderDetailPage() {
       const it = currentItem;
       if (it && (
         it.status === "Shipped" ||
+        it.status === "Partially Delivered" ||
         it.status === "Delivered" ||
         (digital && hasDigitalLicenseBeenProvisioned(it.status, it.qty))
       )) return;
       setPendingItemCancel({ id, name: it?.name || "this item" });
+      return;
+    }
+    if (!digital && status === "Delivered") {
+      setGrnModalOpen(true);
       return;
     }
     if (status === "Shipped") {
@@ -1890,12 +1896,23 @@ export default function VendorOrderDetailPage() {
       const previousStatus = po.items[itemIndex]?.status || currentItem?.status || "Pending";
       const updatedLines = po.items.map((line, index) => index === itemIndex ? { ...line, status: savedStatus } : line);
       const derivedStatus = derivePOFulfillmentStatus({ ...po, items: updatedLines });
-      updatePO(poKey, {
-        items: updatedLines,
-        ...(po.status !== "Draft"
-          ? { status: derivedStatus as StoredPO["status"] }
-          : {}),
-      });
+      if (isSupabaseUuid(po.vendorId)) {
+        void updatePOAndPersist(poKey, {
+          items: updatedLines,
+          ...(po.status !== "Draft"
+            ? { status: derivedStatus as StoredPO["status"] }
+            : {}),
+        }).catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to update PO item status in Supabase.");
+        });
+      } else {
+        updatePO(poKey, {
+          items: updatedLines,
+          ...(po.status !== "Draft"
+            ? { status: derivedStatus as StoredPO["status"] }
+            : {}),
+        });
+      }
       setOrderStatus(derivedStatus);
       const text = `${currentItem?.name || "Item"} status changed from ${previousStatus} to ${savedStatus}.`;
       const activity = makePOActivity(text, "status-change", `activity_item_status_${poKey}_${id}_${savedStatus}_${Date.now()}`);
@@ -2154,19 +2171,6 @@ export default function VendorOrderDetailPage() {
       }
     }
     setOrderStatus(derivePOFulfillmentStatus({ ...po, items: updatedLines }));
-    if (subOrderId && po.orderId) {
-      try {
-        const itemStateKey = `nido_subitems_${po.orderId}`;
-        const saved = JSON.parse(localStorage.getItem(itemStateKey) || "{}");
-        saved[subOrderId] = { ...(saved[subOrderId] || {}), referenceNumber, serialNumber };
-        localStorage.setItem(itemStateKey, JSON.stringify(saved));
-        window.dispatchEvent(new CustomEvent("orderSubItemsUpdated", {
-          detail: { orderId: po.orderId, subOrderIds: [subOrderId] },
-        }));
-      } catch {
-        /* storage unavailable */
-      }
-    }
     const previousStatus = currentItem.status;
     const activity = makePOActivity(
       `${currentItem.name} status changed from ${previousStatus} to ${normalizedTracking ? "Shipped" : previousStatus}. Tracking details were ${normalizedTracking ? "recorded" : "cleared"}.`,
@@ -2228,6 +2232,24 @@ export default function VendorOrderDetailPage() {
       } catch {
         // Fall through to dataUrl download
       }
+    }
+    if (doc?.storageBucket && doc?.storagePath) {
+      void getPODocumentSignedUrl(doc.storageBucket, doc.storagePath)
+        .then((signedUrl) => {
+          const link = document.createElement("a");
+          link.href = signedUrl;
+          link.download = doc.name || "document";
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          recordDocumentActivity("downloaded", doc);
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Unable to download PO document.");
+        });
+      return;
     }
     if (doc?.dataUrl) {
       const link = document.createElement("a");
@@ -3018,7 +3040,7 @@ export default function VendorOrderDetailPage() {
                 <div style={{ minWidth: 0 }}>
                   {item.status === "Cancelled" ? (
                     <span style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>Cancelled</span>
-                  ) : item.status === "Shipped" || item.status === "Delivered" || isDraft ||
+                  ) : item.status === "Shipped" || item.status === "Partially Delivered" || item.status === "Delivered" || isDraft ||
                     (isDigitalDocumentProduct(item) && hasDigitalLicenseBeenProvisioned(item.status, item.qty)) ? (
                     <button
                       type="button"

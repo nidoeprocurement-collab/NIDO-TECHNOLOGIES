@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import type { DbDeliveryTrackingRow } from '@/lib/deliveryTrackingApi';
+import { loadPurchaseOrdersFromSupabase, type HydratedStoredPO } from '@/lib/purchaseOrdersApi';
 
 export interface DbItemStatusHistoryRow {
   id: string;
@@ -134,4 +135,25 @@ export async function confirmDispatchDeliveryInSupabase(params: {
     throw new Error(error.message || 'Unable to confirm dispatch delivery in Supabase.');
   }
   return data as DbDeliveryTrackingRow;
+}
+
+export async function reassignProcurementItemVendorInSupabase(params: {
+  orderId: string;
+  subOrderId: string;
+  newVendorId: string;
+  note?: string;
+}): Promise<HydratedStoredPO[]> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { error } = await supabase.rpc('reassign_procurement_item_vendor', {
+    p_order_id: params.orderId,
+    p_sub_order_id: params.subOrderId,
+    p_new_vendor_id: params.newVendorId,
+    p_note: params.note ?? null,
+  });
+  if (error) {
+    throw new Error(error.message || 'Unable to reassign vendor and create Draft PO.');
+  }
+  return loadPurchaseOrdersFromSupabase();
 }

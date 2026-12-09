@@ -270,9 +270,22 @@ export async function loadOrdersFromSupabase(clientId?: string): Promise<Hydrate
     throw new Error(error.message || 'Unable to load procurement orders from Supabase.');
   }
 
-  return (Array.isArray(data) ? (data as DbProcurementOrderRow[]) : []).map(
+  const mapped = (Array.isArray(data) ? (data as DbProcurementOrderRow[]) : []).map(
     mapDbOrderRowToMyOrder,
   );
+  if (clientId && isSupabaseUuid(clientId)) {
+    return mapped.map((ord) => ({
+      ...ord,
+      assigned: 'Unassigned',
+      assignedRole: '',
+      assignedInitial: 'U',
+      assignedOn: undefined,
+      assignmentNotes: undefined,
+      autoAssignmentStatus: undefined,
+      assignmentCompleted: false,
+    }));
+  }
+  return mapped;
 }
 
 export async function checkoutCartToOrderInSupabase(params: {
