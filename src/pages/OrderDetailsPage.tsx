@@ -5685,10 +5685,22 @@ export default function MyOrderPage() {
           const coveredSubIds = new Set(
             activeOrderPOs.flatMap((po) => (po.subOrderIds?.length ? po.subOrderIds : [po.subOrderId])),
           );
+          const cancelledSubIds = new Set(
+            loadedPOs
+              .filter((po) => po.orderId === orderId)
+              .flatMap((po) => {
+                if (String(po.status || "").toLowerCase() === "cancelled") {
+                  return po.subOrderIds?.length ? po.subOrderIds : [po.subOrderId];
+                }
+                return (po.items || [])
+                  .filter((li) => String(li.status || "").toLowerCase() === "cancelled" && li.subOrderId)
+                  .map((li) => li.subOrderId);
+              }),
+          );
           const hasUncoveredVendorItem = order.cartItems.some((item, idx) => {
             if (!item.selectedVendorId || !isSupabaseUuid(item.selectedVendorId)) return false;
             const subId = item.subOrderId || `SO-${orderId}-${String(idx + 1).padStart(3, "0")}`;
-            return !coveredSubIds.has(subId);
+            return !coveredSubIds.has(subId) && !cancelledSubIds.has(subId);
           });
           if (hasUncoveredVendorItem) {
             await createDraftPOsForOrderInSupabase(orderId, order.paymentTerms || "Net 30");
