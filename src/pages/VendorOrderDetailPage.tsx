@@ -1687,8 +1687,8 @@ export default function VendorOrderDetailPage() {
   };
 
   useEffect(() => {
-    if (isDelivered) setShowUploadDocument(false);
-  }, [isDelivered]);
+    if (isDelivered || isCancelled) setShowUploadDocument(false);
+  }, [isDelivered, isCancelled]);
 
   // Hydrate the exact PO from Supabase when opening the detail page so direct
   // navigation and reloads never render stale or static mock data.
@@ -2190,7 +2190,7 @@ export default function VendorOrderDetailPage() {
     recordPOActivity(activity);
   };
   const handleUploadDocument = (doc: any) => {
-    if (isDraft || isDelivered || isAssignmentPending) return;
+    if (isDraft || isDelivered || isCancelled || isAssignmentPending) return;
     const nextDocuments = [...documents, doc];
     if (getPOByNumber(poKey)) updatePO(poKey, { documents: nextDocuments });
     setDocuments(nextDocuments);
@@ -2267,7 +2267,7 @@ export default function VendorOrderDetailPage() {
     }
   };
   const handleDeleteDoc = (id: string) => {
-    if (isDraft || isDelivered || isAssignmentPending) return;
+    if (isDraft || isDelivered || isCancelled || isAssignmentPending) return;
     const deletedDoc = documents.find(doc => doc.id === id);
     const nextDocuments = documents.filter(doc => doc.id !== id);
     if (getPOByNumber(poKey)) updatePO(poKey, { documents: nextDocuments });
@@ -2275,13 +2275,13 @@ export default function VendorOrderDetailPage() {
     if (deletedDoc) recordDocumentActivity("deleted", deletedDoc);
   };
   const handleDeleteNote = (id: string) => {
-    if (isDraft || isDelivered || isAssignmentPending) return;
+    if (isDraft || isDelivered || isCancelled || isAssignmentPending) return;
     const nextNotes = notes.filter(n => n.id !== id);
     deletePONote(poKey, id);
     setNotes(nextNotes);
   };
   const handleAddNote = () => {
-    if (isDraft || isDelivered || isAssignmentPending || !noteText.trim()) return;
+    if (isDraft || isDelivered || isCancelled || isAssignmentPending || !noteText.trim()) return;
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const actor = getActivityActor("System Owner");
@@ -3137,15 +3137,15 @@ export default function VendorOrderDetailPage() {
             </div>
           </div>
 
-          {isCancelled ? (
+          {isCancelled && (
             <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 10, padding: "28px 24px", textAlign: "center", color: "#6b7280", marginBottom: 16 }}>
               <div style={{ fontSize: 26, marginBottom: 8 }}>🔒</div>
               <div style={{ fontSize: 14, fontWeight: 700, color: "#991b1b" }}>Purchase Order is Cancelled</div>
               <div style={{ fontSize: 12.5, marginTop: 4 }}>This purchase order and its linked order are inactive and can no longer be edited or updated.</div>
             </div>
-          ) : (
-            <>
-              {isDelivered && (
+          )}
+          <>
+              {isDelivered && !isCancelled && (
                 <div style={{ background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "flex-start", gap: 10, color: "#6b7280", marginBottom: 16 }}>
                   <div style={{ fontSize: 17, lineHeight: 1.2 }}>🔒</div>
                   <div>
@@ -3167,7 +3167,7 @@ export default function VendorOrderDetailPage() {
                     <span style={{ fontSize: 12, color: "#6b7280", transition: "transform 0.15s", display: "inline-block", transform: docsDropdownOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▶</span>
                     <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Documents ({documents.length})</div>
                   </div>
-                  {!isDelivered && !isDraft && (
+                  {!isDelivered && !isDraft && !isCancelled && (
                     <button onClick={(e) => { e.stopPropagation(); setDocsDropdownOpen(true); setShowUploadDocument(true); }} style={{ padding: "7px 16px", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", color: "#374151", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>+ Upload Document</button>
                   )}
                 </div>
@@ -3194,7 +3194,7 @@ export default function VendorOrderDetailPage() {
                             <div style={{ fontSize: 12.5, color: "#6b7280" }}>{doc.uploadedOn}</div>
                             <DocActionsMenu
                               onDownload={() => handleDownloadDocument(doc)}
-                              onDelete={isDelivered || isDraft ? undefined : () => handleDeleteDoc(doc.id)}
+                              onDelete={isDelivered || isDraft || isCancelled ? undefined : () => handleDeleteDoc(doc.id)}
                             />
                           </div>
                         ))}
@@ -3222,7 +3222,11 @@ export default function VendorOrderDetailPage() {
                 {notesDropdownOpen && (
                   <div style={{ padding: "20px 24px 28px" }}>
                     {/* Inline Add Note composer */}
-                    {!isDelivered && !isDraft && (
+                    {isCancelled ? (
+                      <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
+                        🔒 Notes are read-only because this purchase order is cancelled. Existing conversation history is preserved for viewing.
+                      </div>
+                    ) : !isDelivered && !isDraft ? (
                       <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 18 }}>
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
                           <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
@@ -3263,7 +3267,7 @@ export default function VendorOrderDetailPage() {
                           </div>
                         </div>
                       </div>
-                    )}
+                    ) : null}
                     {/* Note list */}
                     {notes.map((note, i) => (
                       <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
@@ -3288,7 +3292,6 @@ export default function VendorOrderDetailPage() {
               </div>
 
             </>
-          )}
         </div>
 
       </div>
@@ -3562,7 +3565,7 @@ export default function VendorOrderDetailPage() {
           onClose={() => setUpdateTrackingItem(null)}
         />
       )}
-      {showUploadDocument && !isDelivered && (
+      {showUploadDocument && !isDelivered && !isCancelled && (
         <UploadDocumentModal
           onSave={handleUploadDocument}
           onClose={() => setShowUploadDocument(false)}
