@@ -38,6 +38,7 @@ import {
   completeReturnPickupInSupabase,
   loadReturnRequestsFromSupabase,
   requestItemReturnInSupabase,
+  reviewReturnRequestInSupabase,
   scheduleReturnPickupInSupabase,
 } from "@/lib/returnsApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
@@ -127,6 +128,8 @@ const ALL_STATUS_MAP = {
   Shipped: { bg: "#eff6ff", color: "#1e40af", border: "#bfdbfe" },
   Delivered: { bg: "#f0fdf4", color: "#166534", border: "#bbf7d0" },
   "Return Request Raised": { bg: "#f5f3ff", color: "#6d28d9", border: "#ddd6fe" },
+  "Return Request Accepted": { bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" },
+  "Return Approved": { bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" },
   "Pickup Scheduled": { bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe" },
   "Pickup Done": { bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" },
   "Partially Shipped": { bg: "#eff6ff", color: "#1e40af", border: "#bfdbfe" },
@@ -3267,6 +3270,8 @@ const STATUS_STYLE: any = {
   Shipped: { color: "#1e40af" },
   Delivered: { color: "#166534" },
   "Return Request Raised": { color: "#6d28d9" },
+  "Return Request Accepted": { color: "#047857" },
+  "Return Approved": { color: "#047857" },
   "Pickup Scheduled": { color: "#1d4ed8" },
   "Pickup Done": { color: "#047857" },
   Provisioning: { color: "#1d4ed8" },
@@ -3275,8 +3280,8 @@ const STATUS_STYLE: any = {
   Activated: { color: "#166534" },
   Completed: { color: "#166534" },
 };
-const ITEM_STATUS_SEQUENCE = ["Pending", "Confirmed", "Processing", "Pending Shipping", "Partially Shipped", "Shipped", "Partially Delivered", "Delivered", "Return Request Raised", "Pickup Scheduled", "Pickup Done"];
-const RETURN_WORKFLOW_STATUSES = ["Return Request Raised", "Pickup Scheduled", "Pickup Done"];
+const ITEM_STATUS_SEQUENCE = ["Pending", "Confirmed", "Processing", "Pending Shipping", "Partially Shipped", "Shipped", "Partially Delivered", "Delivered", "Return Request Raised", "Return Request Accepted", "Pickup Scheduled", "Pickup Done"];
+const RETURN_WORKFLOW_STATUSES = ["Return Request Raised", "Return Request Accepted", "Return Approved", "Pickup Scheduled", "Pickup Done"];
 
 function ThreeDotMenu({
   sub,
@@ -3287,6 +3292,7 @@ function ThreeDotMenu({
   cancelEnabled,
   cancelLockReason,
   onRaiseReturn,
+  onAcceptReturn,
   canRaiseReturn,
   returnAllowed,
   returnLockReason,
@@ -3306,6 +3312,7 @@ function ThreeDotMenu({
   cancelEnabled: boolean;
   cancelLockReason?: string;
   onRaiseReturn: () => void;
+  onAcceptReturn?: () => void;
   canRaiseReturn: boolean;
   returnAllowed: boolean;
   returnLockReason?: string;
@@ -3360,19 +3367,21 @@ function ThreeDotMenu({
   const statuses = isDigitalItem
     ? digitalStatuses
     : sub.itemStatus === "Return Request Raised"
-      ? ["Pickup Scheduled"]
-      : sub.itemStatus === "Pickup Scheduled"
-        ? ["Pickup Done"]
-        : sub.itemStatus === "Pickup Done"
-          ? []
-          : [
-              "Pending",
-              "Processing",
-              "Pending Shipping",
-              "Shipped",
-              ...(sub.itemStatus === "Shipped" ? ["Delivered"] : []),
-              ...(sub.itemStatus === "Delivered" && canRaiseReturn && returnAllowed ? ["Return Request Raised"] : []),
-            ];
+      ? ["Return Request Accepted"]
+      : sub.itemStatus === "Return Request Accepted" || sub.itemStatus === "Return Approved"
+        ? ["Pickup Scheduled"]
+        : sub.itemStatus === "Pickup Scheduled"
+          ? ["Pickup Done"]
+          : sub.itemStatus === "Pickup Done"
+            ? []
+            : [
+                "Pending",
+                "Processing",
+                "Pending Shipping",
+                "Shipped",
+                ...(sub.itemStatus === "Shipped" ? ["Delivered"] : []),
+                ...(sub.itemStatus === "Delivered" && canRaiseReturn && returnAllowed ? ["Return Request Raised"] : []),
+              ];
   const getStatusLockReason = (status: string): string | null => {
     if (status === sub.itemStatus) return "This item is already at this status.";
     if (statusLockReason) return statusLockReason;
@@ -3469,6 +3478,8 @@ function ThreeDotMenu({
                       onRequestDelivered();
                     } else if (s === "Return Request Raised" && onRaiseReturn) {
                       onRaiseReturn();
+                    } else if (s === "Return Request Accepted" && onAcceptReturn) {
+                      onAcceptReturn();
                     } else if (s === "Pickup Scheduled" && onRequestPickupScheduled) {
                       onRequestPickupScheduled();
                     } else if (s === "Pickup Done" && onRequestPickupDone) {
@@ -3513,8 +3524,8 @@ function ThreeDotMenu({
                 title={resolvedReturnLockReason}
                 style={{ ...menuItemSt, color: canClickReturn ? "#7c3aed" : "#d1d5db", cursor: canClickReturn ? "pointer" : "not-allowed" }}
                 onClick={() => { if (canClickReturn) { onRaiseReturn(); setOpen(false); } }}>
-                <span>↩</span> {sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Return Request Raised" : "Raise Return Request"}
-                {!canClickReturn && <span style={{ marginLeft: "auto", fontSize: 10, color: "#d1d5db", background: "#f9fafb", padding: "2px 5px", borderRadius: 4 }}>{statusLockReason || returnLockReason || sub.itemStatus !== "Delivered" || sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Locked" : "Expired"}</span>}
+                <span>↩</span> {sub.itemStatus === "Return Request Accepted" || sub.itemStatus === "Return Approved" ? "Return Request Accepted" : sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Return Request Raised" : "Raise Return Request"}
+                {!canClickReturn && <span style={{ marginLeft: "auto", fontSize: 10, color: "#d1d5db", background: "#f9fafb", padding: "2px 5px", borderRadius: 4 }}>{statusLockReason || returnLockReason || sub.itemStatus !== "Delivered" || RETURN_WORKFLOW_STATUSES.includes(sub.itemStatus) ? "Locked" : "Expired"}</span>}
               </button>
             );
           })()}
@@ -4394,7 +4405,11 @@ export default function MyOrderPage() {
   const updateStatus = (subId: string, status: string, metadata: Record<string, any> = {}) => {
     if (isOrderInactive) return;
     const target = subOrders.find(s => s.id === subId);
-    if (!target || target.itemStatus === "Cancelled" || isSubOrderLockedUntilPOConfirmed(target)) return;
+    if (
+      !target ||
+      target.itemStatus === "Cancelled" ||
+      (!(isClientPortalUser && status === "Return Request Raised") && isSubOrderLockedUntilPOConfirmed(target))
+    ) return;
     if (
       status === "Shipped" &&
       hasOrderProcurementFlow &&
@@ -4443,8 +4458,8 @@ export default function MyOrderPage() {
       toast.error("Generate and attach the Proforma Invoice in the Documents tab before marking this item as Delivered.");
       return;
     }
-    const returnStatuses = ["Return Request Raised", "Pickup Scheduled", "Pickup Done"];
-    const currentReturnIndex = returnStatuses.indexOf(target.itemStatus);
+    const returnStatuses = ["Return Request Raised", "Return Request Accepted", "Pickup Scheduled", "Pickup Done"];
+    const currentReturnIndex = target.itemStatus === "Return Approved" ? 1 : returnStatuses.indexOf(target.itemStatus);
     const nextReturnIndex = returnStatuses.indexOf(status);
     const validReturnTransition =
       (target.itemStatus === "Delivered" && status === "Return Request Raised")
@@ -4490,7 +4505,7 @@ export default function MyOrderPage() {
     if (
       orderSupabaseId &&
       isSupabaseUuid(orderSupabaseId) &&
-      !["Return Request Raised", "Pickup Scheduled", "Pickup Done"].includes(savedStatus)
+      !["Return Request Raised", "Return Request Accepted", "Return Approved", "Pickup Scheduled", "Pickup Done"].includes(savedStatus)
     ) {
       void updateProcurementOrderItemStatusInSupabase({
         orderId: orderSupabaseId,
@@ -4673,7 +4688,7 @@ export default function MyOrderPage() {
 
   const handleRaiseReturn = (subId: string, reason: string, details: string) => {
     const target = subOrders.find(s => s.id === subId);
-    if (!target || isSubOrderLockedUntilPOConfirmed(target) || !isPhysicalProduct(target) || !isReturnAllowed(target)) return;
+    if (!target || (!isClientPortalUser && isSubOrderLockedUntilPOConfirmed(target)) || !isPhysicalProduct(target) || !isReturnAllowed(target)) return;
     updateStatus(subId, "Return Request Raised", {
       returnRequestedAt: new Date().toISOString(),
       returnReason: reason,
@@ -4688,10 +4703,48 @@ export default function MyOrderPage() {
         items: [{ sub_order_id: subId, requested_qty: Math.max(1, Number(target.qty || 1)), reason, condition_notes: details }],
         reason,
         notes: details,
-      }).catch((err) => {
-        toast.error(err instanceof Error ? err.message : "Failed to persist return request in Supabase.");
-      });
+      })
+        .then(() => {
+          toast.success("Return request submitted to NIDO.");
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : "Failed to persist return request in Supabase.");
+        });
     }
+  };
+
+  const handleAcceptReturn = async (subId: string) => {
+    if (isClientPortalUser || isOrderInactive) return;
+    const target = subOrders.find(s => s.id === subId);
+    if (!target || target.itemStatus !== "Return Request Raised") return;
+    if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
+      try {
+        const requests = await loadReturnRequestsFromSupabase(orderSupabaseId);
+        const matching = requests.find(r =>
+          r.status === "Requested" &&
+          (r.return_request_items || []).some(it => it.sub_order_id === subId),
+        );
+        if (!matching) {
+          toast.error("No pending return request found for this item.");
+          return;
+        }
+        await reviewReturnRequestInSupabase({
+          returnRequestId: matching.id,
+          decision: "Approved",
+          reviewNotes: `Accepted by ${user?.name || user?.email || "NIDO Staff"}`,
+        });
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to accept return request.");
+        return;
+      }
+    }
+    updateStatus(subId, "Return Request Accepted", {
+      returnAcceptedAt: new Date().toISOString(),
+    });
+    queueDocumentsAuditNote(
+      `Return Request Accepted\nItem: ${target.itemName}`,
+    );
+    toast.success("Return request accepted.");
   };
 
   const handlePickupScheduled = (subId: string, details: { pickupPersonName: string; pickupContactNumber: string; pickupDate: string; pickupTimeWindow: string }) => {
@@ -6768,7 +6821,16 @@ export default function MyOrderPage() {
                           >
                             <StatusPill status={sub.itemStatus} compact />
                           </button>
-                        ) : <StatusPill status={sub.itemStatus} compact />}
+                        ) : isClientPortalUser && sub.itemStatus === "Return Request Raised" ? (
+                          <>
+                            <StatusPill status="Delivered" compact />
+                            <div style={{ fontSize: 11, fontWeight: 600, color: "#6d28d9", marginTop: 4 }}>
+                              Return Request Raised
+                            </div>
+                          </>
+                        ) : (
+                          <StatusPill status={sub.itemStatus === "Return Approved" ? "Return Request Accepted" : sub.itemStatus} compact />
+                        )}
                         <div style={{ fontSize: 10.5, color: "#9ca3af", marginTop: 4 }}>Updated on {sub.updatedOn}</div>
                         {subIsDigital && (() => {
                           const vp = (sub as any).provisioningDetails;
@@ -7003,12 +7065,36 @@ export default function MyOrderPage() {
                               </button>
                             );
                           })()}
+                          {!isClientPortalUser && sub.itemStatus === "Return Request Raised" && !isOrderInactive && !itemCancelled && (
+                            <button
+                              type="button"
+                              onClick={() => void handleAcceptReturn(sub.id)}
+                              style={{
+                                maxWidth: "100%",
+                                padding: "6px 8px",
+                                border: "1px solid #a7f3d0",
+                                borderRadius: 6,
+                                background: "#ecfdf5",
+                                color: "#047857",
+                                cursor: "pointer",
+                                fontWeight: 700,
+                                fontSize: 11,
+                                fontFamily: "inherit",
+                                whiteSpace: "normal",
+                                overflowWrap: "anywhere",
+                                textAlign: "right",
+                              }}
+                            >
+                              Accept Return Request
+                            </button>
+                          )}
                           <ThreeDotMenu
                             sub={sub}
                             onUpdateStatus={s => updateStatus(sub.id, s)}
                             onRequestShipped={() => requestShipped(sub.id)}
                             onRequestDelivered={() => setPendingItemDelivered(sub.id)}
                             onCancel={() => setCancelTarget(sub.id)}
+                            onAcceptReturn={() => void handleAcceptReturn(sub.id)}
                              canRaiseReturn={isPhysicalProduct(sub)}
                             cancelEnabled={!isOrderInactive && !itemCancelled && !hasShipmentStarted && !digitalCancellationLocked && !["Shipped", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)}
                             onRaiseReturn={() => setReturnTarget(sub.id)}
