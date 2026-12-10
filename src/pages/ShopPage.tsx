@@ -991,7 +991,9 @@ function ConfiguredServiceProductCard({
       if (product.productCode) {
         const rawComparisons = product.vendorOptions
           ? buildVendorComparisonsFromShopOptions(product.vendorOptions, product.category)
-          : computeVendorComparisons(product.productCode, product.category);
+          : isClientPortalUser
+            ? []
+            : computeVendorComparisons(product.productCode, product.category);
         setVendorComps(
           filterVendorComparisonsByPreferred(
             rawComparisons,
@@ -2156,8 +2158,8 @@ export default function ShopPage() {
                     hasEligibleVendor: opts.length > 0,
                     vendorOptions: opts,
                   });
-                } catch {
-                  // Keep cached vendor match if RPC unavailable
+                } catch (err) {
+                  console.error("[ShopPage] Failed to load shop vendor options:", err);
                 }
               }),
             );
