@@ -259,6 +259,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [impersonationSession, setImpersonationSession] =
     useState<ImpersonationSession | null>(null);
   const serverImpersonationIdRef = useRef<string | null>(null);
+  const authenticatedProfileRef = useRef<User | null>(null);
+  const authContextSerializedRef = useRef<string | null>(null);
 
   const requestCounterRef = useRef(0);
   const explicitSignInCounterRef = useRef(0);
@@ -268,6 +270,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearAuthState = useCallback((denied = false, reason: string | null = null) => {
     clearLegacyUserStorage();
     if (getImpersonationSession()) clearImpersonationSession();
+    authenticatedProfileRef.current = null;
+    authContextSerializedRef.current = null;
     setAuthenticatedProfile(null);
     setAuthContext(null);
     setImpersonationSession(null);
@@ -275,8 +279,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessDeniedReason(reason);
   }, []);
 
-  const fetchAuthoritativeAuthContext = useCallback(async (): Promise<AuthContextResult> => {
+  const fetchAuthoritativeAuthContext = useCallback(async (options?: { background?: boolean }): Promise<AuthContextResult> => {
     const requestId = ++requestCounterRef.current;
+    const isBackgroundWithActiveSession = Boolean(options?.background && authenticatedProfileRef.current);
     const run = async (): Promise<AuthContextResult> => {
       try {
         const { data, error } = await supabase.rpc('get_my_auth_context');
@@ -289,6 +294,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         if (error) {
+          if (isBackgroundWithActiveSession) {
+            return {
+              authenticated: true,
+              user: authenticatedProfileRef.current!,
+              context: authContext ?? undefined,
+            };
+          }
           clearAuthState(true, 'auth_context_error');
           return { authenticated: false, reason: 'auth_context_error' };
         }
@@ -312,8 +324,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         setLegacyAuthScope(mappedUser.id);
-        setAuthContext(payload);
-        setAuthenticatedProfile(mappedUser);
+        const serializedPayload = JSON.stringify(payload);
+        if (authContextSerializedRef.current !== serializedPayload || !authenticatedProfileRef.current) {
+          authContextSerializedRef.current = serializedPayload;
+          authenticatedProfileRef.current = mappedUser;
+          setAuthContext(payload);
+          setAuthenticatedProfile(mappedUser);
+        }
         setAccessDenied(false);
         setAccessDeniedReason(null);
         void hydrateStage6bModulesForUser(mappedUser.id);
@@ -329,6 +346,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return await inFlightContextPromiseRef.current;
           }
           return { authenticated: false, reason: 'superseded', superseded: true };
+        }
+        if (isBackgroundWithActiveSession) {
+          return {
+            authenticated: true,
+            user: authenticatedProfileRef.current!,
+            context: authContext ?? undefined,
+          };
         }
         clearAuthState(true, 'auth_context_error');
         return { authenticated: false, reason: 'auth_context_error' };
@@ -413,7 +437,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         event === 'PASSWORD_RECOVERY'
       ) {
         scheduleAsync(async () => {
-          await fetchAuthoritativeAuthContext();
+          await fetchAuthoritativeAuthContext({
+            background: event === 'TOKEN_REFRESHED' || Boolean(authenticatedProfileRef.current),
+          });
           if (mounted) setIsLoading(false);
         });
       }
@@ -442,7 +468,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       if (now - lastRefreshAt < 15000) return;
       lastRefreshAt = now;
-      void fetchAuthoritativeAuthContext();
+      void fetchAuthoritativeAuthContext({ background: true });
     };
 
     window.addEventListener('nidoRolePermissionsUpdated', handlePermissionUpdate);

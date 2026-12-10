@@ -811,10 +811,10 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
   };
 
   const renderTab = () => {
-    if (activeTab === "Roles") return <RolesPage key={`${clientId}-${refreshKey}-roles`} />;
-    if (activeTab === "Users") return <UsersPage key={`${clientId}-${refreshKey}-users`} clientId={clientId} clientName={client.name} />;
-    if (activeTab === "Orders") return <OrdersPage key={`${clientId}-${refreshKey}-orders`} clientId={clientId} clientName={client.name} dateRange={selectedDateRange} />;
-    if (activeTab === "Services") return <ServicesPage key={`${clientId}-${refreshKey}-services`} clientId={clientId} dateRange={selectedDateRange} />;
+    if (activeTab === "Roles") return <RolesPage key={`${clientId}-roles`} />;
+    if (activeTab === "Users") return <UsersPage key={`${clientId}-users`} clientId={clientId} clientName={client.name} />;
+    if (activeTab === "Orders") return <OrdersPage key={`${clientId}-orders`} clientId={clientId} clientName={client.name} dateRange={selectedDateRange} />;
+    if (activeTab === "Services") return <ServicesPage key={`${clientId}-services`} clientId={clientId} dateRange={selectedDateRange} />;
     if (activeTab === "Contracts") {
       return (
         <ContractsPage
@@ -827,14 +827,14 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
     // remounting the catalog here would save on mount, emit again, and create
     // an update loop that prevents the row action menu from responding.
     if (activeTab === "Catalog") return <CatalogPage key={`${clientId}-catalog`} clientId={clientId} />;
-    if (activeTab === "Activity") return <ActivityPage key={`${clientId}-${refreshKey}-activity`} clientId={clientId} />;
+    if (activeTab === "Activity") return <ActivityPage key={`${clientId}-activity`} clientId={clientId} />;
     // Configuration owns nested tabs and editable form state. Do not key it by
     // refreshKey: saving a pricing field can refresh the client catalog, which
     // updates refreshKey and would otherwise remount Configuration back on
     // its default General tab.
     if (activeTab === "Configuration") return <ConfigurationPage clientId={clientId} />;
-    if (activeTab === "Documents") return <DocumentsPage key={`${clientId}-${refreshKey}-documents`} clientId={clientId} />;
-    if (activeTab === "Inventory") return <ClientInventoryPage key={`${clientId}-${refreshKey}-inventory`} client={client} />;
+    if (activeTab === "Documents") return <DocumentsPage key={`${clientId}-documents`} clientId={clientId} />;
+    if (activeTab === "Inventory") return <ClientInventoryPage key={`${clientId}-inventory`} client={client} />;
     return null;
   };
 

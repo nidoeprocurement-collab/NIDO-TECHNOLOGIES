@@ -285,10 +285,9 @@ function AddUserModal({ clientId, clientName, availableRoles, onClose, onCreate 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-white">
       <div
         className="bg-white w-full h-full flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         {notification && (
           <div className="fixed top-5 right-5 z-[60] max-w-md rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 shadow-lg" role="alert">
