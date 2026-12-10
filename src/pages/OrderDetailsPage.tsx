@@ -3285,15 +3285,37 @@ function ThreeDotMenu({
   onRequestDelivered,
   onCancel,
   cancelEnabled,
+  cancelLockReason,
   onRaiseReturn,
   canRaiseReturn,
   returnAllowed,
+  returnLockReason,
   onRequestPickupScheduled,
   onRequestPickupDone,
   statusUpdatesEnabled,
   statusLockReason,
   shippedLockReason,
   deliveredLockReason,
+  hideStatusUpdate = false,
+}: {
+  sub: any;
+  onUpdateStatus: (status: string) => void;
+  onRequestShipped?: () => void;
+  onRequestDelivered?: () => void;
+  onCancel: () => void;
+  cancelEnabled: boolean;
+  cancelLockReason?: string;
+  onRaiseReturn: () => void;
+  canRaiseReturn: boolean;
+  returnAllowed: boolean;
+  returnLockReason?: string;
+  onRequestPickupScheduled?: () => void;
+  onRequestPickupDone?: () => void;
+  statusUpdatesEnabled: boolean;
+  statusLockReason?: string;
+  shippedLockReason?: string;
+  deliveredLockReason?: string;
+  hideStatusUpdate?: boolean;
 }) {
   const [open, setOpen] = useState(false), [statusSub, setStatusSub] = useState(false);
   const [statusWarning, setStatusWarning] = useState<{ status: string; reason: string } | null>(null);
@@ -3398,11 +3420,13 @@ function ThreeDotMenu({
       <button ref={buttonRef} onClick={toggleMenu} style={{ background: "none", border: "none", cursor: "pointer", color: "#6b7280", fontSize: 20, padding: "2px 6px", borderRadius: 6, lineHeight: 1 }}>⋮</button>
       {open && menuPosition && createPortal(
         <div ref={menuRef} style={{ position: "fixed", top: menuPosition.top, left: menuPosition.left, background: "#fff", border: "1px solid #e5e7eb", borderRadius: 9, boxShadow: "0 8px 28px rgba(0,0,0,0.18)", zIndex: 1000, minWidth: 220, maxHeight: "calc(100vh - 16px)", overflow: "visible" }}>
-          <div
-            style={{ position: "relative" }}
-            onMouseEnter={() => setStatusSub(true)}
-            onMouseLeave={() => setStatusSub(false)}
-          >
+          {!hideStatusUpdate && (
+            <>
+              <div
+                style={{ position: "relative" }}
+                onMouseEnter={() => setStatusSub(true)}
+                onMouseLeave={() => setStatusSub(false)}
+              >
             <button
               aria-disabled={!canAdvanceStatus}
               title={statusLockReason || (!statusUpdatesEnabled
@@ -3465,9 +3489,11 @@ function ThreeDotMenu({
             )}
           </div>
           <div style={{ height: 1, background: "#f3f4f6", margin: "2px 0" }} />
+            </>
+          )}
           <button
             disabled={!cancelEnabled}
-            title={!cancelEnabled ? statusLockReason || "Cancellation is unavailable after shipment begins or the item is locked." : undefined}
+            title={!cancelEnabled ? (cancelLockReason || statusLockReason || "Cancellation is unavailable after shipment begins or the item is locked.") : undefined}
             style={{
               ...menuItemSt,
               color: cancelEnabled ? "#dc2626" : "#d1d5db",
@@ -3478,15 +3504,20 @@ function ThreeDotMenu({
             <span>✕</span> Cancel Item
             {!cancelEnabled && <span style={{ marginLeft: "auto", fontSize: 10 }}>Locked</span>}
           </button>
-          {canRaiseReturn && (
-            <button
-              title={statusLockReason || (!returnAllowed ? "The return window has expired." : undefined)}
-              style={{ ...menuItemSt, color: returnAllowed && !statusLockReason ? "#7c3aed" : "#d1d5db", cursor: returnAllowed && !statusLockReason ? "pointer" : "not-allowed" }}
-              onClick={() => { if (returnAllowed && !statusLockReason) { onRaiseReturn(); setOpen(false); } }}>
-              <span>↩</span> {sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Return Request Raised" : "Raise Return Request"}
-              {(statusLockReason || !returnAllowed) && <span style={{ marginLeft: "auto", fontSize: 10, color: "#d1d5db", background: "#f9fafb", padding: "2px 5px", borderRadius: 4 }}>{statusLockReason || sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Locked" : "Expired"}</span>}
-            </button>
-          )}
+          {canRaiseReturn && (() => {
+            const resolvedReturnLockReason = returnLockReason || statusLockReason || (!returnAllowed ? (sub.itemStatus === "Delivered" ? "The 72-hour return window has expired." : "Return requests are available only after delivery.") : undefined);
+            const canClickReturn = Boolean(returnAllowed && !statusLockReason && !returnLockReason);
+            return (
+              <button
+                disabled={!canClickReturn}
+                title={resolvedReturnLockReason}
+                style={{ ...menuItemSt, color: canClickReturn ? "#7c3aed" : "#d1d5db", cursor: canClickReturn ? "pointer" : "not-allowed" }}
+                onClick={() => { if (canClickReturn) { onRaiseReturn(); setOpen(false); } }}>
+                <span>↩</span> {sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Return Request Raised" : "Raise Return Request"}
+                {!canClickReturn && <span style={{ marginLeft: "auto", fontSize: 10, color: "#d1d5db", background: "#f9fafb", padding: "2px 5px", borderRadius: 4 }}>{statusLockReason || returnLockReason || sub.itemStatus !== "Delivered" || sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled" || sub.itemStatus === "Pickup Done" ? "Locked" : "Expired"}</span>}
+              </button>
+            );
+          })()}
         </div>,
         document.body,
       )}
@@ -4298,7 +4329,7 @@ export default function MyOrderPage() {
     : !isAssignmentPending && canCancelOrderByPO && !hasCancellationCutoffItem;
   const cancelOrderUnavailableReason = isClientPortalUser
     ? !isWithinClientCancelWindow
-      ? "Order cancellation is only available within 24 hours of placing the order."
+      ? "Order cancellation is only available within 2 hours of placing the order."
       : hasCancellationCutoffItem
         ? "This order cannot be cancelled after an item has shipped or a digital license has been provisioned."
         : hasConfirmedOrderPO
@@ -6218,7 +6249,7 @@ export default function MyOrderPage() {
               </div>
             </div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", justifyContent: "flex-start", gap: 8, flexShrink: 0 }}>
-            {/* Cancel Order is available before PO creation and after all POs are cancelled (and for clients on physical orders within 24 hours). */}
+            {/* Cancel Order is available before PO creation and after all POs are cancelled (and for clients on physical orders within 2 hours). */}
             {(!isClientPortalUser || hasPhysicalItems || isOrderCancelled) && (
               isOrderCancelled ? (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
@@ -6910,36 +6941,34 @@ export default function MyOrderPage() {
                        {isOrderInactive || itemCancelled ? (
                         <span style={{ fontSize: 12, color: "#d1d5db", minWidth: 0 }}>—</span>
                        ) : isClientPortalUser ? (
-                        <div style={{ minWidth: 0 }}>
-                            {isSubOrderLockedUntilPOConfirmed(sub) ? (
-                              <span title={getItemStatusLockReason(sub)} style={{ fontSize: 11.5, color: "#9ca3af", lineHeight: 1.4 }}>
-                                Locked until PO confirmation
-                              </span>
-                            ) : returnOk ? (
-                             <button
-                               onClick={() => setReturnTarget(sub.id)}
-                               style={{ maxWidth: "100%", padding: "5px 6px", border: "1px solid #c4b5fd", borderRadius: 6, background: "#faf5ff", color: "#6d28d9", cursor: "pointer", fontWeight: 600, fontSize: 10.5, lineHeight: 1.25, fontFamily: "inherit", whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "center" }}
-                             >
-                               Raise Return Request
-                             </button>
-                             ) : sub.itemStatus !== "Cancelled" && sub.itemStatus !== "Shipped" && sub.itemStatus !== "Delivered" && !digitalCancellationLocked && !RETURN_WORKFLOW_STATUSES.includes(sub.itemStatus) && !hasShipmentStarted && !hasConfirmedPO ? (
-                            <button
-                                disabled={isOrderInactive}
-                                title={isOrderInactive ? "This order is inactive." : undefined}
-                              onClick={() => setCancelTarget(sub.id)}
-                                style={{ maxWidth: "100%", padding: "5px 6px", border: "1px solid #fca5a5", borderRadius: 6, background: "#fff", color: "#dc2626", cursor: isOrderInactive ? "not-allowed" : "pointer", fontWeight: 600, fontSize: 10.5, lineHeight: 1.25, fontFamily: "inherit", whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "center" }}
-                            >
-                                Cancel Item
-                            </button>
-                           ) : sub.itemStatus === "Delivered" ? (
-                             <span style={{ fontSize: 11.5, color: "#9ca3af", lineHeight: 1.4 }}>Return window expired</span>
-                            ) : digitalCancellationLocked ? (
-                              <span style={{ fontSize: 11.5, color: "#9ca3af", lineHeight: 1.4 }}>Cancellation unavailable after a license is provisioned</span>
-                            ) : hasShipmentStarted ? (
-                               <span style={{ fontSize: 11.5, color: "#9ca3af", lineHeight: 1.4 }}>{subIsDigital ? "Cancellation unavailable after a license is provisioned" : "Cancellation unavailable after shipment"}</span>
-                          ) : (
-                            <span style={{ fontSize: 12, color: "#d1d5db" }}>—</span>
-                          )}
+                        <div style={{ minWidth: 0, display: "flex", justifyContent: "flex-end" }}>
+                          <ThreeDotMenu
+                            sub={sub}
+                            hideStatusUpdate
+                            onUpdateStatus={s => updateStatus(sub.id, s)}
+                            onCancel={() => setCancelTarget(sub.id)}
+                            canRaiseReturn={isPhysicalProduct(sub)}
+                            cancelEnabled={
+                              !isOrderInactive &&
+                              !itemCancelled &&
+                              isWithinClientCancelWindow &&
+                              !hasShipmentStarted &&
+                              !digitalCancellationLocked &&
+                              !["Partially Shipped", "Shipped", "Partially Delivered", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)
+                            }
+                            cancelLockReason={
+                              !isWithinClientCancelWindow
+                                ? "Cancellation is only available within 2 hours of placing the order."
+                                : digitalCancellationLocked
+                                  ? "Cancellation unavailable after a license is provisioned."
+                                  : hasShipmentStarted || ["Partially Shipped", "Shipped", "Partially Delivered", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)
+                                    ? (subIsDigital ? "Cancellation unavailable after a license is provisioned." : "Cancellation unavailable after shipment.")
+                                    : undefined
+                            }
+                            onRaiseReturn={() => setReturnTarget(sub.id)}
+                            returnAllowed={returnOk}
+                            statusUpdatesEnabled={false}
+                          />
                         </div>
                       ) : (
                         <div style={{ minWidth: 0, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, textAlign: "right" }}>

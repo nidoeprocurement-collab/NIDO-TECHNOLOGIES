@@ -8,7 +8,7 @@ type OrderTimestampFields = {
   orderTime?: string | null;
 };
 
-export const CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 /**
  * An order can be cancelled from Order Details before procurement starts, or
@@ -43,8 +43,7 @@ export function getOrderCreatedTimestampMs(
 }
 
 /**
- * Clients can cancel physical-product orders only within 24 hours of order
- * placement.
+ * Clients can cancel orders/items only within 2 hours of order placement.
  */
 export function isWithinClientCancellationWindow(
   order?: OrderTimestampFields | null,
