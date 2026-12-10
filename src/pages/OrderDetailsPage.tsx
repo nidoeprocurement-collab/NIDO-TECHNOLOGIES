@@ -2721,7 +2721,16 @@ function EditAssignmentModal({ data, onSave, onClose }) {
 }
 
 function AddTrackingModal({ current, onSave, onClose }) {
-  const [form, setForm] = useState(current || { trackingNumber: "", carrier: "", note: "", linkLabel: "Track Package" });
+  const [form, setForm] = useState(() =>
+    current
+      ? {
+          trackingNumber: current.trackingNumber || current.number || "",
+          carrier: current.carrier || "",
+          note: current.note || "",
+          linkLabel: current.linkLabel || current.link || current.linkUrl || current.url || "Track Package",
+        }
+      : { trackingNumber: "", carrier: "", note: "", linkLabel: "Track Package" },
+  );
   return (
     <Overlay onClose={onClose} closeOnBackdrop={false}>
       <ModalBox title={current ? "Update Tracking Info" : "Add Tracking Info"} onClose={onClose}>
@@ -3639,10 +3648,12 @@ function cartItemsToSubOrders(
       itemStatus: item.itemStatus || "Pending",
       updatedOn: orderDate,
       deliveredAt: item.deliveredAt ? new Date(item.deliveredAt) : null,
-      tracking: (item.trackingNumber || item.carrier)
+      tracking: (item.trackingNumber || item.carrier || item.trackingLink || item.dispatchNotes)
         ? {
             carrier: item.carrier || "",
+            trackingNumber: item.trackingNumber || "",
             number: item.trackingNumber || "",
+            linkLabel: item.trackingLink || "",
             link: item.trackingLink || "",
             note: item.dispatchNotes || "",
           }
@@ -4753,12 +4764,24 @@ export default function MyOrderPage() {
       (!hasOrderProcurementFlow || isVendorOrderItemDelivered(orderPOs, target));
     const previousStatus = target.itemStatus;
     const actor = user?.name || user?.email || getActivityActor(isClientPortalUser ? "Client" : "System Owner");
+    const resolvedTrackingNumber = String(tracking?.trackingNumber || tracking?.number || "").trim();
+    const resolvedTrackingLink = String(tracking?.linkLabel || tracking?.link || tracking?.linkUrl || tracking?.url || "").trim();
+    const resolvedTrackingNote = String(tracking?.note || "").trim();
+    const normalizedTracking = {
+      ...tracking,
+      carrier: String(tracking?.carrier || "").trim(),
+      trackingNumber: resolvedTrackingNumber,
+      number: resolvedTrackingNumber,
+      linkLabel: resolvedTrackingLink,
+      link: resolvedTrackingLink,
+      note: resolvedTrackingNote,
+    };
     setSubOrders(prev => prev.map(s => s.id === trackingTarget
       ? {
           ...s,
           itemStatus: shouldMarkShipped ? "Shipped" : s.itemStatus,
           statusOwner: "order-details",
-          tracking,
+          tracking: normalizedTracking,
           trackingOwner: "order-details",
           updatedOn,
         }
@@ -4776,17 +4799,24 @@ export default function MyOrderPage() {
         orderId: orderSupabaseId,
         subOrderId: trackingTarget,
         newStatus: nextShippedStatus,
-        carrier: tracking?.carrier,
-        trackingNumber: tracking?.number,
-        trackingLink: tracking?.link,
-        note: tracking?.note,
+        carrier: normalizedTracking.carrier,
+        trackingNumber: resolvedTrackingNumber,
+        trackingLink: resolvedTrackingLink,
+        note: resolvedTrackingNote,
       })
         .then(() => {
           setOrders(prev => prev.map(ord => {
             if (ord.id !== orderId) return ord;
             const nextCartItems = (ord.cartItems || []).map((ci, idx) =>
               getOrderSubOrderId(ord.id, ci, idx) === trackingTarget
-                ? { ...ci, itemStatus: nextShippedStatus, carrier: tracking?.carrier, trackingNumber: tracking?.number, trackingLink: tracking?.link }
+                ? {
+                    ...ci,
+                    itemStatus: nextShippedStatus,
+                    carrier: normalizedTracking.carrier,
+                    trackingNumber: resolvedTrackingNumber,
+                    trackingLink: resolvedTrackingLink,
+                    dispatchNotes: resolvedTrackingNote,
+                  }
                 : ci,
             );
             const nextStatus = deriveMasterOrderFulfillmentStatus(
