@@ -102,6 +102,8 @@ import { Loader2, ShoppingCart } from "lucide-react";
 import { PreferencesProvider } from "./store/preferencesStore";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { getPortalModuleForPath } from "@/lib/portalUserStore";
+import type { ActionKey } from "@/lib/permissionsStore";
+import ViewOnlyModuleGuard from "@/components/layout/ViewOnlyModuleGuard";
 import { observeNativeSelects } from "@/lib/alphabeticalDropdowns";
 import { prefetchCoreRoutesIdle } from "@/lib/routePrefetch";
 
@@ -202,6 +204,12 @@ function ClientPortalRoute({ children }: { children: React.ReactNode }) {
     location.pathname.endsWith("/addresses") ||
     location.pathname.endsWith("/profile")
   );
+  const isClientAdmin = user?.userType === "client_admin";
+  const portalMutationActions: ActionKey[] = ["create", "edit", "delete", "approve", "manage", "configure"];
+  const canMutatePortal =
+    isClientAdmin ||
+    !portalModule ||
+    portalMutationActions.some((action) => hasClientPortalPermission(portalModule, action));
   return (
     <>
       <ImpersonationBanner />
@@ -212,7 +220,9 @@ function ClientPortalRoute({ children }: { children: React.ReactNode }) {
             <p className="mt-2 text-sm text-amber-800">This action is disabled while using client-user impersonation.</p>
           </div>
         </div>
-      ) : children}
+      ) : (
+        <ViewOnlyModuleGuard isReadOnly={!canMutatePortal}>{children}</ViewOnlyModuleGuard>
+      )}
     </>
   );
 }

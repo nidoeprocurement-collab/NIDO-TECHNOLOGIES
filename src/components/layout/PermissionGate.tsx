@@ -4,7 +4,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import { getModuleKeyForPath } from '@/lib/routePermissions';
 import { getPlatformModuleForPath } from '@/lib/platformModuleCatalog';
+import type { ActionKey } from '@/lib/permissionsStore';
 import AccessDeniedPage from '@/pages/AccessDeniedPage';
+import ViewOnlyModuleGuard from '@/components/layout/ViewOnlyModuleGuard';
+
+const MUTATION_ACTIONS: ActionKey[] = ['create', 'edit', 'delete', 'approve', 'manage', 'configure'];
 
 /**
  * Enforces per-module RBAC on every admin (NIDO Owner Platform) route.
@@ -42,5 +46,16 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
     return <AccessDeniedPage />;
   }
 
-  return <>{children}</>;
+  const canMutate = MUTATION_ACTIONS.some((action) =>
+    isVendorOrderDetailRoute
+      ? hasPermission('purchase_orders', action) ||
+        hasPermission('vendors', action) ||
+        hasRoutePermission('platform_vendors_orders', 'vendors', action) ||
+        hasPermission('orders', action)
+      : platformModule
+        ? hasRoutePermission(platformModule.key, platformModule.legacyKey, action)
+        : hasPermission(moduleKey, action),
+  );
+
+  return <ViewOnlyModuleGuard isReadOnly={!canMutate}>{children}</ViewOnlyModuleGuard>;
 }
