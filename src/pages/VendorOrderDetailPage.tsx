@@ -1445,6 +1445,8 @@ function storedPOToDetail(po: StoredPO) {
           specs: li.specs || [],
           configuration: li.configuration || {},
           configurationPriceAdjustment: li.configurationPriceAdjustment || 0,
+          productType: li.productType,
+          physicalType: (li as any).physicalType,
           commercialTerms: li.commercialTerms,
           qty: li.qty,
           unitPrice: fmtINR(li.unitPrice),
@@ -1672,6 +1674,7 @@ export default function VendorOrderDetailPage() {
     ) ||
     ["Shipped", "Partially Shipped", "Partially Delivered", "Delivered"].includes(orderStatus);
   const isAssignmentPending = Boolean(
+    isDraft &&
     linkedMasterOrder &&
     linkedMasterOrder.status !== "Cancelled" &&
     !isOrderAssignmentCompleted(linkedMasterOrder),
@@ -1791,11 +1794,11 @@ export default function VendorOrderDetailPage() {
     (it.referenceNumber || "").toLowerCase().includes(search.toLowerCase())
   );
   const hasDigitalItems = items.some((item) => isDigitalDocumentProduct({
-    productType: item.commercialTerms?.productType,
+    productType: item.commercialTerms?.productType || item.productType || item.physicalType,
     itemName: item.name,
   }));
   const hasPhysicalItems = items.some((item) => !isDigitalDocumentProduct({
-    productType: item.commercialTerms?.productType,
+    productType: item.commercialTerms?.productType || item.productType || item.physicalType,
     itemName: item.name,
   }));
   const isDigitalOrder = hasDigitalItems && !hasPhysicalItems;
@@ -2583,7 +2586,7 @@ export default function VendorOrderDetailPage() {
                   onClick={() => setGrnModalOpen(true)}
                   style={{ padding: "9px 16px", border: "1px solid #bfdbfe", borderRadius: 8, background: "#eff6ff", color: "#1d4ed8", cursor: "pointer", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
                 >
-                  Record GRN / Inspect
+                  {isDigitalOrder ? "Record Provisioning / Inspect" : "Record GRN / Inspect"}
                 </button>
               )}
               <button
@@ -2631,7 +2634,8 @@ export default function VendorOrderDetailPage() {
           onOpenChange={setGrnModalOpen}
           poNumber={initialData.poNumber}
           vendorName={initialData.vendorName}
-          receivedBy="Warehouse Team"
+          receivedBy={isDigitalOrder ? "Procurement Team" : "Warehouse Team"}
+          isDigital={isDigitalOrder}
           lines={items
             .filter((it) => String(it.status || "").toLowerCase() !== "cancelled")
             .map((it) => ({

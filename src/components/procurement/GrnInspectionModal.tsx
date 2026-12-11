@@ -33,6 +33,7 @@ interface GrnInspectionModalProps {
   poNumber: string;
   vendorName: string;
   receivedBy: string;
+  isDigital?: boolean;
   lines: GrnInspectableLine[];
   onSuccess?: (grn: DbGoodsReceiptRow, recordedSubOrderIds: string[]) => void;
 }
@@ -54,6 +55,7 @@ export function GrnInspectionModal({
   poNumber,
   vendorName,
   receivedBy,
+  isDigital = false,
   lines,
   onSuccess,
 }: GrnInspectionModalProps) {
@@ -214,17 +216,19 @@ export function GrnInspectionModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ClipboardCheck className="w-5 h-5 text-blue-600" />
-            Goods Receipt &amp; Inspection — {poNumber}
+            {isDigital ? `Digital Provisioning Receipt & Inspection — ${poNumber}` : `Goods Receipt & Inspection — ${poNumber}`}
           </DialogTitle>
           <p className="text-xs text-slate-500">
-            Vendor: {vendorName} · Only accepted quantities enter available inventory. Vendor bills remain subject to separate 3-way matching and approval.
+            {isDigital
+              ? `Vendor: ${vendorName} · Record provisioned and validated digital license/subscription quantities. Vendor bills remain subject to separate matching and approval.`
+              : `Vendor: ${vendorName} · Only accepted quantities enter available inventory. Vendor bills remain subject to separate 3-way matching and approval.`}
           </p>
         </DialogHeader>
 
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <Label className="text-xs">Delivery Date</Label>
+              <Label className="text-xs">{isDigital ? 'Provisioning / Activation Date' : 'Delivery Date'}</Label>
               <Input
                 type="date"
                 min={sevenDaysAgoIso}
@@ -235,18 +239,18 @@ export function GrnInspectionModal({
               />
             </div>
             <div>
-              <Label className="text-xs">Warehouse / Location</Label>
+              <Label className="text-xs">{isDigital ? 'Provisioning Destination (Tenant / Email)' : 'Warehouse / Location'}</Label>
               <Input
-                placeholder="e.g. Bengaluru Central WH"
+                placeholder={isDigital ? 'e.g. client-admin@company.com / Tenant ID' : 'e.g. Bengaluru Central WH'}
                 value={warehouseLocation}
                 onChange={(e) => setWarehouseLocation(e.target.value)}
                 className="h-8 text-xs mt-1"
               />
             </div>
             <div>
-              <Label className="text-xs">Supporting Document / Challan Ref</Label>
+              <Label className="text-xs">{isDigital ? 'License / Activation Reference' : 'Supporting Document / Challan Ref'}</Label>
               <Input
-                placeholder="e.g. DC-2026-041"
+                placeholder={isDigital ? 'e.g. LIC-2026-041' : 'e.g. DC-2026-041'}
                 value={supportingDocRef}
                 onChange={(e) => setSupportingDocRef(e.target.value)}
                 className="h-8 text-xs mt-1"
@@ -260,13 +264,13 @@ export function GrnInspectionModal({
                 <tr>
                   <th className="text-left px-3 py-2 font-semibold text-slate-600">Item</th>
                   <th className="text-center px-2 py-2 font-semibold text-slate-600">Ordered</th>
-                  <th className="text-center px-2 py-2 font-semibold text-slate-600">Prev. Recv</th>
+                  <th className="text-center px-2 py-2 font-semibold text-slate-600">{isDigital ? 'Prev. Prov' : 'Prev. Recv'}</th>
                   <th className="text-center px-2 py-2 font-semibold text-blue-700">Remaining</th>
-                  <th className="text-center px-2 py-2 font-semibold text-slate-600">Received</th>
-                  <th className="text-center px-2 py-2 font-semibold text-emerald-700">Accepted</th>
+                  <th className="text-center px-2 py-2 font-semibold text-slate-600">{isDigital ? 'Provisioned' : 'Received'}</th>
+                  <th className="text-center px-2 py-2 font-semibold text-emerald-700">{isDigital ? 'Validated' : 'Accepted'}</th>
                   <th className="text-center px-2 py-2 font-semibold text-amber-700">Rejected</th>
-                  <th className="text-center px-2 py-2 font-semibold text-rose-700">Damaged</th>
-                  <th className="text-left px-2 py-2 font-semibold text-slate-600">Reason (if Rej/Dmg)</th>
+                  {!isDigital && <th className="text-center px-2 py-2 font-semibold text-rose-700">Damaged</th>}
+                  <th className="text-left px-2 py-2 font-semibold text-slate-600">{isDigital ? 'Reason (if Rejected)' : 'Reason (if Rej/Dmg)'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -326,6 +330,7 @@ export function GrnInspectionModal({
                           className="h-7 w-16 text-center text-xs mx-auto"
                         />
                       </td>
+                      {!isDigital && (
                       <td className="px-2 py-2">
                         <Input
                           type="number"
@@ -338,6 +343,7 @@ export function GrnInspectionModal({
                           className="h-7 w-16 text-center text-xs mx-auto"
                         />
                       </td>
+                      )}
                       <td className="px-2 py-2">
                         <Input
                           placeholder="Reason..."
@@ -410,7 +416,9 @@ export function GrnInspectionModal({
           </Button>
           <Button type="button" onClick={() => void handleSubmit()} disabled={submitting}>
             {submitting ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <PackageCheck className="w-4 h-4 mr-1.5" />}
-            {submitting ? 'Recording GRN...' : 'Record Goods Receipt'}
+            {submitting
+              ? (isDigital ? 'Recording Provisioning...' : 'Recording GRN...')
+              : (isDigital ? 'Record Provisioning Receipt' : 'Record Goods Receipt')}
           </Button>
         </DialogFooter>
       </DialogContent>
