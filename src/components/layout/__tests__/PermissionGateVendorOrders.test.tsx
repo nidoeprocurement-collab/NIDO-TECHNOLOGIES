@@ -21,6 +21,7 @@ vi.mock("@/contexts/PermissionsContext", () => ({
         mockPermissions[moduleKey]?.[action as "view"] ||
           mockPermissions[legacyKey]?.[action as "view"],
       ),
+    getModulePermissions: (moduleKey: string) => mockPermissions[moduleKey] ?? {},
   }),
 }));
 

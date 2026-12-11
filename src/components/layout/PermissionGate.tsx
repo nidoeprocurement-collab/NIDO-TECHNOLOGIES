@@ -20,7 +20,7 @@ const MUTATION_ACTIONS: ActionKey[] = ['create', 'edit', 'delete', 'approve', 'm
 export default function PermissionGate({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { isClientPortalUser } = useAuth();
-  const { hasPermission, hasRoutePermission, isSuperAdmin } = usePermissions();
+  const { hasPermission, hasRoutePermission, getModulePermissions, isSuperAdmin } = usePermissions();
 
   if (isClientPortalUser && !location.pathname.startsWith('/portal')) {
     return <Navigate to="/portal/dashboard" replace />;
@@ -46,12 +46,16 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
     return <AccessDeniedPage />;
   }
 
+  const hasExplicitVendorOrdersPerm =
+    Object.keys(getModulePermissions('platform_vendors_orders')).length > 0;
+
   const canMutate = MUTATION_ACTIONS.some((action) =>
     isVendorOrderDetailRoute
-      ? hasPermission('purchase_orders', action) ||
-        hasPermission('vendors', action) ||
-        hasRoutePermission('platform_vendors_orders', 'vendors', action) ||
-        hasPermission('orders', action)
+      ? hasExplicitVendorOrdersPerm
+        ? hasPermission('platform_vendors_orders', action)
+        : hasPermission('purchase_orders', action) ||
+          hasPermission('vendors', action) ||
+          hasPermission('orders', action)
       : platformModule
         ? hasRoutePermission(platformModule.key, platformModule.legacyKey, action)
         : hasPermission(moduleKey, action),

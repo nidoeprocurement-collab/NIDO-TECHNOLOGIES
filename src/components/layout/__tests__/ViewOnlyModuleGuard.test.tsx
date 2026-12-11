@@ -21,6 +21,7 @@ vi.mock("@/contexts/PermissionsContext", () => ({
         mockPermissions[moduleKey]?.[action] ||
           mockPermissions[legacyKey]?.[action],
       ),
+    getModulePermissions: (moduleKey: string) => mockPermissions[moduleKey] ?? {},
   }),
 }));
 
@@ -47,7 +48,9 @@ describe("ViewOnlyModuleGuard via PermissionGate", () => {
 
   it("enforces view-only UI when user only has view permission", async () => {
     mockPermissions = {
-      purchase_orders: { view: true },
+      platform_vendors_orders: { view: true },
+      purchase_orders: { view: true, edit: true },
+      vendors: { view: true, edit: true },
     };
 
     render(

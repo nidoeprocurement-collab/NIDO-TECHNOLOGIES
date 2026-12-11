@@ -29,6 +29,7 @@ import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { recordDeliveryTrackingUpdateInSupabase } from "@/lib/deliveryTrackingApi";
 import { recordPartialDispatchInSupabase } from "@/lib/itemLifecycleApi";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import {
   loadReturnRequestsFromSupabase,
   loadReturnedInventoryMovementsFromSupabase,
@@ -1581,14 +1582,27 @@ export default function VendorOrderDetailPage() {
   const [isSubmittingRtv, setIsSubmittingRtv] = useState(false);
 
   const { authContext } = useAuth();
-  const canPerformRtv =
+  const { hasPermission, getModulePermissions, isSuperAdmin } = usePermissions();
+  const hasExplicitVendorOrdersPerm =
+    Object.keys(getModulePermissions("platform_vendors_orders")).length > 0;
+  const canEditVendorOrders =
     !authContext ||
-    Boolean(
-      authContext.role?.is_system_owner ||
+    isSuperAdmin ||
+    (hasExplicitVendorOrdersPerm
+      ? hasPermission("platform_vendors_orders", "edit")
+      : hasPermission("purchase_orders", "edit") ||
+      hasPermission("vendors", "edit") ||
+      hasPermission("orders", "edit"));
+  const canPerformRtv =
+    canEditVendorOrders &&
+    (!authContext ||
+      Boolean(
+        authContext.role?.is_system_owner ||
         authContext.effective_admin_scope ||
         authContext.permissions?.purchase_orders?.edit ||
-        authContext.permissions?.orders?.edit,
-    );
+        authContext.permissions?.orders?.edit ||
+        authContext.permissions?.platform_vendors_orders?.edit,
+      ));
 
   const refreshEligibleRtvItems = async (targetOrderId?: string) => {
     const resolvedOrderId = targetOrderId || realPO?.orderId;
@@ -1805,7 +1819,7 @@ export default function VendorOrderDetailPage() {
     : "40px 1fr 160px 60px 110px 110px 140px 160px 180px 100px";
 
   const handleItemStatusChange = (id: string, status: string) => {
-    if (isDraft || isCancelled || isAssignmentPending) return; // Draft/cancelled PO or master order assignment pending
+    if (isDraft || isCancelled || isAssignmentPending || !canEditVendorOrders) return; // Draft/cancelled PO, assignment pending, or view-only
     const currentItem = items.find(item => item.id === id);
     if (
       !currentItem ||
@@ -2561,7 +2575,7 @@ export default function VendorOrderDetailPage() {
               <span>From <b style={{ color: "#374151" }}>{initialData.vendorName}</b></span>
             </div>
           </div>
-          {!isCancelled && !isAssignmentPending && (
+          {!isCancelled && !isAssignmentPending && canEditVendorOrders && (
             <div style={{ display: "flex", gap: 10, flexShrink: 0 }}>
               {!isDraft && (
                 <button
@@ -2838,7 +2852,7 @@ export default function VendorOrderDetailPage() {
             <div style={card}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
-                {!isCancelled && !isDraft && (
+                {!isCancelled && !isDraft && canEditVendorOrders && (
                   <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>Edit</button>
                 )}
               </div>
@@ -2954,7 +2968,7 @@ export default function VendorOrderDetailPage() {
                   <StatusDropdown
                     status={item.status}
                     onChange={s => handleItemStatusChange(item.id, s)}
-                    disabled={isDraft || isCancelled || item.status === "Cancelled" || item.status === "Validated" || item.status === "Delivered"}
+                    disabled={isDraft || isCancelled || !canEditVendorOrders || item.status === "Cancelled" || item.status === "Validated" || item.status === "Delivered"}
                     allowCancel={false}
                     digital={isDigitalDocumentProduct(item)}
                     quantity={item.qty}
@@ -3025,7 +3039,7 @@ export default function VendorOrderDetailPage() {
                         })()}
                       </>
                     ) : <span style={{ color: "#d1d5db" }}>—</span>}
-                    {!isDigitalDocumentProduct(item) && !isDraft && !isCancelled && item.status === "Shipped" && (
+                    {!isDigitalDocumentProduct(item) && !isDraft && !isCancelled && canEditVendorOrders && item.status === "Shipped" && (
                       <div style={{ marginTop: 7 }}>
                         <button
                           onClick={() => setUpdateTrackingItem({
@@ -3046,16 +3060,18 @@ export default function VendorOrderDetailPage() {
                 <div style={{ minWidth: 0 }}>
                   {item.status === "Cancelled" ? (
                     <span style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>Cancelled</span>
-                  ) : item.status === "Shipped" || item.status === "Partially Delivered" || item.status === "Delivered" || isDraft ||
+                  ) : !canEditVendorOrders || item.status === "Shipped" || item.status === "Partially Delivered" || item.status === "Delivered" || isDraft ||
                     (isDigitalDocumentProduct(item) && hasDigitalLicenseBeenProvisioned(item.status, item.qty)) ? (
                     <button
                       type="button"
                       disabled
-                      title={isDraft
-                        ? "Confirm this PO from NIDO Order Details before performing actions"
-                        : isDigitalDocumentProduct(item)
-                          ? "Items cannot be cancelled after a license has been provisioned"
-                          : "Shipped and delivered items cannot be cancelled here"}
+                      title={!canEditVendorOrders
+                        ? "View-only permission: you do not have edit access for this module."
+                        : isDraft
+                          ? "Confirm this PO from NIDO Order Details before performing actions"
+                          : isDigitalDocumentProduct(item)
+                            ? "Items cannot be cancelled after a license has been provisioned"
+                            : "Shipped and delivered items cannot be cancelled here"}
                       style={{ padding: "5px 12px", border: "1px solid #e5e7eb", borderRadius: 6, background: "#f9fafb", color: "#9ca3af", cursor: "not-allowed", opacity: 0.7, fontSize: 11.5, fontWeight: 600, fontFamily: "inherit" }}
                     >
                       Cancel
@@ -3145,153 +3161,157 @@ export default function VendorOrderDetailPage() {
             </div>
           )}
           <>
-              {isDelivered && !isCancelled && (
-                <div style={{ background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "flex-start", gap: 10, color: "#6b7280", marginBottom: 16 }}>
-                  <div style={{ fontSize: 17, lineHeight: 1.2 }}>🔒</div>
-                  <div>
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: "#374151" }}>Documents & Notes are read-only</div>
-                    <div style={{ fontSize: 12.5, marginTop: 3 }}>This PO is Delivered. Previously uploaded documents and conversation history remain available for review and download.</div>
-                  </div>
+            {isDelivered && !isCancelled && (
+              <div style={{ background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "flex-start", gap: 10, color: "#6b7280", marginBottom: 16 }}>
+                <div style={{ fontSize: 17, lineHeight: 1.2 }}>🔒</div>
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#374151" }}>Documents & Notes are read-only</div>
+                  <div style={{ fontSize: 12.5, marginTop: 3 }}>This PO is Delivered. Previously uploaded documents and conversation history remain available for review and download.</div>
                 </div>
-              )}
-              {/* Documents Section */}
-              <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 16 }}>
-                <div
-                  onClick={() => setDocsDropdownOpen(prev => !prev)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDocsDropdownOpen(prev => !prev); } }}
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: docsDropdownOpen ? "1px solid #f3f4f6" : "none", padding: "14px 20px", cursor: "pointer", background: docsDropdownOpen ? "#f9fafb" : "#fff" }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span style={{ fontSize: 12, color: "#6b7280", transition: "transform 0.15s", display: "inline-block", transform: docsDropdownOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▶</span>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Documents ({documents.length})</div>
-                  </div>
-                  {!isDelivered && !isDraft && !isCancelled && (
-                    <button onClick={(e) => { e.stopPropagation(); setDocsDropdownOpen(true); setShowUploadDocument(true); }} style={{ padding: "7px 16px", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", color: "#374151", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>+ Upload Document</button>
+              </div>
+            )}
+            {/* Documents Section */}
+            <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 16 }}>
+              <div
+                onClick={() => setDocsDropdownOpen(prev => !prev)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDocsDropdownOpen(prev => !prev); } }}
+                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: docsDropdownOpen ? "1px solid #f3f4f6" : "none", padding: "14px 20px", cursor: "pointer", background: docsDropdownOpen ? "#f9fafb" : "#fff" }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ fontSize: 12, color: "#6b7280", transition: "transform 0.15s", display: "inline-block", transform: docsDropdownOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▶</span>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Documents ({documents.length})</div>
+                </div>
+                {!isDelivered && !isDraft && !isCancelled && canEditVendorOrders && (
+                  <button onClick={(e) => { e.stopPropagation(); setDocsDropdownOpen(true); setShowUploadDocument(true); }} style={{ padding: "7px 16px", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", color: "#374151", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>+ Upload Document</button>
+                )}
+              </div>
+              {docsDropdownOpen && (
+                <div style={{ padding: "20px 24px" }}>
+                  {documents.length === 0 ? (
+                    <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "48px", textAlign: "center", color: "#9ca3af" }}>
+                      <div style={{ fontSize: 28, marginBottom: 8 }}>📄</div>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: "#374151" }}>No documents</div>
+                    </div>
+                  ) : (
+                    <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 160px 160px 180px 60px", padding: "10px 16px", background: "#f9fafb", borderBottom: "1px solid #e5e7eb", fontSize: 11, fontWeight: 700, color: "#6b7280", letterSpacing: 0.5 }}>
+                        {["DOCUMENT NAME", "TYPE", "UPLOADED BY", "UPLOADED ON", "ACTIONS"].map(h => <div key={h}>{h}</div>)}
+                      </div>
+                      {documents.map((doc, idx) => (
+                        <div key={doc.id} style={{ display: "grid", gridTemplateColumns: "1fr 160px 160px 180px 60px", padding: "14px 16px", alignItems: "center", borderBottom: idx < documents.length - 1 ? "1px solid #f3f4f6" : "none", background: "#fff" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                            <DocIcon ext={doc.ext} />
+                            <span style={{ fontSize: 13.5, fontWeight: 500 }}>{doc.name}</span>
+                          </div>
+                          <div style={{ fontSize: 13, color: "#374151" }}>{doc.type}</div>
+                          <div style={{ fontSize: 13, color: "#374151" }}>{doc.uploadedBy}</div>
+                          <div style={{ fontSize: 12.5, color: "#6b7280" }}>{doc.uploadedOn}</div>
+                          <DocActionsMenu
+                            onDownload={() => handleDownloadDocument(doc)}
+                            onDelete={isDelivered || isDraft || isCancelled || !canEditVendorOrders ? undefined : () => handleDeleteDoc(doc.id)}
+                          />
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
-                {docsDropdownOpen && (
-                  <div style={{ padding: "20px 24px" }}>
-                    {documents.length === 0 ? (
-                      <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "48px", textAlign: "center", color: "#9ca3af" }}>
-                        <div style={{ fontSize: 28, marginBottom: 8 }}>📄</div>
-                        <div style={{ fontSize: 14, fontWeight: 600, color: "#374151" }}>No documents</div>
-                      </div>
-                    ) : (
-                      <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden" }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 160px 160px 180px 60px", padding: "10px 16px", background: "#f9fafb", borderBottom: "1px solid #e5e7eb", fontSize: 11, fontWeight: 700, color: "#6b7280", letterSpacing: 0.5 }}>
-                          {["DOCUMENT NAME", "TYPE", "UPLOADED BY", "UPLOADED ON", "ACTIONS"].map(h => <div key={h}>{h}</div>)}
-                        </div>
-                        {documents.map((doc, idx) => (
-                          <div key={doc.id} style={{ display: "grid", gridTemplateColumns: "1fr 160px 160px 180px 60px", padding: "14px 16px", alignItems: "center", borderBottom: idx < documents.length - 1 ? "1px solid #f3f4f6" : "none", background: "#fff" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                              <DocIcon ext={doc.ext} />
-                              <span style={{ fontSize: 13.5, fontWeight: 500 }}>{doc.name}</span>
-                            </div>
-                            <div style={{ fontSize: 13, color: "#374151" }}>{doc.type}</div>
-                            <div style={{ fontSize: 13, color: "#374151" }}>{doc.uploadedBy}</div>
-                            <div style={{ fontSize: 12.5, color: "#6b7280" }}>{doc.uploadedOn}</div>
-                            <DocActionsMenu
-                              onDownload={() => handleDownloadDocument(doc)}
-                              onDelete={isDelivered || isDraft || isCancelled ? undefined : () => handleDeleteDoc(doc.id)}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+              )}
+            </div>
 
-              {/* Notes Section */}
-              <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden" }}>
-                <div
-                  onClick={() => setNotesDropdownOpen(prev => !prev)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setNotesDropdownOpen(prev => !prev); } }}
-                  style={{ display: "flex", alignItems: "center", gap: 10, borderBottom: notesDropdownOpen ? "1px solid #f3f4f6" : "none", padding: "14px 20px", cursor: "pointer", background: notesDropdownOpen ? "#f9fafb" : "#fff" }}
-                >
-                  <span style={{ fontSize: 12, color: "#6b7280", transition: "transform 0.15s", display: "inline-block", transform: notesDropdownOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▶</span>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Notes</div>
-                    <div style={{ fontSize: 12.5, color: "#6b7280", marginTop: 2 }}>{notes.length} note{notes.length !== 1 ? "s" : ""}</div>
-                  </div>
+            {/* Notes Section */}
+            <div style={{ background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden" }}>
+              <div
+                onClick={() => setNotesDropdownOpen(prev => !prev)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setNotesDropdownOpen(prev => !prev); } }}
+                style={{ display: "flex", alignItems: "center", gap: 10, borderBottom: notesDropdownOpen ? "1px solid #f3f4f6" : "none", padding: "14px 20px", cursor: "pointer", background: notesDropdownOpen ? "#f9fafb" : "#fff" }}
+              >
+                <span style={{ fontSize: 12, color: "#6b7280", transition: "transform 0.15s", display: "inline-block", transform: notesDropdownOpen ? "rotate(90deg)" : "rotate(0deg)" }}>▶</span>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Notes</div>
+                  <div style={{ fontSize: 12.5, color: "#6b7280", marginTop: 2 }}>{notes.length} note{notes.length !== 1 ? "s" : ""}</div>
                 </div>
-                {notesDropdownOpen && (
-                  <div style={{ padding: "20px 24px 28px" }}>
-                    {/* Inline Add Note composer */}
-                    {isCancelled ? (
-                      <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
-                        🔒 Notes are read-only because this purchase order is cancelled. Existing conversation history is preserved for viewing.
-                      </div>
-                    ) : !isDelivered && !isDraft ? (
-                      <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 18 }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
-                          <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
-                            <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8, color: "#111827" }}>Add Note</div>
-                            <textarea
-                              value={noteText}
-                              onChange={e => { if (e.target.value.length <= 500) setNoteText(e.target.value); }}
-                              placeholder="Write your note here..."
-                              rows={4}
-                              style={{ width: "100%", border: "none", outline: "none", resize: "none", fontSize: 13.5, fontFamily: "inherit", color: "#374151", boxSizing: "border-box", background: "transparent" }}
-                            />
-                            <div style={{ fontSize: 12, color: "#9ca3af", textAlign: "right", marginTop: 4 }}>{noteText.length} / 500</div>
-                          </div>
-                          <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                            <div>
-                              <div style={{ fontWeight: 600, fontSize: 13, color: "#374151", marginBottom: 12 }}>Visibility</div>
-                              {([["Internal Note", "🔒", "Only visible to internal users"], ["External Note", "🌐", "Visible to vendors and other external users"]] as [string, string, string][]).map(([label, icon, sub]) => (
-                                <div key={label} onClick={() => setNoteVisibility(label)} style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 14, cursor: "pointer" }}>
-                                  <div style={{ width: 16, height: 16, borderRadius: "50%", border: `2px solid ${noteVisibility === label ? "#2563eb" : "#d1d5db"}`, background: noteVisibility === label ? "#2563eb" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", marginTop: 2, flexShrink: 0 }}>
-                                    {noteVisibility === label && <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }} />}
-                                  </div>
-                                  <div>
-                                    <div style={{ fontSize: 13, fontWeight: 500, color: "#111827", display: "flex", alignItems: "center", gap: 5 }}>{icon} {label}</div>
-                                    <div style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 1 }}>{sub}</div>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                            <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                              <button
-                                onClick={handleAddNote}
-                                disabled={!noteText.trim()}
-                                style={{ padding: "8px 22px", border: "none", borderRadius: 8, background: noteText.trim() ? "#2563eb" : "#93c5fd", color: "#fff", cursor: noteText.trim() ? "pointer" : "not-allowed", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
-                              >
-                                Add
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    ) : null}
-                    {/* Note list */}
-                    {notes.map((note, i) => (
-                      <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
-                        <Avatar initials={(note.initials || note.author?.charAt(0) || "U")} color={note.color || "#2563eb"} size={32} />
-                        <div style={{ flex: 1 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-                            <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{note.author}</span>
-                            <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
-                            <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
-                              {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6, whiteSpace: "pre-line" }}>
-                            {note.kind && <span style={{ display: "inline-block", marginRight: 8, padding: "2px 7px", borderRadius: 8, background: note.kind === "status-change" ? "#fef3c7" : "#e5e7eb", color: note.kind === "status-change" ? "#92400e" : "#4b5563", fontSize: 10.5, fontWeight: 700, verticalAlign: "middle" }}>{note.kind === "status-change" ? "STATUS CHANGE" : "ACTIVITY"}</span>}
-                            {note.text}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
+              {notesDropdownOpen && (
+                <div style={{ padding: "20px 24px 28px" }}>
+                  {/* Inline Add Note composer */}
+                  {isCancelled ? (
+                    <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
+                      🔒 Notes are read-only because this purchase order is cancelled. Existing conversation history is preserved for viewing.
+                    </div>
+                  ) : !canEditVendorOrders ? (
+                    <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
+                      🔒 Notes are read-only because your role has view-only access. Existing conversation history is preserved for viewing.
+                    </div>
+                  ) : !isDelivered && !isDraft ? (
+                    <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 18 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
+                        <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
+                          <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8, color: "#111827" }}>Add Note</div>
+                          <textarea
+                            value={noteText}
+                            onChange={e => { if (e.target.value.length <= 500) setNoteText(e.target.value); }}
+                            placeholder="Write your note here..."
+                            rows={4}
+                            style={{ width: "100%", border: "none", outline: "none", resize: "none", fontSize: 13.5, fontFamily: "inherit", color: "#374151", boxSizing: "border-box", background: "transparent" }}
+                          />
+                          <div style={{ fontSize: 12, color: "#9ca3af", textAlign: "right", marginTop: 4 }}>{noteText.length} / 500</div>
+                        </div>
+                        <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 13, color: "#374151", marginBottom: 12 }}>Visibility</div>
+                            {([["Internal Note", "🔒", "Only visible to internal users"], ["External Note", "🌐", "Visible to vendors and other external users"]] as [string, string, string][]).map(([label, icon, sub]) => (
+                              <div key={label} onClick={() => setNoteVisibility(label)} style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 14, cursor: "pointer" }}>
+                                <div style={{ width: 16, height: 16, borderRadius: "50%", border: `2px solid ${noteVisibility === label ? "#2563eb" : "#d1d5db"}`, background: noteVisibility === label ? "#2563eb" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", marginTop: 2, flexShrink: 0 }}>
+                                  {noteVisibility === label && <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }} />}
+                                </div>
+                                <div>
+                                  <div style={{ fontSize: 13, fontWeight: 500, color: "#111827", display: "flex", alignItems: "center", gap: 5 }}>{icon} {label}</div>
+                                  <div style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 1 }}>{sub}</div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                            <button
+                              onClick={handleAddNote}
+                              disabled={!noteText.trim()}
+                              style={{ padding: "8px 22px", border: "none", borderRadius: 8, background: noteText.trim() ? "#2563eb" : "#93c5fd", color: "#fff", cursor: noteText.trim() ? "pointer" : "not-allowed", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
+                            >
+                              Add
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                  {/* Note list */}
+                  {notes.map((note, i) => (
+                    <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
+                      <Avatar initials={(note.initials || note.author?.charAt(0) || "U")} color={note.color || "#2563eb"} size={32} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                          <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{note.author}</span>
+                          <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
+                          <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
+                            {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6, whiteSpace: "pre-line" }}>
+                          {note.kind && <span style={{ display: "inline-block", marginRight: 8, padding: "2px 7px", borderRadius: 8, background: note.kind === "status-change" ? "#fef3c7" : "#e5e7eb", color: note.kind === "status-change" ? "#92400e" : "#4b5563", fontSize: 10.5, fontWeight: 700, verticalAlign: "middle" }}>{note.kind === "status-change" ? "STATUS CHANGE" : "ACTIVITY"}</span>}
+                          {note.text}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-            </>
+          </>
         </div>
 
       </div>
@@ -3310,11 +3330,11 @@ export default function VendorOrderDetailPage() {
                 String(li.status || "").toLowerCase() === "cancelled"
                   ? li
                   : {
-                      ...li,
-                      status: "Cancelled",
-                      cancelReason: reason,
-                      cancelSource: "vendor-po" as const,
-                    },
+                    ...li,
+                    status: "Cancelled",
+                    cancelReason: reason,
+                    cancelSource: "vendor-po" as const,
+                  },
               );
               const persistedPO = await updatePOAndPersist(poKey, {
                 ...getPOAggregateAfterLineCancellation(updatedLines),
