@@ -27,9 +27,16 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
   if (!moduleKey) return <>{children}</>; // ungated page (home, cart, profile, etc.)
 
   const platformModule = getPlatformModuleForPath(location.pathname);
-  const canView = platformModule
-    ? hasRoutePermission(platformModule.key, platformModule.legacyKey, 'view')
-    : hasPermission(moduleKey, 'view');
+  const isVendorOrderDetailRoute =
+    location.pathname === '/vendor-orders' || location.pathname.startsWith('/vendor-orders/');
+  const canView = isVendorOrderDetailRoute
+    ? hasPermission('purchase_orders', 'view') ||
+      hasPermission('vendors', 'view') ||
+      hasRoutePermission('platform_vendors_orders', 'vendors', 'view') ||
+      hasPermission('orders', 'view')
+    : platformModule
+      ? hasRoutePermission(platformModule.key, platformModule.legacyKey, 'view')
+      : hasPermission(moduleKey, 'view');
 
   if (!canView) {
     return <AccessDeniedPage />;

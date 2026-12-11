@@ -19,7 +19,7 @@ export const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleKey: string }> = [
   { prefix: '/clients', moduleKey: 'clients' },
   { prefix: '/vendors', moduleKey: 'vendors' },
   { prefix: '/orders', moduleKey: 'orders' },
-  { prefix: '/vendor-orders', moduleKey: 'orders' },
+  { prefix: '/vendor-orders', moduleKey: 'purchase_orders' },
   { prefix: '/procure', moduleKey: 'orders' },
   { prefix: '/my-renewals', moduleKey: 'orders' },
   { prefix: '/reports', moduleKey: 'reports' },
