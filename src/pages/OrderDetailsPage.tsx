@@ -2967,7 +2967,7 @@ function ProvisionedDeliveryModal({
               {vendorSecureDeliveryUrl ? (
                 <div style={{ padding: "10px 12px", borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe" }}>
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: "#1e40af", marginBottom: 4 }}>
-                    OTP-Protected Download Link (sent to client on Save Details)
+                    One-Time OTP-Protected Download Link (sent to client on Save Details)
                   </div>
                   <a
                     href={vendorSecureDeliveryUrl}
@@ -4688,8 +4688,8 @@ export default function MyOrderPage() {
           category: "procurement_notification",
           to: recipients,
           subject: `Digital License Delivery — Order ${orderId} (${target.itemName})`,
-          htmlBody: `<p>Hello ${order?.client || "Client"},</p><p>Your digital item <strong>${target.itemName}</strong> for order <strong>${orderId}</strong> has been provisioned.</p>${secureUrl ? `<p>Click the link below to download your license key file (a 6-digit OTP will be sent to the Client Admin email for verification):</p><p><a href="${secureUrl}">${secureUrl}</a></p>` : ""}<p>Notes: ${payload.notes || "—"}</p>`,
-          textBody: `Digital item ${target.itemName} for order ${orderId} has been provisioned.${secureUrl ? ` Secure download link (6-digit OTP required): ${secureUrl}` : ""} Notes: ${payload.notes || "—"}`,
+          htmlBody: `<p>Hello ${order?.client || "Client"},</p><p>Your digital item <strong>${target.itemName}</strong> for order <strong>${orderId}</strong> has been provisioned.</p>${secureUrl ? `<p>Click the link below to download your license key file (a 6-digit OTP will be sent to the Client Admin email for verification):</p><p><a href="${secureUrl}">${secureUrl}</a></p><p><strong>Important:</strong> This link works for <strong>1-time download only</strong>. Once the file is downloaded, the link will expire and cannot be reused.</p>` : ""}<p>Notes: ${payload.notes || "—"}</p>`,
+          textBody: `Digital item ${target.itemName} for order ${orderId} has been provisioned.${secureUrl ? ` Secure download link (6-digit OTP required): ${secureUrl} — Important: This link works for a 1-time download only and will expire after downloading.` : ""} Notes: ${payload.notes || "—"}`,
           referenceType: "order",
           referenceId: orderId,
         })

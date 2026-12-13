@@ -120,7 +120,7 @@ export default function SecureDeliveryPage() {
               </div>
               <div>
                 <h1 className="text-base font-semibold">Secure License Key Download</h1>
-                <p className="text-xs text-slate-300">6-digit OTP verification required before download</p>
+                <p className="text-xs text-slate-300">One-time download link · 6-digit OTP verification required</p>
               </div>
             </div>
           </div>
@@ -202,13 +202,13 @@ export default function SecureDeliveryPage() {
                   {downloaded && (
                     <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-800">
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      OTP verified and file download started.
+                      OTP verified and file download started. This one-time link is now expired.
                     </div>
                   )}
 
                   <button
                     type="submit"
-                    disabled={verifying || otp.length !== 6}
+                    disabled={verifying || downloaded || otp.length !== 6}
                     className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
                   >
                     {verifying ? (
