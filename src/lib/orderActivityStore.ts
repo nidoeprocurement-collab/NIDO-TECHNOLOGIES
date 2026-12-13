@@ -44,6 +44,23 @@ export function getActivityActor(fallback = "System"): string {
   }
 }
 
+/**
+ * Formats client-side note/activity authors as "Client Name (User Name)",
+ * matching the format used when an order is placed.
+ */
+export function formatClientNoteActor(
+  clientName?: string | null,
+  userName?: string | null,
+  fallback = "Client",
+): string {
+  const client = typeof clientName === "string" ? clientName.trim() : "";
+  const user = typeof userName === "string" ? userName.trim() : "";
+  if (client && user && client !== user) {
+    return `${client} (${user})`;
+  }
+  return client || user || fallback;
+}
+
 export function createActivityNote(
   text: string,
   options: {

@@ -55,6 +55,27 @@ export async function updateProcurementOrderItemStatusInSupabase(params: {
   return (data || {}) as Record<string, unknown>;
 }
 
+export async function cancelProcurementOrderItemInSupabase(params: {
+  orderId: string;
+  subOrderId: string;
+  cancelReason?: string;
+  eventId?: string;
+}): Promise<Record<string, unknown>> {
+  if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
+    throw new Error('Supabase client is not initialized.');
+  }
+  const { data, error } = await supabase.rpc('cancel_procurement_order_item', {
+    p_order_id: params.orderId,
+    p_sub_order_id: params.subOrderId,
+    p_cancel_reason: params.cancelReason ?? null,
+    p_event_id: params.eventId ?? null,
+  });
+  if (error) {
+    throw new Error(error.message || 'Unable to cancel order item in Supabase.');
+  }
+  return (data || {}) as Record<string, unknown>;
+}
+
 export async function loadItemStatusHistoryFromSupabase(params: {
   orderId?: string;
   subOrderId?: string;

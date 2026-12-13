@@ -33,7 +33,7 @@ import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, getAllPOs, deleteDraftPO, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
 import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
-import { reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
+import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import {
   completeReturnPickupInSupabase,
   loadReturnRequestsFromSupabase,
@@ -90,6 +90,7 @@ import { toast } from "sonner";
 import {
   appendOrderActivity,
   createActivityNote,
+  formatClientNoteActor,
   getActivityActor,
   type ActivityNote,
 } from "@/lib/orderActivityStore";
@@ -2181,7 +2182,9 @@ function DocumentsNotesTab({
     if (locked || !noteText.trim()) return;
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-    const author = user?.name || (isClientPortalUser ? "Client" : "System Owner");
+    const author = isClientPortalUser
+      ? formatClientNoteActor(currentOrder?.client, user?.name || user?.email, "Client")
+      : (user?.name || "System Owner");
     // Portal notes are always external (visible to the owner platform) —
     // there's no "internal" concept on the client side.
     const noteVisibility: "Internal Note" | "External Note" = isClientPortalUser
@@ -4331,10 +4334,18 @@ export default function MyOrderPage() {
     }),
   );
   const hasConfirmedOrderPO = orderPOs.some((po) => isConfirmedPO(po));
-  const isWithinClientCancelWindow = isWithinClientCancellationWindow(order);
+  const [clientCancelNowMs, setClientCancelNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isClientPortalUser || isOrderCancelled) return;
+    if (!isWithinClientCancellationWindow(order, clientCancelNowMs)) return;
+    const timer = window.setInterval(() => {
+      setClientCancelNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [isClientPortalUser, isOrderCancelled, order, clientCancelNowMs]);
+  const isWithinClientCancelWindow = isWithinClientCancellationWindow(order, clientCancelNowMs);
   const canCancelOrder = isClientPortalUser
-    ? hasPhysicalItems &&
-      isWithinClientCancelWindow &&
+    ? isWithinClientCancelWindow &&
       !hasConfirmedOrderPO &&
       !hasCancellationCutoffItem
     : !isAssignmentPending && canCancelOrderByPO && !hasCancellationCutoffItem;
@@ -4357,6 +4368,10 @@ export default function MyOrderPage() {
           : "";
   const handleCancelOrder = async (reason: string) => {
     if (isOrderCancelled || !canCancelOrder) return;
+    if (isClientPortalUser && !isWithinClientCancellationWindow(order)) {
+      toast.error("Order cancellation is only available within 2 hours of placing the order.");
+      return;
+    }
     try {
       await cancelApprovalRequestsForReference(orderId, {
         userId: user?.id,
@@ -4919,6 +4934,10 @@ export default function MyOrderPage() {
 
   const handleCancelItem = (subId: string, reason: string) => {
     if (isOrderInactive) return;
+    if (isClientPortalUser && !isWithinClientCancellationWindow(order)) {
+      toast.error("Cancellation is only available within 2 hours of placing the order.");
+      return;
+    }
     const target = subOrders.find(s => s.id === subId);
     if (
       !target ||
@@ -5025,6 +5044,7 @@ export default function MyOrderPage() {
         }
       });
 
+    const nowIso = new Date().toISOString();
     const cancelledSubOrderIds = new Set([
       ...subOrders.filter((sub) => sub.itemStatus === "Cancelled").map((sub) => sub.id),
       subId,
@@ -5035,15 +5055,26 @@ export default function MyOrderPage() {
       const originalTotal = currentOrder.initialTotalAmountNum ??
         currentOrder.totalAmountNum ??
           (Number(String(currentOrder.totalAmount || "").replace(/[^0-9.-]/g, "")) || 0);
-      const updatedOrders = orders.map((candidate) => candidate.id === orderId
-        ? {
-            ...candidate,
-            initialTotalAmountNum: originalTotal,
-            totalAmountNum: pricing.grandTotal,
-            totalAmount: formatCurrency(pricing.grandTotal),
-          }
-        : candidate
-      );
+      const updatedOrders = orders.map((candidate) => {
+        if (candidate.id !== orderId) return candidate;
+        const nextCartItems = (candidate.cartItems || []).map((ci, idx) =>
+          getOrderSubOrderId(candidate.id, ci, idx) === subId
+            ? { ...ci, itemStatus: "Cancelled", cancelReason: reason, cancelledAt: nowIso }
+            : ci,
+        );
+        const nextMasterStatus = deriveMasterOrderFulfillmentStatus(
+          nextCartItems.map((ci) => ci.itemStatus || "Pending"),
+          candidate.status as FulfillmentStatus,
+        );
+        return {
+          ...candidate,
+          status: nextMasterStatus as any,
+          cartItems: nextCartItems,
+          initialTotalAmountNum: originalTotal,
+          totalAmountNum: pricing.grandTotal,
+          totalAmount: formatCurrency(pricing.grandTotal),
+        };
+      });
       try {
         localStorage.setItem("nido_my_orders", JSON.stringify(updatedOrders));
       } catch (error) {
@@ -5053,15 +5084,38 @@ export default function MyOrderPage() {
       window.dispatchEvent(new CustomEvent("orderFulfillmentStatusUpdated", { detail: { orderId } }));
     }
 
+    const previousItemStatus = target.itemStatus;
     setSubOrders(prev => prev.map(s => s.id === subId
       ? { ...s, itemStatus: "Cancelled", cancelReason: reason, updatedOn: new Date().toLocaleDateString("en-IN") }
       : s
     ));
-    const actor = user?.name || user?.email || getActivityActor(isClientPortalUser ? "Client" : "System Owner");
-    appendOrderActivity(orderId, `${target.itemName} was cancelled. Reason: ${reason}`, {
-      actor,
-      eventType: "status-change",
-    });
+    const actor = isClientPortalUser
+      ? formatClientNoteActor(order?.client, user?.name || user?.email, "Client")
+      : (user?.name || user?.email || getActivityActor("System Owner"));
+    const cancelEventId = `activity_item_cancel_${subId}_${Date.now()}`;
+    if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
+      void cancelProcurementOrderItemInSupabase({
+        orderId: orderSupabaseId,
+        subOrderId: subId,
+        cancelReason: reason,
+        eventId: cancelEventId,
+      })
+        .then(() => {
+          window.dispatchEvent(new CustomEvent("orderNotesUpdated", { detail: { orderId } }));
+          window.dispatchEvent(new CustomEvent("orderFulfillmentStatusUpdated", { detail: { orderId } }));
+        })
+        .catch((err) => {
+          setSubOrders(prev => prev.map(s => (s.id === subId ? { ...s, itemStatus: previousItemStatus } : s)));
+          toast.error(err instanceof Error ? err.message : "Failed to cancel item in Supabase.");
+        });
+    } else {
+      appendOrderActivity(orderId, `${target.itemName} was cancelled. Reason: ${reason}`, {
+        id: cancelEventId,
+        actor,
+        eventType: "status-change",
+        visibility: "External Note",
+      });
+    }
     setCancelTarget(null);
     setPoRefreshKey(k => k + 1);
   };
@@ -6302,9 +6356,8 @@ export default function MyOrderPage() {
               </div>
             </div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", justifyContent: "flex-start", gap: 8, flexShrink: 0 }}>
-            {/* Cancel Order is available before PO creation and after all POs are cancelled (and for clients on physical orders within 2 hours). */}
-            {(!isClientPortalUser || hasPhysicalItems || isOrderCancelled) && (
-              isOrderCancelled ? (
+            {/* Cancel Order is available before PO creation and after all POs are cancelled (and for clients within 2 hours). */}
+            {isOrderCancelled ? (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>
                     ✕ Order Cancelled
@@ -6334,8 +6387,7 @@ export default function MyOrderPage() {
                     </span>
                   )}
                 </div>
-              )
-            )}
+              )}
             </div>
           </div>
         </div>

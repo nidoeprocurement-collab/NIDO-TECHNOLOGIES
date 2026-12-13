@@ -8,7 +8,7 @@ import { createDraftPOsForOrder } from "../lib/orderPurchaseOrderService";
 import { assignOrderLocally } from "../lib/liveAssignmentStore";
 import { getRoles, getUsers } from "../lib/nidoUsersStore";
 import { getClientForPortal, getClients } from "../lib/clientStore";
-import { appendOrderActivityOnce, getActivityActor } from "../lib/orderActivityStore";
+import { appendOrderActivityOnce, formatClientNoteActor, getActivityActor } from "../lib/orderActivityStore";
 import { useAuth } from "./AuthContext";
 import { isSupabaseUuid } from "../lib/nidoRolesApi";
 import { loadOrdersFromSupabase, updateOrderStatusInSupabase } from "../lib/ordersApi";
@@ -397,11 +397,14 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
   // to re-check.
   const updateOrderStatus = (orderId: string, status: MyOrderStatus, cancelReason?: string) => {
     const activityId = `activity_order_status_${orderId}_${status}_${Date.now()}`;
-    const updatedBy = getActivityActor();
-    const updatedAt = new Date().toISOString();
     const currentTarget = orders.find((o) => o.id === orderId);
+    const isClientActor = effectiveUser?.userType === "client";
+    const updatedBy = isClientActor
+      ? formatClientNoteActor(currentTarget?.client, effectiveUser?.name || effectiveUser?.email || getActivityActor("Client"), "Client")
+      : getActivityActor();
+    const updatedAt = new Date().toISOString();
     if (effectiveUser?.id && isSupabaseUuid(effectiveUser.id) && currentTarget && currentTarget.status !== "Cancelled" && currentTarget.status !== status) {
-      void updateOrderStatusInSupabase(orderId, status, cancelReason, (currentTarget as { dbOrderId?: string }).dbOrderId).catch(() => { });
+      void updateOrderStatusInSupabase(orderId, status, cancelReason, (currentTarget as { dbOrderId?: string }).dbOrderId, activityId).catch(() => { });
     }
     setOrders((prev) => {
       const target = prev.find((o) => o.id === orderId);
@@ -438,7 +441,7 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
           orderId,
           activityId,
           `Order status changed from ${target.status} to ${status}.${cancelReason ? ` Reason: ${cancelReason}` : ""}`,
-          { actor: updatedBy, eventType: "status-change" },
+          { actor: updatedBy, eventType: "status-change", visibility: isClientActor || status === "Cancelled" ? "External Note" : "Internal Note" },
         );
       }
       return prev.map((o) => (o.id === orderId ? {

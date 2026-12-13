@@ -365,6 +365,7 @@ export async function updateOrderStatusInSupabase(
   status: MyOrderStatus,
   cancelReason?: string,
   dbOrderId?: string,
+  eventId?: string,
 ): Promise<void> {
   assertSupabaseFrom();
 
@@ -383,6 +384,7 @@ export async function updateOrderStatusInSupabase(
     const { error } = await supabase.rpc('cancel_procurement_order_and_release', {
       p_order_id: targetUuid,
       p_cancel_reason: cancelReason ?? null,
+      p_event_id: eventId ?? null,
     });
     if (error) {
       throw new Error(error.message || 'Unable to cancel order and release stock reservations.');
