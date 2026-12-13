@@ -21,7 +21,7 @@ export default function AutoAssignmentPage() {
           <div>
             <h1 className="text-2xl font-bold text-slate-800">Auto Assignment Configuration</h1>
             <p className="text-sm text-muted-foreground">
-              Configure live tier-based order rotation for client orders and test rules locally.
+              Configure live tier-based order rotation for client orders.
             </p>
           </div>
         </div>

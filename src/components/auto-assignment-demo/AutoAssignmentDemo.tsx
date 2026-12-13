@@ -1,23 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, CircleHelp, RotateCcw, Save, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Check, CircleHelp, Save, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import AssignmentHistory from "./AssignmentHistory";
 import TierConfiguration from "./TierConfiguration";
 import {
   CLIENT_TIERS,
-  MOCK_CLIENTS,
-  createDefaultDemoState,
-  createReassignment,
   getEmployee,
   getNextAssignments,
   loadDemoState,
-  persistDemoState,
   reconcileDemoState,
-  simulateNext,
   type ClientTier,
   type DemoState,
   type Employee,
@@ -143,7 +136,6 @@ export default function AutoAssignmentDemo() {
   const [boot] = useState(() => loadDemoState(employees));
   const employeesRef = useRef(employees);
   const [state, setState] = useState<DemoState>(boot.state);
-  const [simulationState, setSimulationState] = useState<DemoState>(boot.state);
   const [draft, setDraft] = useState(() => ({
     enabled: boot.state.enabled,
     tiers: { ...boot.state.tiers },
@@ -153,9 +145,6 @@ export default function AutoAssignmentDemo() {
   const [needsPersistence, setNeedsPersistence] = useState(Boolean(boot.error));
   const [configLoading, setConfigLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [selectedTier, setSelectedTier] = useState<ClientTier>("Premium");
-  const [selectedClientId, setSelectedClientId] = useState(MOCK_CLIENTS[0].id);
-  const [resetOpen, setResetOpen] = useState(false);
 
   useEffect(() => {
     employeesRef.current = employees;
@@ -166,7 +155,6 @@ export default function AutoAssignmentDemo() {
       const nextEmployees = getNidoAssignmentEmployees();
       setEmployees(nextEmployees);
       setState((current) => reconcileDemoState(current, nextEmployees));
-      setSimulationState((current) => reconcileDemoState(current, nextEmployees));
       setDraft((current) => {
         const normalized = reconcileDemoState({
           enabled: current.enabled,
@@ -200,7 +188,6 @@ export default function AutoAssignmentDemo() {
           const local = fromLocalConfig(config, employeesRef.current, []);
           return { enabled: local.enabled, tiers: { ...local.tiers } };
         });
-        setSimulationState((current) => fromLocalConfig(config, employeesRef.current, current.history));
         setNeedsPersistence(false);
         setNotice(sourceLabel);
         setNoticeKind("success");
@@ -229,7 +216,6 @@ export default function AutoAssignmentDemo() {
           employeesRef.current = liveEmployees;
           setEmployees(liveEmployees);
           setState((current) => reconcileDemoState(current, liveEmployees));
-          setSimulationState((current) => reconcileDemoState(current, liveEmployees));
           setDraft((current) => {
             const normalized = reconcileDemoState({
               enabled: current.enabled,
@@ -258,31 +244,12 @@ export default function AutoAssignmentDemo() {
     JSON.stringify(draft.tiers[tier]) !== JSON.stringify(state.tiers[tier]),
   );
   const canSave = !configLoading && !saving && (configDirty || needsPersistence);
-  const availableClients = useMemo(
-    () => MOCK_CLIENTS.filter((client) => client.tier === selectedTier),
-    [selectedTier],
-  );
-  const selectedClient = availableClients.find((client) => client.id === selectedClientId) ?? availableClients[0];
   const activeEligibleIds = new Set(CLIENT_TIERS.flatMap((tier) =>
     state.tiers[tier].enabled
       ? state.tiers[tier].eligibleEmployeeIds.filter((employeeId) => getEmployee(employeeId, employees)?.status === "Active")
       : [],
   ));
-  const assignedCount = simulationState.history.filter((item) => !!item.assignedEmployeeId).length;
-  const unassignedCount = simulationState.history.filter((item) => !item.assignedEmployeeId).length;
   const configuredCount = CLIENT_TIERS.filter((tier) => state.tiers[tier].enabled).length;
-
-  const commitSimulation = (next: DemoState, success: string) => {
-    setSimulationState(next);
-    try {
-      persistDemoState(next);
-      setNotice(success);
-      setNoticeKind("success");
-    } catch (error) {
-      setNotice(statusMessageFor(error));
-      setNoticeKind("error");
-    }
-  };
 
   const updateDraftTier = (tier: ClientTier, config: TierConfig) => {
     setDraft((current) => ({ ...current, tiers: { ...current.tiers, [tier]: config } }));
@@ -296,11 +263,10 @@ export default function AutoAssignmentDemo() {
       const saved = hasSession
         ? await saveLiveAssignmentConfigToSupabase(payload)
         : saveLiveAssignmentConfig(payload);
-      const next = fromLocalConfig(saved, employees, simulationState.history);
+      const next = fromLocalConfig(saved, employees, state.history);
       const nextDraft = { enabled: next.enabled, tiers: { ...next.tiers } };
       setState(next);
       setDraft(nextDraft);
-      setSimulationState((current) => ({ ...current, enabled: next.enabled, tiers: next.tiers }));
       setNeedsPersistence(false);
       setNotice(
         hasSession
@@ -325,26 +291,6 @@ export default function AutoAssignmentDemo() {
     setNoticeKind("success");
   };
 
-  const runSimulation = () => {
-    if (!selectedClient) return;
-    const { nextState, message } = simulateNext(simulationState, selectedClient, employees);
-    commitSimulation(nextState, message);
-  };
-
-  const manualReassign = (orderId: string, employeeId: string, reason: string) => {
-    const next = createReassignment(simulationState, orderId, employeeId, reason, employees);
-    commitSimulation(next, `Demo reassignment recorded for ${orderId}.`);
-  };
-
-  const resetDemo = () => {
-    const defaults = createDefaultDemoState(employees);
-    setResetOpen(false);
-    commitSimulation(
-      { ...simulationState, history: defaults.history },
-      "Local demo history reset. Live assignment rules were not changed.",
-    );
-  };
-
   const formatEmployee = (id: string | null) => getEmployee(id, employees)?.name ?? "Unassigned";
 
   return (
@@ -361,12 +307,8 @@ export default function AutoAssignmentDemo() {
             </div>
             <h2 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">Order assignment control</h2>
             <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
-              Configure tier-specific rotation for real client orders, with a separate local test bench for simulations.
+              Configure tier-specific rotation rules that control automatic assignment for new client orders.
             </p>
-            <div className="mt-4 flex items-start gap-2 rounded-md border border-amber-200/20 bg-amber-200/[0.08] px-3 py-2 text-xs leading-relaxed text-amber-100">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
-              <span><strong className="font-semibold">These saved rules control assignment for new client orders.</strong> The mock-order test bench and its history remain local to this browser.</span>
-            </div>
           </div>
           <div className="flex shrink-0 flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.06] p-4 sm:min-w-[265px] sm:flex-row sm:items-center lg:flex-col lg:items-stretch">
             <div className="flex flex-1 items-center justify-between gap-4">
@@ -403,16 +345,14 @@ export default function AutoAssignmentDemo() {
 
       {configDirty && (
         <p className="flex items-center gap-2 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900">
-          <CircleHelp className="h-4 w-4 shrink-0" /> Configuration edits are drafts. Save them before running a test to use the updated rules.
+          <CircleHelp className="h-4 w-4 shrink-0" /> Configuration edits are drafts. Save changes to apply the updated rules to new client orders.
         </p>
       )}
 
-      <section aria-label="Assignment overview" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Assignment overview" className="grid gap-3 sm:grid-cols-2">
         {[
           { label: "Enabled tiers", value: `${configuredCount} / 3`, note: state.enabled ? "Master rule is on" : "Master rule is paused", color: "text-sky-800", marker: "bg-sky-600" },
           { label: "Eligible employees", value: String(activeEligibleIds.size).padStart(2, "0"), note: "Unique active employees in enabled tiers", color: "text-indigo-800", marker: "bg-indigo-600" },
-          { label: "Assigned demo orders", value: String(assignedCount).padStart(2, "0"), note: "Mock + simulated history", color: "text-emerald-800", marker: "bg-emerald-600" },
-          { label: "Unassigned demo orders", value: String(unassignedCount).padStart(2, "0"), note: "No active route or rule available", color: "text-amber-800", marker: "bg-amber-600" },
         ].map((metric) => (
           <Card key={metric.label} className="border-slate-200 shadow-sm">
             <CardContent className="flex items-start gap-3 p-4">
@@ -444,7 +384,7 @@ export default function AutoAssignmentDemo() {
         </div>
       </section>
 
-      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(330px,0.85fr)]">
+      <section>
         <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 px-5 py-4">
             <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-700">02 / Preview</p>
@@ -482,56 +422,9 @@ export default function AutoAssignmentDemo() {
             })}
           </div>
         </div>
-
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-100 px-5 py-4">
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-700">03 / Test bench</p>
-            <h2 className="mt-1 text-base font-semibold text-slate-900">Simulate an order</h2>
-            <p className="mt-1 text-xs text-slate-500">Create a mock order and advance only its tier’s saved rotation.</p>
-          </div>
-          <div className="space-y-4 p-5">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="simulation-tier" className="mb-1.5 block text-xs font-medium text-slate-700">Client tier</label>
-                <select
-                  id="simulation-tier"
-                  value={selectedTier}
-                  onChange={(event) => {
-                    const tier = event.target.value as ClientTier;
-                    setSelectedTier(tier);
-                    setSelectedClientId(MOCK_CLIENTS.find((client) => client.tier === tier)?.id ?? "");
-                  }}
-                  className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700"
-                >
-                  {CLIENT_TIERS.map((tier) => <option key={tier} value={tier}>{tier}</option>)}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="simulation-client" className="mb-1.5 block text-xs font-medium text-slate-700">Mock client</label>
-                <select id="simulation-client" value={selectedClient?.id ?? ""} onChange={(event) => setSelectedClientId(event.target.value)} className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700">
-                  {availableClients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
-                </select>
-              </div>
-            </div>
-            <div className="rounded-lg border border-sky-100 bg-sky-50/70 p-3.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-sky-900">
-                <Zap className="h-4 w-4" /> Assignment rule check
-              </div>
-              <ul className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-sky-900/75">
-                <li>Serial round robin checks the saved order, skipping inactive employees.</li>
-                <li>Rotation advances only after a successful round-robin assignment.</li>
-                <li>Fallback assignments and unassigned orders do not advance the sequence.</li>
-              </ul>
-            </div>
-            <Button type="button" onClick={runSimulation} disabled={!selectedClient} className="h-10 w-full bg-sky-800 text-xs font-semibold text-white hover:bg-sky-900">
-              Simulate new order <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-            <p className="text-center text-[10px] leading-relaxed text-slate-400">Creates a local demo history row only. No client order or employee assignment is made.</p>
-          </div>
-        </div>
       </section>
 
-      <section className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
+      <section>
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-700">Assignment behavior</p>
           <h2 className="mt-1 text-base font-semibold text-slate-900">Rules at a glance</h2>
@@ -539,7 +432,7 @@ export default function AutoAssignmentDemo() {
             {[
               ["01", "Serial rotation", "Moves through each tier’s saved employee sequence in order."],
               ["02", "Inactive employees", "Skipped during selection; they remain visible in configuration."],
-              ["03", "Fallback handling", "Uses the selected fallback, or records an unassigned demo order."],
+              ["03", "Fallback handling", "Uses the selected fallback, or leaves the order unassigned."],
             ].map(([number, title, description]) => (
               <div key={number} className="border-l-2 border-sky-200 pl-3">
                 <span className="font-mono text-[10px] text-sky-700">{number}</span>
@@ -549,39 +442,7 @@ export default function AutoAssignmentDemo() {
             ))}
           </div>
         </div>
-        <div className="flex flex-col justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-5">
-          <div>
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-800">Local demo history</p>
-            <h2 className="mt-1 text-base font-semibold text-amber-950">Reset demo history</h2>
-            <p className="mt-1 text-xs leading-relaxed text-amber-900/75">Clear simulated orders and demo reassignments in this browser. Live assignment rules are not changed.</p>
-          </div>
-          <Button type="button" variant="outline" onClick={() => setResetOpen(true)} className="h-9 self-start border-amber-300 bg-white text-xs text-amber-900 hover:bg-amber-100">
-            <RotateCcw className="mr-2 h-3.5 w-3.5" /> Reset demo data
-          </Button>
-        </div>
       </section>
-
-      <AssignmentHistory history={simulationState.history} employees={employees} onReassign={manualReassign} />
-
-      <Dialog open={resetOpen} onOpenChange={setResetOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Reset local demo history?</DialogTitle>
-            <DialogDescription>
-              This removes simulated orders and reassignments from this browser’s demo history. Saved live tier rules and real order assignments are not changed.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
-            This action cannot be undone for this demo session.
-          </div>
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button type="button" variant="outline" onClick={() => setResetOpen(false)}>Keep demo data</Button>
-            <Button type="button" onClick={resetDemo} className="bg-amber-800 text-white hover:bg-amber-900">
-              Reset demo
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
