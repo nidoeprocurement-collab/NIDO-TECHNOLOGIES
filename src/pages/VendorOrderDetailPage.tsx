@@ -801,6 +801,7 @@ function StatusDropdown({ status, onChange, disabled, allowCancel = true, digita
     : physicalNextStatus[baseStatus];
   const itemStatuses = Array.from(new Set([
     ...(nextStatus ? [nextStatus] : []),
+    ...(digital && baseStatus === "Provisioning" && canPartiallyProvision ? ["Provisioned"] : []),
     status,
     ...(allowCancel ? ["Cancelled"] : []),
   ])).filter(option =>
@@ -1915,14 +1916,33 @@ export default function VendorOrderDetailPage() {
       const updatedLines = po.items.map((line, index) => index === itemIndex ? { ...line, status: savedStatus } : line);
       const derivedStatus = derivePOFulfillmentStatus({ ...po, items: updatedLines });
       if (isSupabaseUuid(po.vendorId)) {
-        void updatePOAndPersist(poKey, {
-          items: updatedLines,
-          ...(po.status !== "Draft"
-            ? { status: derivedStatus as StoredPO["status"] }
-            : {}),
-        }).catch((err) => {
-          toast.error(err instanceof Error ? err.message : "Failed to update PO item status in Supabase.");
-        });
+        if (digital) {
+          void updatePOAndPersist(poKey, {
+            items: updatedLines,
+            ...(po.status !== "Draft"
+              ? { status: derivedStatus as StoredPO["status"] }
+              : {}),
+          })
+            .then((persistedPO) => {
+              const reconciled = storedPOToDetail(persistedPO);
+              setItems(reconciled.items);
+              setOrderStatus(reconciled.status);
+            })
+            .catch((err) => {
+              setItems(prev => prev.map(it => it.id === id ? { ...it, status: previousStatus } : it));
+              setOrderStatus(derivePOFulfillmentStatus(po));
+              toast.error(err instanceof Error ? err.message : "Failed to update PO item status in Supabase.");
+            });
+        } else {
+          void updatePOAndPersist(poKey, {
+            items: updatedLines,
+            ...(po.status !== "Draft"
+              ? { status: derivedStatus as StoredPO["status"] }
+              : {}),
+          }).catch((err) => {
+            toast.error(err instanceof Error ? err.message : "Failed to update PO item status in Supabase.");
+          });
+        }
       } else {
         updatePO(poKey, {
           items: updatedLines,
@@ -2061,7 +2081,7 @@ export default function VendorOrderDetailPage() {
       setIsSavingPO(false);
     }
   };
-  const confirmItemProvisioned = (payload: {
+  const confirmItemProvisioned = async (payload: {
     provisioningDetails: {
       method: "activated" | "key_received_via_mail";
       howActivated?: string;
@@ -2085,6 +2105,9 @@ export default function VendorOrderDetailPage() {
       return;
     }
     const { id, name } = pendingProvisionItem;
+    const po = getPOByNumber(poKey);
+    const itemIndex = items.findIndex(it => it.id === id);
+    const previousStatus = (itemIndex >= 0 ? po?.items[itemIndex]?.status || items[itemIndex]?.status : undefined) || "Pending";
     try {
       if (payload.document) {
         handleUploadDocument(payload.document);
@@ -2092,21 +2115,30 @@ export default function VendorOrderDetailPage() {
       setItems(prev => prev.map(it => it.id === id
         ? { ...it, status: "Provisioned", provisioningDetails: payload.provisioningDetails }
         : it));
-      const po = getPOByNumber(poKey);
-      const itemIndex = items.findIndex(it => it.id === id);
       if (po && itemIndex >= 0) {
-        const previousStatus = po.items[itemIndex]?.status || items[itemIndex]?.status || "Pending";
         const updatedLines = po.items.map((line, index) => index === itemIndex
           ? { ...line, status: "Provisioned", provisioningDetails: payload.provisioningDetails }
           : line);
         const derivedStatus = derivePOFulfillmentStatus({ ...po, items: updatedLines });
-        updatePO(poKey, {
-          items: updatedLines,
-          ...(po.status !== "Draft"
-            ? { status: derivedStatus as StoredPO["status"] }
-            : {}),
-        });
-        setOrderStatus(derivedStatus);
+        if (isSupabaseUuid(po.vendorId)) {
+          const persistedPO = await updatePOAndPersist(poKey, {
+            items: updatedLines,
+            ...(po.status !== "Draft"
+              ? { status: derivedStatus as StoredPO["status"] }
+              : {}),
+          });
+          const reconciled = storedPOToDetail(persistedPO);
+          setItems(reconciled.items);
+          setOrderStatus(reconciled.status);
+        } else {
+          updatePO(poKey, {
+            items: updatedLines,
+            ...(po.status !== "Draft"
+              ? { status: derivedStatus as StoredPO["status"] }
+              : {}),
+          });
+          setOrderStatus(derivedStatus);
+        }
         const detailText = payload.provisioningDetails.method === "activated"
           ? `Method: Activated (${payload.provisioningDetails.howActivated || "—"} on ${payload.provisioningDetails.activatedAt || "—"})`
           : `Method: Key received via mail${payload.provisioningDetails.documentName ? ` · Document: ${payload.provisioningDetails.documentName}` : ""}`;
@@ -2117,8 +2149,10 @@ export default function VendorOrderDetailPage() {
       toast.success("Provisioning details saved and status updated to Provisioned.");
       setPendingProvisionItem(null);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : "Could not save provisioning details to browser storage.";
-      toast.error(`Details were not saved (${reason}). Try uploading a smaller file or clearing old browser data.`);
+      setItems(prev => prev.map(it => it.id === id ? { ...it, status: previousStatus } : it));
+      if (po) setOrderStatus(derivePOFulfillmentStatus(po));
+      const reason = err instanceof Error ? err.message : "Could not save provisioning details.";
+      toast.error(`Details were not saved (${reason}).`);
     }
   };
   const handleDeleteItem = (id: string) => {
