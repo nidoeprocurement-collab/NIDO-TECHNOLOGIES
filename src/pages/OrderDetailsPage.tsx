@@ -31,7 +31,7 @@ import {
 } from "@/lib/orderCancellationEligibility";
 import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
-import { savePO, generatePoNumber, updatePO, getAllPOs, deleteDraftPO, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
+import { savePO, generatePoNumber, updatePO, updatePOAndPersist, getAllPOs, deleteDraftPO, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
 import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import {
@@ -6208,39 +6208,106 @@ export default function MyOrderPage() {
     setPoRefreshKey(k => k + 1);
   };
 
-  const handleRejectDraftPO = (po: StoredPO) => {
+  const handleRejectDraftPO = async (po: StoredPO) => {
     const currentPO = getAllPOs().find(candidate => candidate.poNumber === po.poNumber);
     if (!currentPO || currentPO.status !== "Draft") return;
 
-    (currentPO.items || []).forEach((line, index) => {
-      if (String(line.status || "").toLowerCase() === "cancelled") return;
-      const subOrderId = line.subOrderId || currentPO.subOrderIds?.[index] || currentPO.subOrderId;
-      const subOrder = subOrders.find(item => item.id === subOrderId);
-      const productCode = line.productCode || subOrder?.productCode;
-      const quantity = Number(line.qty || subOrder?.qty || 0);
-      if (currentPO.vendorId && productCode && quantity > 0) {
-        releaseVendorReservation(
-          currentPO.vendorId,
-          productCode,
-          quantity,
-          `Draft PO ${currentPO.poNumber} rejected`,
+    const reason = "Rejected by admin";
+    const cancelledLines = (currentPO.items || []).map((line) =>
+      String(line.status || "").toLowerCase() === "cancelled"
+        ? line
+        : { ...line, status: "Cancelled", cancelReason: reason, cancelSource: "vendor-po" as const },
+    );
+    const rejectedSubOrderIds = new Set<string>(
+      (currentPO.items || [])
+        .filter((line) => String(line.status || "").toLowerCase() !== "cancelled")
+        .map((line, index) => line.subOrderId || currentPO.subOrderIds?.[index] || currentPO.subOrderId)
+        .filter(Boolean) as string[],
+    );
+
+    try {
+      if (isSupabaseUuid(currentPO.vendorId)) {
+        await updatePOAndPersist(currentPO.poNumber, {
+          ...getPOAggregateAfterLineCancellation(cancelledLines),
+          status: "Cancelled",
+          cancelReason: reason,
+        });
+      } else {
+        (currentPO.items || []).forEach((line, index) => {
+          if (String(line.status || "").toLowerCase() === "cancelled") return;
+          const subOrderId = line.subOrderId || currentPO.subOrderIds?.[index] || currentPO.subOrderId;
+          const subOrder = subOrders.find(item => item.id === subOrderId);
+          const productCode = line.productCode || subOrder?.productCode;
+          const quantity = Number(line.qty || subOrder?.qty || 0);
+          if (currentPO.vendorId && productCode && quantity > 0) {
+            releaseVendorReservation(
+              currentPO.vendorId,
+              productCode,
+              quantity,
+              `Draft PO ${currentPO.poNumber} rejected`,
+            );
+          }
+        });
+        updatePO(currentPO.poNumber, {
+          ...getPOAggregateAfterLineCancellation(cancelledLines),
+          status: "Cancelled",
+          cancelReason: reason,
+        });
+      }
+
+      if (rejectedSubOrderIds.size > 0) {
+        setSubOrders((prev) =>
+          prev.map((sub) =>
+            rejectedSubOrderIds.has(sub.id) && sub.itemStatus !== "Cancelled"
+              ? {
+                  ...sub,
+                  selectedVendorId: "",
+                  selectedVendorName: "",
+                  vendorName: "",
+                  vendorInitial: "",
+                  vendorSelectionMeta: undefined,
+                  stockAllocations: [],
+                }
+              : sub,
+          ),
+        );
+        setOrders((prev) =>
+          prev.map((ord) =>
+            ord.id !== currentPO.orderId
+              ? ord
+              : {
+                  ...ord,
+                  cartItems: (ord.cartItems || []).map((ci, idx) => {
+                    const subId = getOrderSubOrderId(ord.id, ci, idx);
+                    return rejectedSubOrderIds.has(subId)
+                      ? {
+                          ...ci,
+                          selectedVendorId: undefined,
+                          selectedVendorName: undefined,
+                          vendorAllocations: [],
+                        }
+                      : ci;
+                  }),
+                },
+          ),
         );
       }
-    });
 
-    const reason = "Rejected by admin";
-    const actor = getActivityActor("System Owner");
-    const activity = createActivityNote(
-      `Purchase Order ${currentPO.poNumber} status changed from ${currentPO.status} to Cancelled. Reason: ${reason}.`,
-      { actor, eventType: "status-change", id: `activity_po_rejected_${currentPO.poNumber}_${Date.now()}` },
-    );
-    updatePO(currentPO.poNumber, { status: "Cancelled", cancelReason: reason });
-    appendOrderActivity(currentPO.orderId, activity.text, {
-      actor,
-      eventType: "status-change",
-      id: activity.id,
-    });
-    setPoRefreshKey(k => k + 1);
+      const actor = getActivityActor("System Owner");
+      const activity = createActivityNote(
+        `Purchase Order ${currentPO.poNumber} status changed from ${currentPO.status} to Cancelled. Reason: ${reason}.`,
+        { actor, eventType: "status-change", id: `activity_po_rejected_${currentPO.poNumber}_${Date.now()}` },
+      );
+      appendOrderActivity(currentPO.orderId, activity.text, {
+        actor,
+        eventType: "status-change",
+        id: activity.id,
+      });
+      setPoRefreshKey(k => k + 1);
+      toast.success(`Draft PO ${currentPO.poNumber} rejected. You can now select a different vendor.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `Unable to reject Draft PO ${currentPO.poNumber}.`);
+    }
   };
 
   const card: any = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: 20 };
