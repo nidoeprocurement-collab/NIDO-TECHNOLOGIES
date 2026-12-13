@@ -1671,8 +1671,10 @@ export default function VendorOrderDetailPage() {
     isDraft ||
     items.some(
       (item) =>
-        !isDigitalDocumentProduct(item) &&
-        (item.status === "Shipped" || item.status === "Delivered"),
+        (!isDigitalDocumentProduct(item) &&
+          (item.status === "Shipped" || item.status === "Delivered")) ||
+        (isDigitalDocumentProduct(item) &&
+          hasDigitalLicenseBeenProvisioned(item.status, item.qty)),
     ) ||
     ["Shipped", "Partially Shipped", "Partially Delivered", "Delivered"].includes(orderStatus);
   const isAssignmentPending = Boolean(
@@ -2661,7 +2663,9 @@ export default function VendorOrderDetailPage() {
                   isDraft
                     ? "Confirm this Purchase Order before performing any actions"
                     : isCancelPODisabled
-                      ? "Cannot cancel PO once physical items are shipped"
+                      ? (isDigitalOrder
+                          ? "Cannot cancel PO once digital items are provisioned"
+                          : "Cannot cancel PO once physical items are shipped")
                       : undefined
                 }
                 onClick={() => { if (!isCancelPODisabled) setShowCancelPO(true); }}

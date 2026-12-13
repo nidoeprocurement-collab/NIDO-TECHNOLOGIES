@@ -3332,6 +3332,7 @@ function ThreeDotMenu({
   statusLockReason,
   shippedLockReason,
   deliveredLockReason,
+  provisionedLockReason,
   hideStatusUpdate = false,
 }: {
   sub: any;
@@ -3352,7 +3353,8 @@ function ThreeDotMenu({
   statusLockReason?: string;
   shippedLockReason?: string;
   deliveredLockReason?: string;
-  hideStatusUpdate?: boolean;
+  provisionedLockReason?: string;
+  hideStatusUpdate = false,
 }) {
   const [open, setOpen] = useState(false), [statusSub, setStatusSub] = useState(false);
   const [statusWarning, setStatusWarning] = useState<{ status: string; reason: string } | null>(null);
@@ -3418,6 +3420,7 @@ function ThreeDotMenu({
     if (!statusUpdatesEnabled) return "Status updates are unavailable for a cancelled item or order.";
     if (status === "Shipped" && shippedLockReason) return shippedLockReason;
     if (status === "Delivered" && deliveredLockReason) return deliveredLockReason;
+    if (status === "Provisioned" && provisionedLockReason) return provisionedLockReason;
      if (status === "Return Request Raised" && !canRaiseReturn) return "Return requests are available only for physical products.";
      if (status === "Return Request Raised" && !returnAllowed) return "The 72-hour return window has expired.";
     const currentIndex = isDigitalItem
@@ -3813,6 +3816,18 @@ export function isVendorOrderItemDelivered(orderPOs: any[], sub: any): boolean {
       return String(matchingLine.status || "").trim().toLowerCase() === "delivered";
     }
     return String(po.status || "").trim().toLowerCase() === "delivered";
+  });
+}
+
+export function isVendorOrderItemProvisioned(orderPOs: any[], sub: any): boolean {
+  const coveringPOs = orderPOs.filter(po => poCoversSubOrder(po, sub.id, sub));
+  if (coveringPOs.length === 0) return false;
+  return coveringPOs.every(po => {
+    const matchingLine = findPOLineForSubOrder(po, sub.id, sub);
+    if (matchingLine) {
+      return hasDigitalLicenseBeenProvisioned(String(matchingLine.status || ""), matchingLine.qty ?? sub.qty);
+    }
+    return hasDigitalLicenseBeenProvisioned(String(po.status || ""), sub.qty);
   });
 }
 
@@ -4346,7 +4361,8 @@ export default function MyOrderPage() {
       itemName: sub.itemName,
     });
     return digital
-      ? hasDigitalLicenseBeenProvisioned(sub.itemStatus, sub.qty)
+      ? hasDigitalLicenseBeenProvisioned(sub.itemStatus, sub.qty) ||
+        isVendorOrderItemProvisioned(orderPOs, sub)
       : sub.itemStatus === "Shipped" || sub.itemStatus === "Delivered";
   });
   // Delivered orders normally lock Documents & Notes. A live return request
@@ -4462,6 +4478,14 @@ export default function MyOrderPage() {
       return;
     }
     if (isDigitalDocumentProduct(target)) {
+      if (
+        status === "Provisioned" &&
+        hasOrderProcurementFlow &&
+        !isVendorOrderItemProvisioned(orderPOs, target)
+      ) {
+        toast.error("Mark this item as Provisioned in Vendor Order Details before updating it to Provisioned.");
+        return;
+      }
       const currentIndex = getDigitalFulfillmentStatusIndex(target.itemStatus, target.qty);
       const nextIndex = getDigitalFulfillmentStatusIndex(status, target.qty);
       const canPartiallyProvision = Number.isInteger(Number(target.qty)) && Number(target.qty) > 1;
@@ -4956,7 +4980,9 @@ export default function MyOrderPage() {
       target.itemStatus === "Cancelled" ||
       target.itemStatus === "Shipped" ||
       target.itemStatus === "Delivered" ||
-      (isDigitalDocumentProduct(target) && hasDigitalLicenseBeenProvisioned(target.itemStatus, target.qty)) ||
+      (isDigitalDocumentProduct(target) &&
+        (hasDigitalLicenseBeenProvisioned(target.itemStatus, target.qty) ||
+          isVendorOrderItemProvisioned(orderPOs, target))) ||
       RETURN_WORKFLOW_STATUSES.includes(target.itemStatus)
     ) return;
 
@@ -6638,8 +6664,10 @@ export default function MyOrderPage() {
                   });
                   const subPresentation = getDocumentProductPresentation(sub, { quantity: sub.qty });
                   const isSubOrderCancelled = sub.itemStatus === "Cancelled";
-                  const digitalCancellationLocked = subIsDigital &&
-                    hasDigitalLicenseBeenProvisioned(sub.itemStatus, sub.qty);
+                  const digitalCancellationLocked = subIsDigital && (
+                    hasDigitalLicenseBeenProvisioned(sub.itemStatus, sub.qty) ||
+                    isVendorOrderItemProvisioned(allOrderPOs, sub)
+                  );
                   // A cancelled sub-order is fully inactive in this view. Do
                   // not expose stale PO/vendor projections or action handlers.
                     const allOrderPOs = Object.values(createdPOs) as any[];
@@ -7175,6 +7203,11 @@ export default function MyOrderPage() {
                             deliveredLockReason={
                               isPhysicalProduct(sub) && !attachedProformaSubOrderIds.has(sub.id)
                                 ? "Generate and attach the Proforma Invoice in the Documents tab before marking this item as Delivered."
+                                : undefined
+                            }
+                            provisionedLockReason={
+                              subIsDigital && hasOrderProcurementFlow && !isVendorOrderItemProvisioned(orderPOs, sub)
+                                ? "Mark this item as Provisioned in Vendor Order Details before updating it to Provisioned."
                                 : undefined
                             }
                           />
