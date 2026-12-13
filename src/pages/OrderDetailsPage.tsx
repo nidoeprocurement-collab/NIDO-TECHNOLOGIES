@@ -3354,7 +3354,7 @@ function ThreeDotMenu({
   shippedLockReason?: string;
   deliveredLockReason?: string;
   provisionedLockReason?: string;
-  hideStatusUpdate = false,
+  hideStatusUpdate?: boolean;
 }) {
   const [open, setOpen] = useState(false), [statusSub, setStatusSub] = useState(false);
   const [statusWarning, setStatusWarning] = useState<{ status: string; reason: string } | null>(null);
