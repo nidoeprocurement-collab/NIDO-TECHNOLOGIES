@@ -6664,13 +6664,13 @@ export default function MyOrderPage() {
                   });
                   const subPresentation = getDocumentProductPresentation(sub, { quantity: sub.qty });
                   const isSubOrderCancelled = sub.itemStatus === "Cancelled";
+                  const allOrderPOs = Object.values(createdPOs) as any[];
                   const digitalCancellationLocked = subIsDigital && (
                     hasDigitalLicenseBeenProvisioned(sub.itemStatus, sub.qty) ||
                     isVendorOrderItemProvisioned(allOrderPOs, sub)
                   );
                   // A cancelled sub-order is fully inactive in this view. Do
                   // not expose stale PO/vendor projections or action handlers.
-                    const allOrderPOs = Object.values(createdPOs) as any[];
                     const hasShipmentStarted = allOrderPOs.some((po: any) =>
                       hasPOItemShipmentStarted(po, sub.id, sub),
                     );
