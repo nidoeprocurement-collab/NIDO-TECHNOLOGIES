@@ -48,7 +48,6 @@ import { getClientSLA } from "@/lib/slaEngine";
 import { computeSLAStatus, parseLooseDate, type SLAStatus } from "@/lib/slaUtils";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
 import OrderDetailsSummaryCard from "@/pages/OrderDetailsSummaryCard";
-import { SecureProvisioningModal } from "@/components/provisioning/SecureProvisioningModal";
 import {
   calculateRemainingOrderPricing,
   getOrderLineUnitPriceInclusive,
@@ -2773,7 +2772,6 @@ function ProvisionedDeliveryModal({
   vendorNotes,
   vendorDocument,
   vendorSecureDeliveryUrl,
-  onOpenSecureProvisioning,
   onSave,
   onClose,
 }: {
@@ -2787,7 +2785,6 @@ function ProvisionedDeliveryModal({
   vendorNotes?: string;
   vendorDocument?: any;
   vendorSecureDeliveryUrl?: string;
-  onOpenSecureProvisioning?: () => void;
   onSave: (payload: {
     method: "activated" | "key_received_via_mail";
     howActivated?: string;
@@ -2852,23 +2849,6 @@ function ProvisionedDeliveryModal({
           <div style={{ fontSize: 13, color: "#4b5563" }}>
             Item: <strong style={{ color: "#111827" }}>{itemName}</strong>
           </div>
-
-          {onOpenSecureProvisioning && (
-            <div style={{ padding: "10px 12px", borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-              <div style={{ fontSize: 12, color: "#1e40af", lineHeight: 1.4 }}>
-                <strong>NIDO Secure Provisioning &amp; Licence Delivery</strong>
-                <div style={{ fontSize: 11, color: "#3b82f6" }}>Manage keys, AES-256-GCM encryption, OTP verification, assignments &amp; history.</div>
-              </div>
-              <button
-                type="button"
-                data-confirmation-skip
-                onClick={onOpenSecureProvisioning}
-                style={{ padding: "6px 12px", borderRadius: 7, border: "1px solid #2563eb", background: "#2563eb", color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}
-              >
-                Open Workspace
-              </button>
-            </div>
-          )}
 
           {/* Method selector: locked to vendor selection when available */}
           <div style={{ display: "grid", gridTemplateColumns: lockedMethod ? "1fr" : "1fr 1fr", gap: 10 }}>
@@ -4217,13 +4197,6 @@ export default function MyOrderPage() {
       documentDataUrl?: string;
       savedAt?: string;
     };
-  } | null>(null);
-  const [secureProvisioningTarget, setSecureProvisioningTarget] = useState<{
-    subId: string;
-    itemName: string;
-    qty: number;
-    recipientEmail?: string;
-    recipientMobile?: string;
   } | null>(null);
   const [provisionedUploadPrompt, setProvisionedUploadPrompt] = useState<{ subId: string; itemName: string } | null>(null);
   const [licenseUploadRequest, setLicenseUploadRequest] = useState<{ id: number; itemName: string } | null>(null);
@@ -7611,16 +7584,6 @@ export default function MyOrderPage() {
           vendorNotes={provisionedDeliveryTarget.vendorNotes}
           vendorDocument={provisionedDeliveryTarget.vendorDocument}
           vendorSecureDeliveryUrl={provisionedDeliveryTarget.vendorSecureDeliveryUrl}
-          onOpenSecureProvisioning={() => {
-            const matchedSub = subOrders.find(s => s.id === provisionedDeliveryTarget.subId);
-            setSecureProvisioningTarget({
-              subId: provisionedDeliveryTarget.subId,
-              itemName: provisionedDeliveryTarget.itemName,
-              qty: matchedSub?.qty || 1,
-              recipientEmail: provisionedDeliveryTarget.deliveryEmail || provisionedClientEmails[0]?.value || "",
-              recipientMobile: clientInfo?.phone || "",
-            });
-          }}
           onSave={saveProvisionedDelivery}
           onClose={() => setProvisionedDeliveryTarget(null)}
         />
@@ -7631,31 +7594,6 @@ export default function MyOrderPage() {
             <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
               <div style={{ fontSize: 13, color: "#4b5563" }}>
                 Item: <strong style={{ color: "#111827" }}>{viewingProvisionDetails.itemName}</strong>
-              </div>
-              <div style={{ padding: "10px 12px", borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                <div style={{ fontSize: 12, color: "#1e40af", lineHeight: 1.4 }}>
-                  <strong>NIDO Secure Provisioning &amp; Licence Delivery</strong>
-                  <div style={{ fontSize: 11, color: "#3b82f6" }}>Manage keys, AES-256-GCM encryption, OTP verification, assignments &amp; history.</div>
-                </div>
-                <button
-                  type="button"
-                  data-confirmation-skip
-                  onClick={() => {
-                    const matchedSub = subOrders.find(
-                      s => s.id === viewingProvisionDetails.subId || s.itemName === viewingProvisionDetails.itemName,
-                    );
-                    setSecureProvisioningTarget({
-                      subId: viewingProvisionDetails.subId || matchedSub?.id || `${orderId}-LIC`,
-                      itemName: viewingProvisionDetails.itemName,
-                      qty: viewingProvisionDetails.qty || matchedSub?.qty || 1,
-                      recipientEmail: viewingProvisionDetails.details.recipients?.[0] || provisionedClientEmails[0]?.value || "",
-                      recipientMobile: clientInfo?.phone || "",
-                    });
-                  }}
-                  style={{ padding: "6px 12px", borderRadius: 7, border: "1px solid #2563eb", background: "#2563eb", color: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}
-                >
-                  Open Workspace
-                </button>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: 10, borderBottom: "1px solid #f3f4f6" }}>
                 <span style={{ color: "#6b7280", fontWeight: 500 }}>Provisioning Method</span>
@@ -7784,19 +7722,6 @@ export default function MyOrderPage() {
             </div>
           </ModalBox>
         </Overlay>
-      )}
-      {secureProvisioningTarget && (
-        <SecureProvisioningModal
-          open={Boolean(secureProvisioningTarget)}
-          onClose={() => setSecureProvisioningTarget(null)}
-          orderId={String(orderId || "")}
-          subOrderId={secureProvisioningTarget.subId}
-          clientName={clientInfo?.name || order?.client || "Client"}
-          productName={secureProvisioningTarget.itemName}
-          purchasedQuantity={secureProvisioningTarget.qty}
-          defaultRecipientEmail={secureProvisioningTarget.recipientEmail}
-          defaultRecipientMobile={secureProvisioningTarget.recipientMobile}
-        />
       )}
       {pendingCancelStatus && <CancelOrderStatusModal onConfirm={handleCancelOrder} onClose={() => setPendingCancelStatus(false)} />}
       {pendingItemDelivered && (

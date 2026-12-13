@@ -2647,13 +2647,13 @@ export default function VendorOrderDetailPage() {
           </div>
           {!isCancelled && !isAssignmentPending && canEditVendorOrders && (
             <div style={{ display: "flex", gap: 10, flexShrink: 0 }}>
-              {!isDraft && (
+              {!isDraft && !isDigitalOrder && (
                 <button
                   type="button"
                   onClick={() => setGrnModalOpen(true)}
                   style={{ padding: "9px 16px", border: "1px solid #bfdbfe", borderRadius: 8, background: "#eff6ff", color: "#1d4ed8", cursor: "pointer", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
                 >
-                  {isDigitalOrder ? "Record Provisioning / Inspect" : "Record GRN / Inspect"}
+                  Record GRN / Inspect
                 </button>
               )}
               <button
@@ -2698,13 +2698,14 @@ export default function VendorOrderDetailPage() {
         )}
 
         {/* Cancellation Reason Banner */}
+        {!isDigitalOrder && (
         <GrnInspectionModal
           open={grnModalOpen}
           onOpenChange={setGrnModalOpen}
           poNumber={initialData.poNumber}
           vendorName={initialData.vendorName}
-          receivedBy={isDigitalOrder ? "Procurement Team" : "Warehouse Team"}
-          isDigital={isDigitalOrder}
+          receivedBy="Warehouse Team"
+          isDigital={false}
           lines={items
             .filter((it) => String(it.status || "").toLowerCase() !== "cancelled")
             .map((it) => ({
@@ -2749,6 +2750,7 @@ export default function VendorOrderDetailPage() {
               .catch(() => undefined);
           }}
         />
+        )}
         {isMasterOrderCancelled && (
           <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 9, padding: "12px 18px", marginTop: 14, marginBottom: 4, display: "flex", alignItems: "flex-start", gap: 10 }}>
             <span style={{ color: "#dc2626", fontSize: 16, flexShrink: 0, marginTop: 1 }}>ℹ</span>
