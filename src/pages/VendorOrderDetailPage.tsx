@@ -26,6 +26,7 @@ import { useMyOrders, isOrderAssignmentCompleted } from "@/contexts/MyOrdersCont
 import { appendOrderActivity, createActivityNote, getActivityActor } from "@/lib/orderActivityStore";
 import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
+import { createDigitalKeyDeliveryInSupabase } from "@/lib/digitalKeyDeliveryApi";
 import { recordDeliveryTrackingUpdateInSupabase } from "@/lib/deliveryTrackingApi";
 import { recordPartialDispatchInSupabase } from "@/lib/itemLifecycleApi";
 import { useAuth } from "@/contexts/AuthContext";
@@ -2088,6 +2089,8 @@ export default function VendorOrderDetailPage() {
       activatedAt?: string;
       notes?: string;
       documentName?: string;
+      secureDeliveryToken?: string;
+      secureDeliveryUrl?: string;
       savedAt: string;
     };
     document?: any;
@@ -2109,15 +2112,39 @@ export default function VendorOrderDetailPage() {
     const itemIndex = items.findIndex(it => it.id === id);
     const previousStatus = (itemIndex >= 0 ? po?.items[itemIndex]?.status || items[itemIndex]?.status : undefined) || "Pending";
     try {
+      let nextProvisioningDetails = { ...payload.provisioningDetails };
+      if (
+        nextProvisioningDetails.method === "key_received_via_mail" &&
+        payload.document?.dataUrl &&
+        po &&
+        itemIndex >= 0
+      ) {
+        const subOrderId = po.items[itemIndex]?.subOrderId || po.subOrderIds?.[itemIndex] || po.subOrderId || id;
+        const createdDelivery = await createDigitalKeyDeliveryInSupabase({
+          orderNumber: po.orderId || "",
+          subOrderId,
+          poNumber: po.poNumber,
+          itemName: name,
+          notes: nextProvisioningDetails.notes,
+          fileName: payload.document.name || nextProvisioningDetails.documentName || "license-key",
+          fileMimeType: payload.document.ext,
+          fileDataUrl: payload.document.dataUrl,
+        });
+        nextProvisioningDetails = {
+          ...nextProvisioningDetails,
+          secureDeliveryToken: createdDelivery.token,
+          secureDeliveryUrl: createdDelivery.url,
+        };
+      }
       if (payload.document) {
         handleUploadDocument(payload.document);
       }
       setItems(prev => prev.map(it => it.id === id
-        ? { ...it, status: "Provisioned", provisioningDetails: payload.provisioningDetails }
+        ? { ...it, status: "Provisioned", provisioningDetails: nextProvisioningDetails }
         : it));
       if (po && itemIndex >= 0) {
         const updatedLines = po.items.map((line, index) => index === itemIndex
-          ? { ...line, status: "Provisioned", provisioningDetails: payload.provisioningDetails }
+          ? { ...line, status: "Provisioned", provisioningDetails: nextProvisioningDetails }
           : line);
         const derivedStatus = derivePOFulfillmentStatus({ ...po, items: updatedLines });
         if (isSupabaseUuid(po.vendorId)) {
@@ -2139,14 +2166,18 @@ export default function VendorOrderDetailPage() {
           });
           setOrderStatus(derivedStatus);
         }
-        const detailText = payload.provisioningDetails.method === "activated"
-          ? `Method: Activated (${payload.provisioningDetails.howActivated || "—"} on ${payload.provisioningDetails.activatedAt || "—"})`
-          : `Method: Key received via mail${payload.provisioningDetails.documentName ? ` · Document: ${payload.provisioningDetails.documentName}` : ""}`;
+        const detailText = nextProvisioningDetails.method === "activated"
+          ? `Method: Activated (${nextProvisioningDetails.howActivated || "—"} on ${nextProvisioningDetails.activatedAt || "—"})`
+          : `Method: Key received via mail${nextProvisioningDetails.documentName ? ` · Document: ${nextProvisioningDetails.documentName}` : ""}`;
         const text = `${name} status changed from ${previousStatus} to Provisioned. ${detailText}`;
         const activity = makePOActivity(text, "status-change", `activity_item_provisioned_${poKey}_${id}_${Date.now()}`);
         recordPOActivity(activity);
       }
-      toast.success("Provisioning details saved and status updated to Provisioned.");
+      toast.success(
+        nextProvisioningDetails.secureDeliveryUrl
+          ? "Provisioning details saved, status updated to Provisioned, and OTP-protected download link generated."
+          : "Provisioning details saved and status updated to Provisioned.",
+      );
       setPendingProvisionItem(null);
     } catch (err) {
       setItems(prev => prev.map(it => it.id === id ? { ...it, status: previousStatus } : it));
@@ -3006,7 +3037,7 @@ export default function VendorOrderDetailPage() {
                   <StatusDropdown
                     status={item.status}
                     onChange={s => handleItemStatusChange(item.id, s)}
-                    disabled={isDraft || isCancelled || !canEditVendorOrders || item.status === "Cancelled" || item.status === "Validated" || item.status === "Delivered"}
+                    disabled={isDraft || isCancelled || !canEditVendorOrders || item.status === "Cancelled" || (isDigitalDocumentProduct(item) && item.status === "Provisioned") || item.status === "Validated" || item.status === "Delivered"}
                     allowCancel={false}
                     digital={isDigitalDocumentProduct(item)}
                     quantity={item.qty}
@@ -3535,7 +3566,7 @@ export default function VendorOrderDetailPage() {
                       return (
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <span style={{ fontWeight: 600, color: "#111827" }}>{docName || "—"}</span>
-                          {matchedDoc?.dataUrl && docName && (
+                          {matchedDoc?.dataUrl && docName && !viewingProvisionDetails.details.secureDeliveryUrl && (
                             <button
                               type="button"
                               onClick={() => {
@@ -3573,6 +3604,20 @@ export default function VendorOrderDetailPage() {
                     })()}
                   </div>
                 </>
+              )}
+
+              {viewingProvisionDetails.details.secureDeliveryUrl && (
+                <div style={{ padding: "10px 12px", borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe" }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: "#1e40af", marginBottom: 4 }}>OTP-Protected Download Link</div>
+                  <a
+                    href={viewingProvisionDetails.details.secureDeliveryUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: 12, color: "#2563eb", wordBreak: "break-all", textDecoration: "underline" }}
+                  >
+                    {viewingProvisionDetails.details.secureDeliveryUrl}
+                  </a>
+                </div>
               )}
 
               {viewingProvisionDetails.details.savedAt && (

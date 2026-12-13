@@ -1,28 +1,22 @@
 const DIGITAL_FULFILLMENT_STAGES = [
   "Pending",
-  "Processing",
   "Provisioning",
-  "Partially Provisioned",
   "Provisioned",
-  "Activated",
-  "Completed",
+  "Activated & Completed",
 ];
 
 const VENDOR_DIGITAL_FULFILLMENT_STAGES = [
   "Pending",
-  "Processing",
   "Provisioning",
-  "Partially Provisioned",
   "Provisioned",
-  "Validated",
 ];
 
-/** Digital fulfillment has its own stages; quantities are recorded from actual work, never estimated. */
+/** Digital fulfillment stages for Order Details: Pending -> Provisioning -> Provisioned -> Activated & Completed. */
 export function getDigitalFulfillmentStatusSequence(_quantity?: number | string): string[] {
   return [...DIGITAL_FULFILLMENT_STAGES];
 }
 
-/** Vendor-facing digital fulfillment stops at Validated (Ready to move for clients) instead of Activated/Completed. */
+/** Vendor-facing digital fulfillment stages for PO Details: Pending -> Provisioning -> Provisioned. */
 export function getVendorDigitalFulfillmentStatusSequence(_quantity?: number | string): string[] {
   return [...VENDOR_DIGITAL_FULFILLMENT_STAGES];
 }
@@ -49,99 +43,79 @@ export function deriveDigitalFulfillmentStatus(
 ): string {
   if (lines.length === 0) return "Pending";
 
-  const records = lines.map((line) => {
-    const quantity = Number(line.quantity);
-    const total = Number.isFinite(quantity) && quantity > 0 ? Math.round(quantity) : 0;
-    const status = String(line.status || "Pending").trim();
-    const index = getDigitalFulfillmentStatusIndex(status);
-    const stage = index >= 0
-      ? DIGITAL_FULFILLMENT_STAGES[index]
-      : status.replace(/\s+\([^)]*\)$/, "");
-    const partial = status.match(/^Partially Provisioned\s*\((\d+)\/(\d+)\)$/i);
-    const provisioned = partial && Number(partial[2]) === total
-      ? Number(partial[1])
-      : index >= 4
-        ? total
-        : index === 3
-          ? null
-          : 0;
-    return { stage, index, total, provisioned };
-  });
+  const indices = lines.map((line) => getDigitalFulfillmentStatusIndex(String(line.status || "Pending").trim()));
 
-  if (records.every((record) => record.index >= 6)) return "Completed";
-  if (records.every((record) => record.index >= 5)) return "Activated";
-  if (records.every((record) => record.index >= 4)) return "Provisioned";
-
-  const totalQuantity = records.reduce((sum, record) => sum + record.total, 0);
-  const countsKnown = records.every((record) => record.provisioned !== null);
-  const provisionedQuantity = records.reduce(
-    (sum, record) => sum + (record.provisioned ?? 0),
-    0,
-  );
-  if (!countsKnown) return "Partially Provisioned";
-  if (provisionedQuantity > 0 && provisionedQuantity < totalQuantity) {
-    return "Partially Provisioned";
-  }
-  if (totalQuantity > 0 && provisionedQuantity >= totalQuantity) return "Provisioned";
-
-  if (records.every((record) => record.stage === records[0].stage)) return records[0].stage;
-  if (records.some((record) => record.index >= 2)) return "Provisioning";
-  if (records.some((record) => record.index >= 1)) return "Processing";
+  if (indices.every((index) => index >= 3)) return "Activated & Completed";
+  if (indices.every((index) => index >= 2)) return "Provisioned";
+  if (indices.some((index) => index >= 1)) return "Provisioning";
   return "Pending";
 }
 
-/** Finds a digital stage even if its saved count label predates a quantity edit. */
+/** Finds a digital stage in Order Details, mapping legacy stages cleanly. */
 export function getDigitalFulfillmentStatusIndex(
   status: string,
   quantity?: number | string,
 ): number {
   const sequence = getDigitalFulfillmentStatusSequence(quantity);
   const normalizedStatus = String(status || "").trim();
-  if (normalizedStatus.toLowerCase() === "confirmed") {
-    return sequence.indexOf("Processing");
+  const lower = normalizedStatus.toLowerCase();
+  if (lower === "confirmed" || lower === "processing") {
+    return sequence.indexOf("Provisioning");
   }
 
   const stage = normalizedStatus.replace(/\s+\([^)]*\)$/, "");
-  if (stage === "Validated") {
-    return sequence.indexOf("Activated");
+  const stageLower = stage.toLowerCase();
+  if (stageLower === "partially provisioned") {
+    return sequence.indexOf("Provisioning");
   }
-  return sequence.findIndex((option) => option === stage);
+  if (stageLower === "validated") {
+    return sequence.indexOf("Provisioned");
+  }
+  if (stageLower === "activated" || stageLower === "completed" || stageLower === "activated & completed") {
+    return sequence.indexOf("Activated & Completed");
+  }
+  return sequence.findIndex((option) => option.toLowerCase() === stageLower);
 }
 
-/** Finds a vendor-facing digital stage, mapping legacy Activated/Completed to Validated. */
+/** Finds a vendor-facing digital stage in PO Details (Pending -> Provisioning -> Provisioned). */
 export function getVendorDigitalFulfillmentStatusIndex(
   status: string,
   quantity?: number | string,
 ): number {
   const sequence = getVendorDigitalFulfillmentStatusSequence(quantity);
   const normalizedStatus = String(status || "").trim();
-  if (normalizedStatus.toLowerCase() === "confirmed") {
-    return sequence.indexOf("Processing");
+  const lower = normalizedStatus.toLowerCase();
+  if (lower === "confirmed" || lower === "processing") {
+    return sequence.indexOf("Provisioning");
   }
 
   const stage = normalizedStatus.replace(/\s+\([^)]*\)$/, "");
-  if (stage === "Activated" || stage === "Completed") {
-    return sequence.indexOf("Validated");
+  const stageLower = stage.toLowerCase();
+  if (stageLower === "partially provisioned") {
+    return sequence.indexOf("Provisioning");
   }
-  return sequence.findIndex((option) => option === stage);
+  if (stageLower === "validated" || stageLower === "activated" || stageLower === "completed" || stageLower === "activated & completed") {
+    return sequence.indexOf("Provisioned");
+  }
+  return sequence.findIndex((option) => option.toLowerCase() === stageLower);
 }
 
 export function deriveVendorDigitalFulfillmentStatus(
   lines: Array<{ status: string; quantity: number | string }>,
 ): string {
-  const derived = deriveDigitalFulfillmentStatus(lines);
-  if (derived === "Activated" || derived === "Completed") {
-    return "Validated";
-  }
-  return derived;
+  if (lines.length === 0) return "Pending";
+  const indices = lines.map((line) => getVendorDigitalFulfillmentStatusIndex(String(line.status || "Pending").trim()));
+  if (indices.every((index) => index >= 2)) return "Provisioned";
+  if (indices.some((index) => index >= 1)) return "Provisioning";
+  return "Pending";
 }
 
-/** The digital equivalent of shipment progress begins when any license is provisioned. */
+/** The digital equivalent of shipment progress begins when the item is Provisioned. */
 export function hasDigitalLicenseBeenProvisioned(
   status: string,
   quantity?: number | string,
 ): boolean {
   const currentIndex = getDigitalFulfillmentStatusIndex(status, quantity);
-  const provisionedIndex = getDigitalFulfillmentStatusIndex("Partially Provisioned", quantity);
+  const provisionedIndex = getDigitalFulfillmentStatusIndex("Provisioned", quantity);
   return provisionedIndex >= 0 && currentIndex >= provisionedIndex;
 }

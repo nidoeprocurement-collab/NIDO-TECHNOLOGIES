@@ -109,6 +109,8 @@ export interface POLineItem {
     activatedAt?: string;
     notes?: string;
     documentName?: string;
+    secureDeliveryToken?: string;
+    secureDeliveryUrl?: string;
     savedAt: string;
   };
   tracking?: {

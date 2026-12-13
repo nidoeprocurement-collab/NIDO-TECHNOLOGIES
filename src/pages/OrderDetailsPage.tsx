@@ -139,6 +139,7 @@ const ALL_STATUS_MAP = {
   "Partially Provisioned": { bg: "#fffbeb", color: "#92400e", border: "#fcd34d" },
   Provisioned: { bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" },
   Activated: { bg: "#f0fdf4", color: "#166534", border: "#bbf7d0" },
+  "Activated & Completed": { bg: "#f0fdf4", color: "#166534", border: "#bbf7d0" },
   Completed: { bg: "#f0fdf4", color: "#166534", border: "#bbf7d0" },
 };
 
@@ -2771,6 +2772,7 @@ function ProvisionedDeliveryModal({
   vendorActivatedAt,
   vendorNotes,
   vendorDocument,
+  vendorSecureDeliveryUrl,
   onOpenSecureProvisioning,
   onSave,
   onClose,
@@ -2784,6 +2786,7 @@ function ProvisionedDeliveryModal({
   vendorActivatedAt?: string;
   vendorNotes?: string;
   vendorDocument?: any;
+  vendorSecureDeliveryUrl?: string;
   onOpenSecureProvisioning?: () => void;
   onSave: (payload: {
     method: "activated" | "key_received_via_mail";
@@ -2792,6 +2795,7 @@ function ProvisionedDeliveryModal({
     notes?: string;
     recipients?: string[];
     document?: any;
+    secureDeliveryUrl?: string;
   }) => Promise<void> | void;
   onClose: () => void;
 }) {
@@ -2833,6 +2837,8 @@ function ProvisionedDeliveryModal({
       await onSave({
         method: "key_received_via_mail",
         notes: mailNotes.trim() || undefined,
+        document: vendorDocument,
+        secureDeliveryUrl: vendorSecureDeliveryUrl,
       });
     } finally {
       setSubmitting(false);
@@ -2947,15 +2953,36 @@ function ProvisionedDeliveryModal({
               </div>
             </>
           ) : (
-            <div>
-              <label style={lbSt}>Notes (optional)</label>
-              <textarea
-                rows={3}
-                value={mailNotes}
-                onChange={e => setMailNotes(e.target.value)}
-                placeholder="Add notes to save in Order Notes..."
-                style={{ ...inSt, resize: "vertical" }}
-              />
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div>
+                <label style={lbSt}>Key / Mail Details</label>
+                <textarea
+                  rows={3}
+                  value={mailNotes}
+                  onChange={e => setMailNotes(e.target.value)}
+                  placeholder="Key / Mail details from Vendor PO..."
+                  style={{ ...inSt, resize: "vertical" }}
+                />
+              </div>
+              {vendorSecureDeliveryUrl ? (
+                <div style={{ padding: "10px 12px", borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe" }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: "#1e40af", marginBottom: 4 }}>
+                    OTP-Protected Download Link (sent to client on Save Details)
+                  </div>
+                  <a
+                    href={vendorSecureDeliveryUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: 12, color: "#2563eb", wordBreak: "break-all", textDecoration: "underline" }}
+                  >
+                    {vendorSecureDeliveryUrl}
+                  </a>
+                </div>
+              ) : vendorDocument?.name ? (
+                <div style={{ fontSize: 12, color: "#4b5563" }}>
+                  Key File: <strong>{vendorDocument.name}</strong>
+                </div>
+              ) : null}
             </div>
           )}
 
@@ -4159,6 +4186,7 @@ export default function MyOrderPage() {
     vendorActivatedAt?: string;
     vendorNotes?: string;
     vendorDocument?: any;
+    vendorSecureDeliveryUrl?: string;
   } | null>(null);
   const [viewingProvisionDetails, setViewingProvisionDetails] = useState<{
     subId?: string;
@@ -4465,6 +4493,7 @@ export default function MyOrderPage() {
         vendorActivatedAt: vp?.activatedAt,
         vendorNotes: vp?.notes,
         vendorDocument: vendorDoc,
+        vendorSecureDeliveryUrl: vp?.secureDeliveryUrl,
       });
       return;
     }
@@ -4589,6 +4618,7 @@ export default function MyOrderPage() {
     notes?: string;
     recipients?: string[];
     document?: any;
+    secureDeliveryUrl?: string;
   }) => {
     const target = provisionedDeliveryTarget;
     if (!target) return;
@@ -4623,38 +4653,19 @@ export default function MyOrderPage() {
       return;
     }
 
-    const recipients = payload.recipients || [];
+    const recipients = payload.recipients?.length
+      ? payload.recipients
+      : provisionedClientEmails.map(e => e.value);
     const doc = payload.document;
-    if (doc) {
-      const docsKey = `nido_order_docs_${orderId}`;
-      try {
-        const existingDocs = JSON.parse(localStorage.getItem(docsKey) || "null") || [];
-        const alreadyAttached = Array.isArray(existingDocs) && existingDocs.some(
-          (d: any) => d.id === doc.id || (d.name === doc.name && d.dataUrl === doc.dataUrl),
-        );
-        if (!alreadyAttached) {
-          const nextDocs = [...(Array.isArray(existingDocs) ? existingDocs : []), doc];
-          localStorage.setItem(docsKey, JSON.stringify(nextDocs));
-          window.dispatchEvent(new CustomEvent("orderDocsUpdated", { detail: { orderId } }));
-        }
-      } catch {
-        // Ignore localStorage quota failures during doc sync
-      }
-    }
+    const secureUrl = payload.secureDeliveryUrl;
 
-    const base64Content = typeof doc?.dataUrl === "string" && doc.dataUrl.includes(",")
-      ? doc.dataUrl.slice(doc.dataUrl.indexOf(",") + 1)
-      : "";
     const dispatchRes = recipients.length > 0
       ? await dispatchPlatformEmail({
           category: "procurement_notification",
           to: recipients,
           subject: `Digital License Delivery — Order ${orderId} (${target.itemName})`,
-          htmlBody: `<p>Hello ${order?.client || "Client"},</p><p>Your digital item <strong>${target.itemName}</strong> for order <strong>${orderId}</strong> has been provisioned.</p><p>Notes: ${payload.notes || "—"}</p>`,
-          textBody: `Digital item ${target.itemName} for order ${orderId} has been provisioned. Notes: ${payload.notes || "—"}`,
-          attachments: base64Content && doc?.name
-            ? [{ filename: doc.name, content: base64Content }]
-            : [],
+          htmlBody: `<p>Hello ${order?.client || "Client"},</p><p>Your digital item <strong>${target.itemName}</strong> for order <strong>${orderId}</strong> has been provisioned.</p>${secureUrl ? `<p>Click the link below to download your license key file (a 6-digit OTP will be sent to the Client Admin email for verification):</p><p><a href="${secureUrl}">${secureUrl}</a></p>` : ""}<p>Notes: ${payload.notes || "—"}</p>`,
+          textBody: `Digital item ${target.itemName} for order ${orderId} has been provisioned.${secureUrl ? ` Secure download link (6-digit OTP required): ${secureUrl}` : ""} Notes: ${payload.notes || "—"}`,
           referenceType: "order",
           referenceId: orderId,
         })
@@ -4673,6 +4684,7 @@ export default function MyOrderPage() {
         notes: payload.notes || "",
         recipients,
         documentName: doc?.name || "",
+        secureDeliveryUrl: secureUrl || "",
         savedAt: new Date().toLocaleDateString("en-IN"),
       },
     };
@@ -7348,13 +7360,14 @@ export default function MyOrderPage() {
                                         const updatedLineItems = (po.items || []).map((li: any) =>
                                           String(li.status || "").toLowerCase() === "cancelled"
                                             ? li
-                                            : { ...li, status: "Processing" },
+                                            : { ...li, status: isDigitalDocumentProduct(li) ? "Provisioning" : "Processing" },
                                         );
                                         updatePO(po.poNumber, { status: "Confirmed", items: updatedLineItems });
                                       }
+                                      const poAllDigital = (po.items || []).length > 0 && (po.items || []).every((li: any) => isDigitalDocumentProduct(li));
                                       const actor = getActivityActor("System Owner");
                                       const confirmationActivity = createActivityNote(
-                                        `Purchase Order ${po.poNumber} status changed from Pending to Processing.`,
+                                        `Purchase Order ${po.poNumber} status changed from Pending to ${poAllDigital ? "Provisioning" : "Processing"}.`,
                                         { actor, eventType: "status-change", id: `activity_po_confirmed_${po.poNumber}_${Date.now()}` },
                                       );
                                       appendOrderActivity(po.orderId, confirmationActivity.text, {
@@ -7366,7 +7379,7 @@ export default function MyOrderPage() {
                                       setSubOrders(prev => prev.map(sub =>
                                         poCoversSubOrder(po, sub.id) &&
                                         (sub.itemStatus === "Pending" || sub.itemStatus === "Confirmed")
-                                          ? { ...sub, itemStatus: "Processing", updatedOn }
+                                          ? { ...sub, itemStatus: isDigitalDocumentProduct(sub) ? "Provisioning" : "Processing", updatedOn }
                                           : sub,
                                       ));
                                       setOrders(prev => prev.map(ord => {
@@ -7377,7 +7390,7 @@ export default function MyOrderPage() {
                                             poCoversSubOrder(po, subId) &&
                                             (!ci.itemStatus || ci.itemStatus === "Pending" || ci.itemStatus === "Confirmed")
                                           ) {
-                                            return { ...ci, itemStatus: "Processing" };
+                                            return { ...ci, itemStatus: isDigitalDocumentProduct({ productType: ci.productType, itemName: ci.name }) ? "Provisioning" : "Processing" };
                                           }
                                           return ci;
                                         });
@@ -7496,6 +7509,7 @@ export default function MyOrderPage() {
           vendorActivatedAt={provisionedDeliveryTarget.vendorActivatedAt}
           vendorNotes={provisionedDeliveryTarget.vendorNotes}
           vendorDocument={provisionedDeliveryTarget.vendorDocument}
+          vendorSecureDeliveryUrl={provisionedDeliveryTarget.vendorSecureDeliveryUrl}
           onOpenSecureProvisioning={() => {
             const matchedSub = subOrders.find(s => s.id === provisionedDeliveryTarget.subId);
             setSecureProvisioningTarget({
@@ -7637,6 +7651,19 @@ export default function MyOrderPage() {
                     })()}
                   </div>
                 </>
+              )}
+              {viewingProvisionDetails.details.secureDeliveryUrl && (
+                <div style={{ padding: "10px 12px", borderRadius: 8, background: "#eff6ff", border: "1px solid #bfdbfe" }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: "#1e40af", marginBottom: 4 }}>OTP-Protected Download Link</div>
+                  <a
+                    href={viewingProvisionDetails.details.secureDeliveryUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: 12, color: "#2563eb", wordBreak: "break-all", textDecoration: "underline" }}
+                  >
+                    {viewingProvisionDetails.details.secureDeliveryUrl}
+                  </a>
+                </div>
               )}
               {viewingProvisionDetails.details.savedAt && (
                 <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 10, borderTop: "1px solid #f3f4f6", fontSize: 12 }}>

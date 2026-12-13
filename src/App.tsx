@@ -243,6 +243,7 @@ const SLAOverview = lazy(() => import("@/pages/SLAOverview"));
 const MyRenewalsPage = lazy(() => import("@/pages/MyRenewalsPage"));
 const MyOrderPage = lazy(() => import("@/pages/MyOrderPage"));
 const OrderDetailsPage = lazy(() => import("@/pages/OrderDetailsPage"));
+const SecureDeliveryPage = lazy(() => import("@/pages/SecureDeliveryPage"));
 const VendorOrderDetailPage = lazy(() => import("@/pages/VendorOrderDetailPage"));
 const LocationsPage = lazy(() => import("@/pages/LocationsPage"));
 const ReportsPage = lazy(() => import("@/pages/ReportsPage"));
@@ -421,6 +422,16 @@ function AppRoutes() {
             <Route path="/onboarding" element={<UserOnboardingPage />} />
             <Route path="/onboarding/:token" element={<UserOnboardingPage />} />
             <Route path="/preview-product" element={<ProductPreviewPage />} />
+            <Route
+              path="/secure-delivery/:token"
+              element={
+                isAuthenticated ? (
+                  <SecureDeliveryPage />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
             <Route
               path="/support/track/:ticketId"
               element={
