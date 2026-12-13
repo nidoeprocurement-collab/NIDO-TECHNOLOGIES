@@ -4333,9 +4333,10 @@ export default function MyOrderPage() {
       storedMasterStatus as FulfillmentStatus,
     );
   }, [order?.cartItems?.length, storedMasterStatus, subOrders]);
-  const isDigitalOnlyOrder = subOrders.length > 0 && subOrders.every(isDigitalDocumentProduct);
+  const activeSubOrders = subOrders.filter(subOrder => String(subOrder.itemStatus || "").trim().toLowerCase() !== "cancelled");
+  const isDigitalOnlyOrder = activeSubOrders.length > 0 && activeSubOrders.every(isDigitalDocumentProduct);
   const displayedMasterStatus = isDigitalOnlyOrder
-    ? deriveDigitalFulfillmentStatus(subOrders.map(subOrder => ({
+    ? deriveDigitalFulfillmentStatus(activeSubOrders.map(subOrder => ({
         status: subOrder.itemStatus,
         quantity: subOrder.qty,
       })))

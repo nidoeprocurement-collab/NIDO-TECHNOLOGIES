@@ -42,8 +42,10 @@ export function deriveDigitalFulfillmentStatus(
   lines: Array<{ status: string; quantity: number | string }>,
 ): string {
   if (lines.length === 0) return "Pending";
+  const active = lines.filter((line) => String(line.status || "").trim().toLowerCase() !== "cancelled");
+  if (active.length === 0) return "Cancelled";
 
-  const indices = lines.map((line) => getDigitalFulfillmentStatusIndex(String(line.status || "Pending").trim()));
+  const indices = active.map((line) => getDigitalFulfillmentStatusIndex(String(line.status || "Pending").trim()));
 
   if (indices.every((index) => index >= 3)) return "Activated & Completed";
   if (indices.every((index) => index >= 2)) return "Provisioned";
@@ -104,7 +106,9 @@ export function deriveVendorDigitalFulfillmentStatus(
   lines: Array<{ status: string; quantity: number | string }>,
 ): string {
   if (lines.length === 0) return "Pending";
-  const indices = lines.map((line) => getVendorDigitalFulfillmentStatusIndex(String(line.status || "Pending").trim()));
+  const active = lines.filter((line) => String(line.status || "").trim().toLowerCase() !== "cancelled");
+  if (active.length === 0) return "Cancelled";
+  const indices = active.map((line) => getVendorDigitalFulfillmentStatusIndex(String(line.status || "Pending").trim()));
   if (indices.every((index) => index >= 2)) return "Provisioned";
   if (indices.some((index) => index >= 1)) return "Provisioning";
   return "Pending";
