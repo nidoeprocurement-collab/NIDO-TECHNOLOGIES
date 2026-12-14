@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { checkoutCartToOrderInSupabase, updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
 import { resolveAndAssignOrderLive } from "@/lib/liveAssignmentStore";
+import { appendOrderActivityOnce } from "@/lib/orderActivityStore";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ChevronRight, ArrowLeft, Pencil, MapPin, CreditCard, Landmark, Wallet, Banknote, Building2, Lock } from "lucide-react";
 import CheckoutStepper from "./CheckoutStepper";
@@ -361,6 +362,12 @@ export default function ReviewPage() {
               },
               createdOrder.dbOrderId,
             ).catch(() => undefined);
+            appendOrderActivityOnce(
+              createdOrder.id,
+              `activity_assignment_${createdOrder.id}`,
+              `Order ${createdOrder.id} automatically assigned to ${liveAssignment.assignedEmployeeName}${liveAssignment.assignedRole ? ` (${liveAssignment.assignedRole})` : ""}.`,
+              { actor: "Auto Assignment", eventType: "activity" },
+            );
             finalOrder = {
               ...createdOrder,
               assigned: liveAssignment.assignedEmployeeName,

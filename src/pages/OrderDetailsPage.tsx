@@ -88,6 +88,7 @@ import {
 import { toast } from "sonner";
 import {
   appendOrderActivity,
+  appendOrderActivityOnce,
   createActivityNote,
   formatClientNoteActor,
   getActivityActor,
@@ -4161,9 +4162,43 @@ export default function MyOrderPage() {
     String(order.status || "") !== "Cancelled" &&
     !isOrderAssignmentCompleted(order),
   );
+  const normalizedCurrentRole = String(user?.role || "").trim().toLowerCase();
+  const canEditOrderAssignment = Boolean(
+    !isClientPortalUser &&
+    (normalizedCurrentRole === "platform admin" ||
+      normalizedCurrentRole === "system owner" ||
+      normalizedCurrentRole === "super admin" ||
+      user?.userType === "system_owner"),
+  );
+  const currentAssignedName = String(order?.assigned || "").trim();
+  const isAssignedNamePresent = Boolean(
+    currentAssignedName &&
+    currentAssignedName !== "Unassigned" &&
+    currentAssignedName !== "Assignment pending" &&
+    currentAssignedName !== "—",
+  );
+  const currentUserNameLower = String(user?.name || "").trim().toLowerCase();
+  const currentUserEmailLower = String(user?.email || "").trim().toLowerCase();
+  const currentAssignedLower = currentAssignedName.toLowerCase();
+  const isOrderAssignedToCurrentUser = Boolean(
+    !isClientPortalUser &&
+    isAssignedNamePresent &&
+    ((currentUserNameLower && currentAssignedLower === currentUserNameLower) ||
+      (currentUserEmailLower && currentAssignedLower === currentUserEmailLower)),
+  );
+  const isProcessingLockedForCurrentUser = Boolean(
+    !isClientPortalUser &&
+    !isAssignmentPending &&
+    !isOrderAssignedToCurrentUser,
+  );
+  const processingLockMessage = isAssignedNamePresent
+    ? `Only ${currentAssignedName} (the assigned user) can operate or process this order.`
+    : "Assign this order to a user before processing it.";
   const statusLockReason = isAssignmentPending
     ? "Complete and save Assignment for this order before performing any actions."
-    : "Order status changes are locked until its Draft Purchase Orders are confirmed.";
+    : isProcessingLockedForCurrentUser
+      ? processingLockMessage
+      : "Order status changes are locked until its Draft Purchase Orders are confirmed.";
   const [approvalError, setApprovalError] = useState("");
   const [confirmingPoNumber, setConfirmingPoNumber] = useState<string | null>(null);
   const [pdfRetryPoNumber, setPdfRetryPoNumber] = useState<string | null>(null);
@@ -4366,7 +4401,7 @@ export default function MyOrderPage() {
     ? isWithinClientCancelWindow &&
       !hasConfirmedOrderPO &&
       !hasCancellationCutoffItem
-    : !isAssignmentPending && canCancelOrderByPO && !hasCancellationCutoffItem;
+    : !isAssignmentPending && !isProcessingLockedForCurrentUser && canCancelOrderByPO && !hasCancellationCutoffItem;
   const cancelOrderUnavailableReason = isClientPortalUser
     ? !isWithinClientCancelWindow
       ? "Order cancellation is only available within 2 hours of placing the order."
@@ -4377,6 +4412,8 @@ export default function MyOrderPage() {
           : ""
     : isAssignmentPending
       ? "Complete and save Assignment for this order before performing any actions."
+      : isProcessingLockedForCurrentUser
+        ? processingLockMessage
       : !canCancelOrderByPO && hasCancellationCutoffItem
       ? "Active purchase orders and shipment or digital provisioning progress both block cancellation."
       : !canCancelOrderByPO
@@ -4436,7 +4473,7 @@ export default function MyOrderPage() {
     [subOrders]
   );
   const updateStatus = (subId: string, status: string, metadata: Record<string, any> = {}) => {
-    if (isOrderInactive) return;
+    if (isOrderInactive || isProcessingLockedForCurrentUser) return;
     const target = subOrders.find(s => s.id === subId);
     if (
       !target ||
@@ -4943,7 +4980,7 @@ export default function MyOrderPage() {
   };
 
   const handleCancelItem = (subId: string, reason: string) => {
-    if (isOrderInactive) return;
+    if (isOrderInactive || isProcessingLockedForCurrentUser) return;
     if (isClientPortalUser && !isWithinClientCancellationWindow(order)) {
       toast.error("Cancellation is only available within 2 hours of placing the order.");
       return;
@@ -5133,7 +5170,7 @@ export default function MyOrderPage() {
   };
 
   const handleVendorSelection = (subId: string, allocations: any[]) => {
-    if (!allocations.length) return;
+    if (!allocations.length || isProcessingLockedForCurrentUser) return;
     const currentSubOrder = subOrders.find(sub => sub.id === subId);
     const currentPOs = getAllPOs().filter(po => po.orderId === orderId);
     const cancelledPO = getCancelledPOForSubOrder(currentPOs, subId, currentSubOrder);
@@ -5569,7 +5606,21 @@ export default function MyOrderPage() {
     notes: order?.assignmentNotes ?? "Oversees end-to-end execution and vendor coordination for this order.",
   });
 
+  useEffect(() => {
+    if (!order) return;
+    setAssignment({
+      assignedTo: order.assigned || "Unassigned",
+      role: order.assignedRole || "—",
+      assignedOn: order.assignedOn || `${order.orderDate} ${order.orderTime}`,
+      notes: order.assignmentNotes ?? "Oversees end-to-end execution and vendor coordination for this order.",
+    });
+  }, [order?.id, order?.assigned, order?.assignedRole, order?.assignedOn, order?.assignmentNotes, order?.orderDate, order?.orderTime]);
+
   const handleSaveAssignment = (nextAssignment: typeof assignment) => {
+    if (!canEditOrderAssignment) {
+      toast.error("Only Platform Admin or System Owner can assign or reassign orders.");
+      return;
+    }
     const normalizedAssignedTo = (nextAssignment.assignedTo || "").trim() || "Unassigned";
     const normalizedRole = (nextAssignment.role || "").trim() || "—";
     const normalizedAssignedOn =
@@ -5606,9 +5657,18 @@ export default function MyOrderPage() {
         }
     ));
     if (isAssigned && order.assigned !== normalizedAssignedTo) {
+      const previousAssignee = String(order.assigned || "").trim();
+      const wasPreviouslyAssigned = Boolean(
+        previousAssignee &&
+        previousAssignee !== "Unassigned" &&
+        previousAssignee !== "Assignment pending" &&
+        previousAssignee !== "—",
+      );
       appendOrderActivity(
         orderId,
-        `Order ${orderId} was assigned to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""}.`,
+        wasPreviouslyAssigned
+          ? `Order ${orderId} was reassigned from ${previousAssignee} to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""}.`
+          : `Order ${orderId} was assigned to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""}.`,
         { actor, eventType: "activity" },
       );
     }
@@ -5644,7 +5704,7 @@ export default function MyOrderPage() {
   // Auto-open the Edit Assignment popup as soon as a newly placed / unassigned
   // order (physical or digital) is opened by a NIDO platform user.
   useEffect(() => {
-    if (!order || isClientPortalUser || isOrderCancelled || autoAssignmentEnabled) return;
+    if (!order || isClientPortalUser || isOrderCancelled || autoAssignmentEnabled || !canEditOrderAssignment) return;
     if (autoPromptedOrderIdRef.current === order.id) return;
     autoPromptedOrderIdRef.current = order.id;
     const isUnassigned =
@@ -5717,9 +5777,10 @@ export default function MyOrderPage() {
                 },
           ),
         );
-        appendOrderActivity(
+        appendOrderActivityOnce(
           order.id,
-          `Order ${order.id} was auto-assigned to ${assignedName}${assignedRole ? ` (${assignedRole})` : ""}.`,
+          `activity_assignment_${order.id}`,
+          `Order ${order.id} automatically assigned to ${assignedName}${assignedRole ? ` (${assignedRole})` : ""}.`,
           { actor: "Auto Assignment", eventType: "activity" },
         );
 
@@ -6183,6 +6244,10 @@ export default function MyOrderPage() {
   };
 
   const handleRejectDraftPO = async (po: StoredPO) => {
+    if (isProcessingLockedForCurrentUser) {
+      toast.error(processingLockMessage);
+      return;
+    }
     const currentPO = getAllPOs().find(candidate => candidate.poNumber === po.poNumber);
     if (!currentPO || currentPO.status !== "Draft") return;
 
@@ -6480,13 +6545,37 @@ export default function MyOrderPage() {
             <div>
               <b>Order Assignment Required:</b> Complete and save Assignment for this order before using Order Details or Vendor Order Details.
             </div>
-            <button
-              type="button"
-              onClick={() => setShowEditAssignment(true)}
-              style={{ padding: "7px 14px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 12.5, fontFamily: "inherit", whiteSpace: "nowrap" }}
-            >
-              Assign Order
-            </button>
+            {canEditOrderAssignment && (
+              <button
+                type="button"
+                onClick={() => setShowEditAssignment(true)}
+                style={{ padding: "7px 14px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 12.5, fontFamily: "inherit", whiteSpace: "nowrap" }}
+              >
+                Assign Order
+              </button>
+            )}
+          </div>
+        )}
+        {isProcessingLockedForCurrentUser && (
+          <div
+            role="status"
+            style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 10, padding: "12px 16px", marginBottom: 16, color: "#334155", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}
+          >
+            <div>
+              <b>Read-Only Access:</b> {processingLockMessage}
+              {canEditOrderAssignment && isAssignedNamePresent && (
+                <span> If {currentAssignedName} is unavailable, you can reassign this order to an available user.</span>
+              )}
+            </div>
+            {canEditOrderAssignment && (
+              <button
+                type="button"
+                onClick={() => setShowEditAssignment(true)}
+                style={{ padding: "7px 14px", border: "1px solid #2563eb", borderRadius: 7, background: "#eff6ff", color: "#1d4ed8", cursor: "pointer", fontWeight: 600, fontSize: 12.5, fontFamily: "inherit", whiteSpace: "nowrap" }}
+              >
+                Reassign Order
+              </button>
+            )}
           </div>
         )}
 
@@ -6588,13 +6677,18 @@ export default function MyOrderPage() {
           </div>
           {!isClientPortalUser && (
             <div style={card}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}>
                 <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
-                {!autoAssignmentEnabled ? (
-                  <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>✎ Edit</button>
-                ) : (
-                  <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
-                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {autoAssignmentEnabled && (
+                    <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
+                  )}
+                  {canEditOrderAssignment && (
+                    <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>
+                      ✎ {isAssignedNamePresent ? "Reassign" : "Edit"}
+                    </button>
+                  )}
+                </div>
               </div>
               <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 6 }}>Assigned To</div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
@@ -6743,10 +6837,10 @@ export default function MyOrderPage() {
                   const isMultiVendor = subAllocs && subAllocs.length > 1;
                   const unitPriceContent = hasDiscount ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                      <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                       <span style={{ color: "#15803d", fontWeight: 700 }}>
                         {formatCurrency(unitPriceExclGst)} <span style={{ fontSize: 10.5 }}>({Number(discountPct.toFixed(2))}% off)</span>
                       </span>
+                      <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                     </div>
                   ) : formatCurrency(unitPriceExclGst);
                   const digitalDeliveryMode = sub.deliveryMode || sub.commercialTerms?.deliveryMode || "Email";
@@ -6807,8 +6901,12 @@ export default function MyOrderPage() {
                                 </button>
                                 <div style={{ marginTop: 6, fontSize: 10.5, color: "#6b7280" }}>Select a different vendor or cancel this item from Order Details.</div>
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
-                                  <button onClick={() => setVendorTarget({ ...sub, previousVendorId: cancelledPO.vendorId })} style={{ padding: "4px 7px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Select Vendor</button>
-                                  <button onClick={() => setCancelTarget(sub.id)} style={{ padding: "4px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff", color: "#dc2626", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Cancel Item</button>
+                                  {!isProcessingLockedForCurrentUser && (
+                                    <>
+                                      <button onClick={() => setVendorTarget({ ...sub, previousVendorId: cancelledPO.vendorId })} style={{ padding: "4px 7px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Select Vendor</button>
+                                      <button onClick={() => setCancelTarget(sub.id)} style={{ padding: "4px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff", color: "#dc2626", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Cancel Item</button>
+                                    </>
+                                  )}
                                 </div>
                               </div>
                             ) : hasPO ? (
@@ -6822,16 +6920,18 @@ export default function MyOrderPage() {
                                     <div style={{ fontSize: 10, color: "#9ca3af" }}>{isConfirmedPO(po) ? "PO Issued" : "PO Pending"}</div>
                                   </div>
                                 ))}
-                                {!hasConfirmedPO && <button onClick={() => setVendorTarget(sub)} style={{ marginTop: 2, padding: "4px 8px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Change Vendor</button>}
+                                {!hasConfirmedPO && !isProcessingLockedForCurrentUser && <button onClick={() => setVendorTarget(sub)} style={{ marginTop: 2, padding: "4px 8px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Change Vendor</button>}
                               </div>
                             ) : sub.selectedVendorName ? (
                               <div>
                                 <div style={{ fontSize: 12, fontWeight: 600, color: "#111827", overflowWrap: "break-word" }}>{sub.selectedVendorName}</div>
                                 <div style={{ fontSize: 10, color: "#9ca3af" }}>Selected at order</div>
-                                {!hasConfirmedPO && <button onClick={() => setVendorTarget(sub)} style={{ marginTop: 5, padding: "4px 8px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Change Vendor</button>}
+                                {!hasConfirmedPO && !isProcessingLockedForCurrentUser && <button onClick={() => setVendorTarget(sub)} style={{ marginTop: 5, padding: "4px 8px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Change Vendor</button>}
                               </div>
-                            ) : (
+                            ) : !isProcessingLockedForCurrentUser ? (
                               <button onClick={() => setVendorTarget(sub)} style={{ padding: "5px 9px", border: "1px solid #d1d5db", borderRadius: 6, background: "#fff", color: "#374151", cursor: "pointer", fontSize: 11.5, fontWeight: 600, fontFamily: "inherit" }}>Select Vendor</button>
+                            ) : (
+                              <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>
                             )
                           ) : itemCancelled ? (
                             <div>
@@ -6850,8 +6950,12 @@ export default function MyOrderPage() {
                               </button>
                               <div style={{ marginTop: 6, fontSize: 10.5, color: "#6b7280" }}>Select a different vendor or cancel this item from Order Details.</div>
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
-                                <button onClick={() => setVendorTarget({ ...sub, previousVendorId: cancelledPO.vendorId })} style={{ padding: "4px 7px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Select Vendor</button>
-                                <button onClick={() => setCancelTarget(sub.id)} style={{ padding: "4px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff", color: "#dc2626", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Cancel Item</button>
+                                {!isProcessingLockedForCurrentUser && (
+                                  <>
+                                    <button onClick={() => setVendorTarget({ ...sub, previousVendorId: cancelledPO.vendorId })} style={{ padding: "4px 7px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Select Vendor</button>
+                                    <button onClick={() => setCancelTarget(sub.id)} style={{ padding: "4px 7px", border: "1px solid #fca5a5", borderRadius: 5, background: "#fff", color: "#dc2626", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}>Cancel Item</button>
+                                  </>
+                                )}
                               </div>
                             </div>
                           ) : hasPO ? (
@@ -6884,10 +6988,10 @@ export default function MyOrderPage() {
                                ? "—"
                                : hasDiscount ? (
                                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                                   <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                                    <span style={{ color: "#15803d", fontWeight: 700 }}>
                                      {formatCurrency(unitPriceExclGst)} <span style={{ fontSize: 10.5 }}>({Number(discountPct.toFixed(2))}% off)</span>
                                    </span>
+                                   <del style={{ color: "#9ca3af", fontSize: 11.5 }}>{formatCurrency(originalUnitPriceExclGst)}</del>
                                  </div>
                                ) : formatCurrency(unitPriceExclGst)}
                            </div>
@@ -6901,13 +7005,13 @@ export default function MyOrderPage() {
                       <div style={{ fontSize: 12.5, fontWeight: 600, minWidth: 0, overflowWrap: "break-word" }}>
                         {hasDiscount ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                            <del style={{ color: "#9ca3af", fontSize: 11.5, fontWeight: 400 }}>
-                              {formatCurrency(originalUnitPriceExclGst * lineQuantity)}
-                            </del>
                             <span style={{ color: "#15803d", fontWeight: 700 }}>
                               {formatCurrency(lineTotal)}{" "}
                               <span style={{ fontSize: 10.5 }}>({Number(discountPct.toFixed(2))}% off)</span>
                             </span>
+                            <del style={{ color: "#9ca3af", fontSize: 11.5, fontWeight: 400 }}>
+                              {formatCurrency(originalUnitPriceExclGst * lineQuantity)}
+                            </del>
                           </div>
                         ) : (
                           formatCurrency(lineTotal)
@@ -7067,7 +7171,7 @@ export default function MyOrderPage() {
                               ) : (
                                 <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>
                               )}
-                              {cancelledPONeedsResolution && !itemCancelled && (
+                              {cancelledPONeedsResolution && !itemCancelled && !isProcessingLockedForCurrentUser && (
                                 <button
                                   type="button"
                                   onClick={() => setVendorTarget({ ...sub, previousVendorId: cancelledPO.vendorId })}
@@ -7093,7 +7197,7 @@ export default function MyOrderPage() {
                                   </div>
                                 </div>
                               ))}
-                              {!hasConfirmedPO && (
+                              {!hasConfirmedPO && !isProcessingLockedForCurrentUser && (
                                 <button
                                   onClick={() => setVendorTarget(sub)}
                                   style={{ marginTop: 4, padding: "4px 8px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}
@@ -7114,7 +7218,7 @@ export default function MyOrderPage() {
                                   <div style={{ fontSize: 10, color: "#9ca3af" }}>Selected at order</div>
                                 </div>
                               </div>
-                              {!hasConfirmedPO && (
+                              {!hasConfirmedPO && !isProcessingLockedForCurrentUser && (
                                 <button
                                   onClick={() => setVendorTarget(sub)}
                                   style={{ marginTop: 6, padding: "4px 8px", border: "1px solid #bfdbfe", borderRadius: 5, background: "#eff6ff", color: "#2563eb", cursor: "pointer", fontSize: 10.5, fontWeight: 600, fontFamily: "inherit" }}
@@ -7123,13 +7227,15 @@ export default function MyOrderPage() {
                                 </button>
                               )}
                             </div>
-                          ) : (
+                          ) : !isProcessingLockedForCurrentUser ? (
                             <button
                               onClick={() => setVendorTarget(sub)}
                               style={{ padding: "5px 9px", border: "1px solid #d1d5db", borderRadius: 6, background: "#fff", color: "#374151", cursor: "pointer", fontSize: 11.5, fontWeight: 600, fontFamily: "inherit" }}
                             >
                               Select Vendor
                             </button>
+                          ) : (
+                            <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>
                           )}
                         </div>
                       )}
@@ -7229,13 +7335,20 @@ export default function MyOrderPage() {
                             onCancel={() => setCancelTarget(sub.id)}
                             onAcceptReturn={() => void handleAcceptReturn(sub.id)}
                              canRaiseReturn={isPhysicalProduct(sub)}
-                            cancelEnabled={!isOrderInactive && !itemCancelled && !hasShipmentStarted && !digitalCancellationLocked && !["Shipped", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)}
+                            cancelEnabled={!isOrderInactive && !itemCancelled && !isProcessingLockedForCurrentUser && !hasShipmentStarted && !digitalCancellationLocked && !["Shipped", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)}
+                            cancelLockReason={isProcessingLockedForCurrentUser ? processingLockMessage : undefined}
                             onRaiseReturn={() => setReturnTarget(sub.id)}
                             returnAllowed={returnOk}
                              onRequestPickupScheduled={() => setPickupScheduledTarget(sub.id)}
                              onRequestPickupDone={() => setPickupDoneTarget(sub.id)}
-                            statusUpdatesEnabled={!isOrderInactive && !itemCancelled && !isSubOrderLockedUntilPOConfirmed(sub)}
-                            statusLockReason={isSubOrderLockedUntilPOConfirmed(sub) ? getItemStatusLockReason(sub) : undefined}
+                            statusUpdatesEnabled={!isOrderInactive && !itemCancelled && !isProcessingLockedForCurrentUser && !isSubOrderLockedUntilPOConfirmed(sub)}
+                            statusLockReason={
+                              isProcessingLockedForCurrentUser
+                                ? processingLockMessage
+                                : isSubOrderLockedUntilPOConfirmed(sub)
+                                  ? getItemStatusLockReason(sub)
+                                  : undefined
+                            }
                             shippedLockReason={
                               hasOrderProcurementFlow && !isVendorOrderItemDelivered(orderPOs, sub)
                                 ? "Mark this item as Delivered in Vendor Order Details before updating it to Shipped."
@@ -7379,7 +7492,7 @@ export default function MyOrderPage() {
                           </div>
 
                           {/* Actions */}
-                          {!isOrderInactive && !isCancelledPO && (
+                          {!isOrderInactive && !isCancelledPO && !isProcessingLockedForCurrentUser && (
                             <div style={{ padding: "10px 18px 14px", borderTop: "1px solid #f3f4f6", display: "flex", gap: 8, justifyContent: "flex-end", alignItems: "center" }}>
                               <button
                                 onClick={() => handleRejectDraftPO(po)}
@@ -7559,7 +7672,7 @@ export default function MyOrderPage() {
       </div>
 
 
-      {showEditAssignment && <EditAssignmentModal data={assignment} onSave={handleSaveAssignment} onClose={() => setShowEditAssignment(false)} />}
+      {showEditAssignment && canEditOrderAssignment && <EditAssignmentModal data={assignment} onSave={handleSaveAssignment} onClose={() => setShowEditAssignment(false)} />}
       {trackingTarget && <AddTrackingModal current={subOrders.find(s => s.id === trackingTarget)?.tracking || null} onSave={saveTrackingForSubOrder} onClose={() => setTrackingTarget(null)} />}
       {cancelTarget && <CancelItemModal itemName={subOrders.find(s => s.id === cancelTarget)?.itemName || ""} onConfirm={(reason) => handleCancelItem(cancelTarget, reason)} onClose={() => setCancelTarget(null)} />}
       {vendorTarget && (
