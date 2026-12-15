@@ -3,6 +3,9 @@ import { hasAuthenticatedSupabaseSession } from '../financeApi';
 import { loadDefaultNidoOrgSettingsFromSupabase } from '../settingsApi';
 import { isValidUuid, runBackgroundSupabaseSync } from '../stage6bModulesApi';
 import {
+  deleteBankAccountFromSupabase,
+  deleteDigitalSignatureFromSupabase,
+  deleteDocumentSettingFromSupabase,
   fetchBankAccountsFromSupabase,
   fetchDigitalSignaturesFromSupabase,
   fetchDocumentSettingsFromSupabase,
@@ -96,6 +99,7 @@ export async function hydrateTransactionSettingsFromSupabase(): Promise<void> {
         bankAddress: b.bank_address,
         upiId: b.upi_id,
         paymentInstructions: b.payment_instructions,
+        qrCodeDataUrl: b.qr_code_data_url ?? undefined,
         isDefault: b.is_default,
         isActive: b.is_active,
         createdAt: b.created_at ?? '',
@@ -143,6 +147,17 @@ export async function hydrateTransactionSettingsFromSupabase(): Promise<void> {
     if (defaultTermsRow && typeof defaultTermsRow.payload?.defaultTermsHtml === 'string') {
       next.defaultTermsHtml = defaultTermsRow.payload.defaultTermsHtml;
     }
+    const brandingRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'email_branding');
+    if (brandingRow && brandingRow.payload && Object.keys(brandingRow.payload).length > 0) {
+      next.emailBranding = {
+        ...next.emailBranding,
+        ...(brandingRow.payload as unknown as Partial<EmailBrandingSetting>),
+      };
+    }
+    const logsRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'email_logs');
+    if (logsRow && Array.isArray(logsRow.payload?.logs)) {
+      next.emailLogs = logsRow.payload.logs as EmailActivityLogItem[];
+    }
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
@@ -151,17 +166,31 @@ export async function hydrateTransactionSettingsFromSupabase(): Promise<void> {
 }
 
 export function saveTransactionSettings(state: TransactionSettingsStoreState): void {
+  const previous = loadTransactionSettings();
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota errors in frontend prototype mode
   }
+  const deletedBankIds = previous.bankAccounts
+    .filter((prevItem) => !state.bankAccounts.some((nextItem) => nextItem.id === prevItem.id))
+    .map((item) => item.id);
+  const deletedSignatureIds = previous.signatures
+    .filter((prevItem) => !state.signatures.some((nextItem) => nextItem.id === prevItem.id))
+    .map((item) => item.id);
+  const deletedTemplateKeys = previous.emailTemplates
+    .filter((prevItem) => !state.emailTemplates.some((nextItem) => nextItem.id === prevItem.id))
+    .map((item) => item.templateCode || item.id);
+
   runBackgroundSupabaseSync('transaction settings', async () => {
     if (!(await hasAuthenticatedSupabaseSession())) return;
     const { organization } = await loadDefaultNidoOrgSettingsFromSupabase().catch(() => ({ organization: null }));
     const nidoOrgId = organization?.id ?? null;
 
     await Promise.allSettled([
+      ...deletedBankIds.map((id) => deleteBankAccountFromSupabase(id)),
+      ...deletedSignatureIds.map((id) => deleteDigitalSignatureFromSupabase(id)),
+      ...deletedTemplateKeys.map((key) => deleteDocumentSettingFromSupabase('email_template', key)),
       ...state.bankAccounts.map((b) =>
         upsertBankAccountInSupabase({
           id: isValidUuid(b.id) ? b.id : crypto.randomUUID(),
@@ -176,6 +205,7 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
           bank_address: b.bankAddress,
           upi_id: b.upiId,
           payment_instructions: b.paymentInstructions,
+          qr_code_data_url: b.qrCodeDataUrl ?? null,
           is_default: b.isDefault,
           is_active: b.isActive,
           expected_updated_at: b.updatedAt || undefined,
@@ -230,6 +260,22 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
         setting_kind: 'document_footer',
         setting_key: 'default_terms',
         payload: { defaultTermsHtml: state.defaultTermsHtml },
+        current_version: 1,
+        is_enabled: true,
+      }),
+      upsertDocumentSettingInSupabase({
+        nido_org_id: nidoOrgId,
+        setting_kind: 'document_footer',
+        setting_key: 'email_branding',
+        payload: state.emailBranding as unknown as Record<string, unknown>,
+        current_version: 1,
+        is_enabled: true,
+      }),
+      upsertDocumentSettingInSupabase({
+        nido_org_id: nidoOrgId,
+        setting_kind: 'document_footer',
+        setting_key: 'email_logs',
+        payload: { logs: state.emailLogs.slice(0, 100) },
         current_version: 1,
         is_enabled: true,
       }),

@@ -166,7 +166,7 @@ export function BankDetailsTab({
 
     const now = new Date().toISOString();
     const record: BankAccountSetting = {
-      id: editingId || `bank-${Date.now()}`,
+      id: editingId || (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `bank-${Date.now()}`),
       accountHolderName: form.accountHolderName.trim(),
       bankName: form.bankName.trim(),
       branchName: form.branchName.trim(),

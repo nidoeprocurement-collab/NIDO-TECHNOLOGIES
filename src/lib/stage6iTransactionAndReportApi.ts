@@ -14,6 +14,7 @@ export interface DbBankAccountRow {
   bank_address: string;
   upi_id: string;
   payment_instructions: string;
+  qr_code_data_url?: string | null;
   is_default: boolean;
   is_active: boolean;
   created_at?: string;
@@ -189,6 +190,26 @@ export async function upsertDigitalSignatureInSupabase(
   return data as DbDigitalSignatureRow;
 }
 
+export async function deleteBankAccountFromSupabase(id: string): Promise<void> {
+  assertFrom();
+  if (!isValidUuid(id)) return;
+  const { error } = await supabase
+    .from('organization_bank_accounts')
+    .delete()
+    .eq('id', id);
+  if (error) throw new Error(error.message || 'Unable to delete bank account.');
+}
+
+export async function deleteDigitalSignatureFromSupabase(id: string): Promise<void> {
+  assertFrom();
+  if (!isValidUuid(id)) return;
+  const { error } = await supabase
+    .from('organization_digital_signatures')
+    .delete()
+    .eq('id', id);
+  if (error) throw new Error(error.message || 'Unable to delete digital signature.');
+}
+
 const ALLOWED_SIG_MIMES = new Set(['image/png', 'image/jpeg']);
 const MAX_SIG_BYTES = 2 * 1024 * 1024;
 
@@ -238,6 +259,19 @@ export async function upsertDocumentSettingInSupabase(
     .single();
   if (error) throw new Error(error.message || 'Unable to save document setting.');
   return data as DbDocumentSettingRow;
+}
+
+export async function deleteDocumentSettingFromSupabase(
+  settingKind: DbDocumentSettingRow['setting_kind'],
+  settingKey: string,
+): Promise<void> {
+  assertFrom();
+  const { error } = await supabase
+    .from('organization_document_settings')
+    .delete()
+    .eq('setting_kind', settingKind)
+    .eq('setting_key', settingKey);
+  if (error) throw new Error(error.message || 'Unable to delete document setting.');
 }
 
 export async function fetchSavedReportsFromSupabase(): Promise<DbSavedReportRow[]> {

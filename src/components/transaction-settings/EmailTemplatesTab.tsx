@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { dispatchPlatformEmail } from '@/lib/emailDispatchApi';
 import { DYNAMIC_VARIABLES } from '@/lib/transactionSettings/mockData';
 import {
   appendSimulatedEmailLog,
@@ -93,6 +94,7 @@ export function EmailTemplatesTab({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [testEmailAddress, setTestEmailAddress] = useState('test.recipient@nidotech.in');
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newCode, setNewCode] = useState('');
@@ -205,28 +207,63 @@ export function EmailTemplatesTab({
     setDeleteTarget(null);
   };
 
-  const handleSendTestEmail = () => {
-    if (!draft) return;
+  const handleSendTestEmail = async () => {
+    if (!draft || sendingTestEmail) return;
     const email = testEmailAddress.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       toast.error('Please enter a valid test recipient email address.');
       return;
     }
     const resolvedSubject = resolveDynamicVariablesWithSamples(draft.subject).resolved;
-    const nextLogs = appendSimulatedEmailLog(emailLogs, {
-      subject: `[TEST PREVIEW] ${resolvedSubject}`,
-      recipientName: 'Test Preview Recipient',
-      recipientEmail: email,
-      recipientCategory: draft.recipientCategory,
-      templateName: draft.templateName,
-      triggerEvent: 'Manual Test Preview',
-      deliveryStatus: 'Draft',
-      relatedTransactionId: 'TEST-PREVIEW',
-    });
-    onSaveLogs(nextLogs);
-    toast.success(
-      'Test email preview generated successfully. Actual email sending will be enabled during backend integration.',
-    );
+    const resolvedBodyHtml = resolveDynamicVariablesWithSamples(draft.htmlBody).resolved;
+    const resolvedSignatureHtml = resolveDynamicVariablesWithSamples(branding.signatureHtml).resolved;
+    const wrappedHtml = `
+      <div style="font-family:Inter,Arial,sans-serif;max-width:640px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#ffffff;">
+        <div style="background:${branding.primaryColor};color:#ffffff;padding:18px 24px;">
+          <div style="font-size:15px;font-weight:700;">${branding.headerText}</div>
+        </div>
+        <div style="padding:24px;color:#334155;font-size:13px;line-height:1.6;">
+          ${resolvedBodyHtml}
+          ${resolvedSignatureHtml ? `<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;">${resolvedSignatureHtml}</div>` : ''}
+        </div>
+        <div style="background:#f8fafc;padding:14px 24px;border-top:1px solid #e2e8f0;color:#64748b;font-size:11px;line-height:1.5;">
+          ${branding.footerText ? `<div>${branding.footerText}</div>` : ''}
+          <div>${branding.companyAddress} • ${branding.supportEmail} • ${branding.supportPhone}</div>
+          <div>${branding.copyrightText}</div>
+        </div>
+      </div>
+    `;
+    setSendingTestEmail(true);
+    try {
+      const result = await dispatchPlatformEmail({
+        category: 'procurement_notification',
+        to: [email],
+        subject: `[TEST] ${resolvedSubject}`,
+        htmlBody: wrappedHtml,
+        textBody: stripHtmlToPlainText(resolvedBodyHtml),
+        referenceType: 'email_template_test',
+        referenceId: draft.templateCode || draft.id,
+      });
+      const nextLogs = appendSimulatedEmailLog(emailLogs, {
+        subject: `[TEST] ${resolvedSubject}`,
+        recipientName: 'Test Recipient',
+        recipientEmail: email,
+        recipientCategory: draft.recipientCategory,
+        templateName: draft.templateName,
+        triggerEvent: 'Manual Test Email',
+        deliveryStatus: result.sent ? 'Sent' : 'Failed',
+        relatedTransactionId: draft.templateCode || 'TEST',
+        errorReason: result.sent ? undefined : (result.error || 'Email dispatch failed'),
+      });
+      onSaveLogs(nextLogs);
+      if (result.sent) {
+        toast.success(`Live test email sent to ${email} and logged.`);
+      } else {
+        toast.error(result.error || 'Failed to send test email. Logged failure in Email Logs.');
+      }
+    } finally {
+      setSendingTestEmail(false);
+    }
   };
 
   const handleBrandingLogoUpload = async (file?: File) => {
@@ -968,13 +1005,14 @@ export function EmailTemplatesTab({
                 <button
                   type="button"
                   onClick={handleSendTestEmail}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                  disabled={sendingTestEmail}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60"
                 >
-                  <Send size={13} /> Send Test Email
+                  <Send size={13} /> {sendingTestEmail ? 'Sending...' : 'Send Test Email'}
                 </button>
               </div>
               <span className="text-[11px] text-slate-400">
-                Simulated test preview only — no external email service called.
+                Sends a live test email with sample dynamic variables and records the result in Email Logs.
               </span>
             </div>
           </div>
