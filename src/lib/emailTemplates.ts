@@ -1,5 +1,6 @@
 import type { PlatformEmailCategory } from '@/lib/emailDispatchApi';
 import { INITIAL_EMAIL_BRANDING } from '@/lib/transactionSettings/mockData';
+import { loadTransactionSettings } from '@/lib/transactionSettings/service';
 import type { EmailBrandingSetting } from '@/lib/transactionSettings/types';
 
 export interface RenderPlatformEmailParams {
@@ -48,8 +49,11 @@ const CATEGORY_TITLES: Record<PlatformEmailCategory, string> = {
 export function renderBrandedPlatformEmail(
   params: RenderPlatformEmailParams,
 ): RenderedPlatformEmail {
+  const savedBranding =
+    typeof window !== 'undefined' ? loadTransactionSettings().emailBranding : undefined;
   const brand: EmailBrandingSetting = {
     ...INITIAL_EMAIL_BRANDING,
+    ...savedBranding,
     ...params.branding,
   };
   const heading = params.title?.trim() || CATEGORY_TITLES[params.category];

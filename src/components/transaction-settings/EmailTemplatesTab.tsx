@@ -215,16 +215,14 @@ export function EmailTemplatesTab({
       return;
     }
     const resolvedSubject = resolveDynamicVariablesWithSamples(draft.subject).resolved;
-    const resolvedBodyHtml = resolveDynamicVariablesWithSamples(draft.htmlBody).resolved;
-    const resolvedSignatureHtml = resolveDynamicVariablesWithSamples(branding.signatureHtml).resolved;
+    const resolvedBodyHtml = resolveDynamicVariablesWithSamples(draft.bodyHtml || '').resolved;
     const wrappedHtml = `
-      <div style="font-family:Inter,Arial,sans-serif;max-width:640px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#ffffff;">
+      <div style="font-family:${branding.fontFamily || 'Inter,Arial,sans-serif'};max-width:640px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#ffffff;">
         <div style="background:${branding.primaryColor};color:#ffffff;padding:18px 24px;">
           <div style="font-size:15px;font-weight:700;">${branding.headerText}</div>
         </div>
         <div style="padding:24px;color:#334155;font-size:13px;line-height:1.6;">
           ${resolvedBodyHtml}
-          ${resolvedSignatureHtml ? `<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;">${resolvedSignatureHtml}</div>` : ''}
         </div>
         <div style="background:#f8fafc;padding:14px 24px;border-top:1px solid #e2e8f0;color:#64748b;font-size:11px;line-height:1.5;">
           ${branding.footerText ? `<div>${branding.footerText}</div>` : ''}
@@ -253,7 +251,7 @@ export function EmailTemplatesTab({
         triggerEvent: 'Manual Test Email',
         deliveryStatus: result.sent ? 'Sent' : 'Failed',
         relatedTransactionId: draft.templateCode || 'TEST',
-        errorReason: result.sent ? undefined : (result.error || 'Email dispatch failed'),
+        failureReason: result.sent ? undefined : (result.error || 'Email dispatch failed'),
       });
       onSaveLogs(nextLogs);
       if (result.sent) {
@@ -276,7 +274,7 @@ export function EmailTemplatesTab({
     try {
       const dataUrl = await readImageAsDataUrl(file);
       setBrandingDraft((prev) => ({ ...prev, logoDataUrl: dataUrl }));
-      toast.success('Brand logo loaded for local preview.');
+      toast.success('Brand logo loaded. Click "Save Email Branding" to save.');
     } catch {
       toast.error('Could not load brand logo.');
     }
@@ -314,40 +312,37 @@ export function EmailTemplatesTab({
           <button
             type="button"
             onClick={() => setSubView('templates')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${
-              subView === 'templates'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${subView === 'templates'
                 ? 'bg-blue-600 text-white'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
+              }`}
           >
             <Mail size={14} /> Email Templates ({templates.length})
           </button>
           <button
             type="button"
             onClick={() => setSubView('branding')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${
-              subView === 'branding'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${subView === 'branding'
                 ? 'bg-blue-600 text-white'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
+              }`}
           >
             <Palette size={14} /> Email Branding
           </button>
           <button
             type="button"
             onClick={() => setSubView('logs')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${
-              subView === 'logs'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ${subView === 'logs'
                 ? 'bg-blue-600 text-white'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
+              }`}
           >
-            <Send size={14} /> Simulated Activity Logs ({emailLogs.length})
+            <Send size={14} /> Email Activity Logs ({emailLogs.length})
           </button>
         </div>
 
-        <span className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
-          Frontend Preview Mode — No live emails sent
+        <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+          Live Email Dispatch Active — Synced with Supabase
         </span>
       </div>
 
@@ -364,11 +359,10 @@ export function EmailTemplatesTab({
                     key={cat.id}
                     type="button"
                     onClick={() => setRecipientFilter(cat.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg ${
-                      recipientFilter === cat.id
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg ${recipientFilter === cat.id
                         ? 'bg-slate-900 text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
+                      }`}
                   >
                     {cat.label} ({count})
                   </button>
@@ -421,18 +415,16 @@ export function EmailTemplatesTab({
                       key={tpl.id}
                       type="button"
                       onClick={() => setSelectedId(tpl.id)}
-                      className={`w-full px-3.5 py-2.5 text-left transition-colors ${
-                        active ? 'bg-blue-50/80 border-l-4 border-l-blue-600' : 'hover:bg-slate-50'
-                      }`}
+                      className={`w-full px-3.5 py-2.5 text-left transition-colors ${active ? 'bg-blue-50/80 border-l-4 border-l-blue-600' : 'hover:bg-slate-50'
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <p className={`text-xs font-semibold ${active ? 'text-blue-900' : 'text-slate-800'}`}>
                           {tpl.templateName}
                         </p>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
-                            tpl.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
-                          }`}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${tpl.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                            }`}
                         >
                           {tpl.isActive ? 'Active' : 'Draft'}
                         </span>
@@ -518,11 +510,10 @@ export function EmailTemplatesTab({
                     <button
                       type="button"
                       onClick={() => setInsertTarget('subject')}
-                      className={`text-[10px] px-2 py-0.5 rounded font-semibold ${
-                        insertTarget === 'subject'
+                      className={`text-[10px] px-2 py-0.5 rounded font-semibold ${insertTarget === 'subject'
                           ? 'bg-blue-100 text-blue-700'
                           : 'bg-slate-100 text-slate-500'
-                      }`}
+                        }`}
                     >
                       {insertTarget === 'subject' ? 'Inserting variables into Subject' : 'Target Subject'}
                     </button>
@@ -542,18 +533,16 @@ export function EmailTemplatesTab({
                       <button
                         type="button"
                         onClick={() => setEditorMode('html')}
-                        className={`px-2.5 py-1 text-xs font-semibold rounded ${
-                          editorMode === 'html' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}
+                        className={`px-2.5 py-1 text-xs font-semibold rounded ${editorMode === 'html' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
                       >
                         Rich HTML Editor
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditorMode('text')}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded ${
-                          editorMode === 'text' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded ${editorMode === 'text' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
                       >
                         <Code2 size={12} /> Plain-Text Version
                       </button>
@@ -561,9 +550,8 @@ export function EmailTemplatesTab({
                     <button
                       type="button"
                       onClick={() => setInsertTarget('body')}
-                      className={`text-[10px] px-2 py-0.5 rounded font-semibold ${
-                        insertTarget === 'body' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'
-                      }`}
+                      className={`text-[10px] px-2 py-0.5 rounded font-semibold ${insertTarget === 'body' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'
+                        }`}
                     >
                       {insertTarget === 'body' ? 'Inserting variables into Body' : 'Target Body'}
                     </button>
@@ -914,18 +902,16 @@ export function EmailTemplatesTab({
                 <button
                   type="button"
                   onClick={() => setPreviewViewport('desktop')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded ${
-                    previewViewport === 'desktop' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
-                  }`}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded ${previewViewport === 'desktop' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
+                    }`}
                 >
                   <Monitor size={13} /> Desktop
                 </button>
                 <button
                   type="button"
                   onClick={() => setPreviewViewport('mobile')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded ${
-                    previewViewport === 'mobile' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
-                  }`}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded ${previewViewport === 'mobile' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'
+                    }`}
                 >
                   <Smartphone size={13} /> Mobile
                 </button>
@@ -948,9 +934,8 @@ export function EmailTemplatesTab({
 
             <div className="flex-1 overflow-y-auto bg-slate-100 p-6 flex justify-center">
               <div
-                className={`bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden transition-all ${
-                  previewViewport === 'mobile' ? 'w-[375px]' : 'w-full max-w-2xl'
-                }`}
+                className={`bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden transition-all ${previewViewport === 'mobile' ? 'w-[375px]' : 'w-full max-w-2xl'
+                  }`}
               >
                 {/* Branded Header */}
                 <div
