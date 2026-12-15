@@ -106,6 +106,32 @@ export interface SendOrderConfirmationEmailParams {
   shippingFee?: number;
   platformFee?: number;
   totalAmount: number;
+  trackOrderUrl?: string;
+}
+
+export interface SendOrderShippedEmailParams {
+  orderNumber: string;
+  toEmail: string;
+  recipientName?: string;
+  clientName?: string;
+  itemName: string;
+  subOrderId?: string;
+  quantity?: number;
+  trackingNumber?: string;
+  carrier?: string;
+  courierMode?: string;
+  service?: string;
+  trackingUrl?: string;
+  trackOrderUrl?: string;
+}
+
+function buildTrackOrderUrl(orderNumber: string, explicitUrl?: string): string {
+  if (explicitUrl && explicitUrl.trim()) return explicitUrl.trim();
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://nido-technologies.vercel.app';
+  return `${origin}/portal/orders/${encodeURIComponent(orderNumber)}`;
 }
 
 function escapeHtml(value: string): string {
@@ -127,6 +153,8 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
   textBody: string;
 } {
   const safeOrderNo = escapeHtml(params.orderNumber);
+  const trackOrderUrl = buildTrackOrderUrl(params.orderNumber, params.trackOrderUrl);
+  const safeTrackOrderUrl = escapeHtml(trackOrderUrl);
   const safeRecipient = escapeHtml(params.recipientName?.trim() || params.clientName?.trim() || 'Valued Customer');
   const safeClient = escapeHtml(params.clientName?.trim() || '—');
   const safeDate = escapeHtml(params.orderDate);
@@ -261,9 +289,18 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
     <table width="100%" cellpadding="0" cellspacing="0" style="max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
       <tr>
         <td style="background:linear-gradient(135deg,#1d4ed8 0%,#2563eb 100%);padding:24px 28px;color:#ffffff;">
-          <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.9;">NIDO Technologies</div>
-          <h1 style="margin:6px 0 4px;font-size:22px;font-weight:700;color:#ffffff;">Thank You For Your Order!</h1>
-          <p style="margin:0;font-size:13px;color:#dbeafe;">Your order <strong>#${safeOrderNo}</strong> has been received and is being processed.</p>
+          <table width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td style="vertical-align:middle;">
+                <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.9;">NIDO Technologies</div>
+                <h1 style="margin:6px 0 4px;font-size:22px;font-weight:700;color:#ffffff;">Thank You For Your Order!</h1>
+                <p style="margin:0;font-size:13px;color:#dbeafe;">Your order <strong>#${safeOrderNo}</strong> has been received and is being processed.</p>
+              </td>
+              <td style="text-align:right;vertical-align:middle;padding-left:16px;">
+                <a href="${safeTrackOrderUrl}" style="display:inline-block;padding:10px 18px;background:#ffffff;color:#1d4ed8;font-size:13px;font-weight:700;text-decoration:none;border-radius:8px;white-space:nowrap;">Track Your Order</a>
+              </td>
+            </tr>
+          </table>
         </td>
       </tr>
       <tr>
@@ -361,6 +398,8 @@ export function buildOrderConfirmationEmail(params: SendOrderConfirmationEmailPa
     ...((params.shippingFee ?? 0) > 0 ? [`Shipping & Delivery: ${fmtMoney(params.shippingFee ?? 0)}`] : []),
     ...((params.platformFee ?? 0) > 0 ? [`Platform Fee: ${fmtMoney(params.platformFee ?? 0)}`] : []),
     `Grand Total: ${fmtMoney(params.totalAmount)}`,
+    '',
+    `Track Your Order: ${trackOrderUrl}`,
     '',
     'If you have any queries regarding your order, please contact us at info@nidotechnologies.in.',
   ];
@@ -482,4 +521,121 @@ export async function retryOrderConfirmationEmail(
     };
   }
   return sendOrderConfirmationEmail(record.params, options);
+}
+
+export function buildOrderShippedEmail(params: SendOrderShippedEmailParams): {
+  subject: string;
+  htmlBody: string;
+  textBody: string;
+} {
+  const safeOrderNo = escapeHtml(params.orderNumber);
+  const safeRecipient = escapeHtml(params.recipientName || params.clientName || 'Customer');
+  const safeItemName = escapeHtml(params.itemName);
+  const safeSubOrderId = escapeHtml(params.subOrderId || '');
+  const safeTrackingNumber = escapeHtml(params.trackingNumber || '—');
+  const safeCarrier = escapeHtml(params.carrier || '—');
+  const safeMode = escapeHtml(params.courierMode || '');
+  const safeService = escapeHtml(params.service || '');
+  const safeTrackingUrl = params.trackingUrl ? escapeHtml(params.trackingUrl) : '';
+  const trackOrderUrl = buildTrackOrderUrl(params.orderNumber, params.trackOrderUrl);
+  const safeTrackOrderUrl = escapeHtml(trackOrderUrl);
+
+  const htmlBody = `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+  </head>
+  <body style="margin:0;padding:24px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+      <tr>
+        <td style="background:linear-gradient(135deg,#1d4ed8 0%,#2563eb 100%);padding:24px 28px;color:#ffffff;">
+          <table width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td style="vertical-align:middle;">
+                <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.9;">NIDO Technologies</div>
+                <h1 style="margin:6px 0 4px;font-size:22px;font-weight:700;color:#ffffff;">Your Order Has Shipped!</h1>
+                <p style="margin:0;font-size:13px;color:#dbeafe;">Order <strong>#${safeOrderNo}</strong> is on the way.</p>
+              </td>
+              <td style="text-align:right;vertical-align:middle;padding-left:16px;">
+                <a href="${safeTrackOrderUrl}" style="display:inline-block;padding:10px 18px;background:#ffffff;color:#1d4ed8;font-size:13px;font-weight:700;text-decoration:none;border-radius:8px;white-space:nowrap;">Track Your Order</a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:24px 28px;">
+          <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
+            Hello <strong>${safeRecipient}</strong>,<br/>
+            Your order <strong>#${safeOrderNo}</strong> item <strong>${safeItemName}</strong>${safeSubOrderId ? ` (${safeSubOrderId})` : ''}${params.quantity ? ` · Qty: ${params.quantity}` : ''} has been marked as <strong>Shipped</strong>.
+          </p>
+
+          <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:20px;">
+            <tr>
+              <td style="padding:14px 16px;font-size:13px;color:#334155;line-height:1.7;">
+                <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#1d4ed8;margin-bottom:8px;">Shipment &amp; Tracking Details</div>
+                <div><strong>Tracking Number:</strong> #${safeTrackingNumber}</div>
+                <div><strong>Carrier / Courier:</strong> ${safeCarrier}${safeMode ? ` (${safeMode})` : ''}</div>
+                ${safeService ? `<div><strong>Service Used:</strong> ${safeService}</div>` : ''}
+                ${safeTrackingUrl ? `<div><strong>Carrier Tracking URL:</strong> <a href="${safeTrackingUrl}" style="color:#1d4ed8;text-decoration:underline;word-break:break-all;">${safeTrackingUrl}</a></div>` : ''}
+              </td>
+            </tr>
+          </table>
+
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:14px 16px;font-size:13px;color:#1e3a8a;line-height:1.5;">
+            You can view full order details anytime by clicking <a href="${safeTrackOrderUrl}" style="color:#1d4ed8;font-weight:600;text-decoration:underline;">Track Your Order</a>, or contact us at <a href="mailto:info@nidotechnologies.in" style="color:#1d4ed8;font-weight:600;text-decoration:underline;">info@nidotechnologies.in</a>.
+          </div>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:14px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;text-align:center;">
+          Thank you for choosing NIDO Technologies · Support: info@nidotechnologies.in
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const textLines = [
+    `Your Order #${params.orderNumber} Has Shipped!`,
+    `Hello ${params.recipientName || params.clientName || 'Customer'},`,
+    `Item: ${params.itemName}${params.subOrderId ? ` (${params.subOrderId})` : ''}${params.quantity ? ` x ${params.quantity}` : ''}`,
+    `Tracking Number: #${params.trackingNumber || '—'}`,
+    `Carrier / Courier: ${params.carrier || '—'}${params.courierMode ? ` (${params.courierMode})` : ''}`,
+    ...(params.service ? [`Service Used: ${params.service}`] : []),
+    ...(params.trackingUrl ? [`Carrier Tracking URL: ${params.trackingUrl}`] : []),
+    `Track Your Order: ${trackOrderUrl}`,
+  ];
+
+  return {
+    subject: `Order Shipped #${params.orderNumber} — ${params.itemName}`,
+    htmlBody,
+    textBody: textLines.join('\n'),
+  };
+}
+
+export async function sendOrderShippedEmail(
+  params: SendOrderShippedEmailParams,
+): Promise<PlatformEmailDispatchResult> {
+  const toEmail = params.toEmail.trim();
+  if (!toEmail) {
+    return {
+      sent: false,
+      errorCategory: 'invalid_payload',
+      retryable: false,
+      error: 'No requester email available for shipped notification.',
+    };
+  }
+  const { subject, htmlBody, textBody } = buildOrderShippedEmail({ ...params, toEmail });
+  return dispatchPlatformEmail({
+    category: 'procurement_notification',
+    to: [toEmail],
+    subject,
+    htmlBody,
+    textBody,
+    dedupeKey: `order-shipped:${params.orderNumber}:${params.subOrderId || params.itemName}:${params.trackingNumber || ''}:${toEmail.toLowerCase()}`,
+    referenceType: 'procurement_order',
+    referenceId: params.orderNumber,
+  });
 }

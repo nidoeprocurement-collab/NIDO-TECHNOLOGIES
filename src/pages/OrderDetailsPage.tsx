@@ -24,6 +24,7 @@ import {
 } from "@/lib/liveAssignmentStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
+import { sendOrderShippedEmail } from "@/lib/orderConfirmationEmail";
 import { getVendorById } from "@/lib/vendorDataStore";
 import {
   canCancelOrderByPurchaseOrders,
@@ -4961,6 +4962,28 @@ export default function MyOrderPage() {
         actor,
         eventType: "status-change",
       });
+      const recipientEmail = String(order?.requesterEmail || provisionedClientEmails[0]?.value || "").trim();
+      if (recipientEmail) {
+        const { href: resolvedHref } = resolveTrackingLink(normalizedTracking);
+        void sendOrderShippedEmail({
+          orderNumber: orderId,
+          toEmail: recipientEmail,
+          recipientName: order?.requester || order?.client || "Customer",
+          clientName: order?.client,
+          itemName: target.itemName,
+          subOrderId: target.id,
+          quantity: target.qty,
+          trackingNumber: resolvedTrackingNumber,
+          carrier: normalizedTracking.carrier,
+          courierMode: resolvedCourierMode,
+          service: resolvedService,
+          trackingUrl: resolvedHref || resolvedTrackingLink || undefined,
+        }).then((emailRes) => {
+          if (emailRes.sent) {
+            toast.success(`Shipped notification sent to ${recipientEmail}.`);
+          }
+        }).catch(() => undefined);
+      }
     }
     if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
       const nextShippedStatus = shouldMarkShipped ? "Shipped" : target.itemStatus;
