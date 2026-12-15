@@ -230,7 +230,6 @@ function ClientPortalRoute({ children }: { children: React.ReactNode }) {
 const ClientPortalDashboard = lazy(() => import("@/pages/ClientPortalDashboard"));
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
 const ResetPasswordPage = lazy(() => import("@/pages/ResetPasswordPage"));
-const EmailUnavailablePage = lazy(() => import("@/pages/EmailUnavailablePage"));
 const ClientPortalReportsPage = lazy(() => import("@/pages/ClientPortalReportsPage"));
 const ClientPortalApprovalsPage = lazy(() => import("@/pages/ClientPortalApprovalsPage"));
 const ClientApprovalWorkflowsPage = lazy(() => import("@/pages/ClientApprovalWorkflowsPage"));
@@ -689,18 +688,6 @@ function AppRoutes() {
                 element={<GeneralSettingsTab />}
               />
               <Route path="configuration/nido-users" element={<UserRolesTab />} />
-              <Route
-                path="configuration/email-settings"
-                element={<EmailUnavailablePage />}
-              />
-              <Route
-                path="configuration/email-templates"
-                element={<EmailUnavailablePage />}
-              />
-              <Route
-                path="configuration/email-logs"
-                element={<EmailUnavailablePage />}
-              />
               <Route
                 path="configuration/order-statuses"
                 element={<OrderStatusesPage />}

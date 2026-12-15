@@ -757,7 +757,7 @@ export default function ReportsPage() {
           deleteReportCenterSchedule(record.id);
           setStoredSchedules(getReportCenterSchedules());
         }}
-        onConnectDelivery={() => navigate("/configuration/email-settings")}
+        onConnectDelivery={() => navigate("/configuration/notifications")}
         onViewScheduleHistory={() => setTab("history")}
         historyRecords={historyViewRecords}
         onRefreshHistory={() => {

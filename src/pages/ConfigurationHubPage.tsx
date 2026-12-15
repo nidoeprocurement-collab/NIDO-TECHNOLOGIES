@@ -8,7 +8,6 @@ import {
   Plug,
   Zap,
   DollarSign,
-  Mail,
   Calculator,
   Gauge,
   Boxes,
@@ -56,12 +55,6 @@ const menuItems = [
     description: "Email, SMS & in-app alert rules",
     icon: Bell,
     href: "/configuration/notifications",
-  },
-  {
-    title: "Email Configuration",
-    description: "Provider, sender identity & delivery settings",
-    icon: Mail,
-    href: "/configuration/email-settings",
   },
   {
     title: "Master Catalogue",
