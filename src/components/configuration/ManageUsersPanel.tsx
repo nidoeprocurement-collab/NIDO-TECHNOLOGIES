@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom"
 import {
   Search, Plus, Download, FileText, MoreHorizontal,
   Pencil, Trash2, Key, UserCheck, UserX, PauseCircle,
-  MailPlus, AlertTriangle, Lock, Unlock, History, Eye, EyeOff,
+  MailPlus, AlertTriangle, Lock, Unlock, History,
 } from "lucide-react"
 import { useAuth } from "@/contexts/AuthContext"
 import { supabase } from "@/lib/supabase"
@@ -158,9 +158,10 @@ export function ActionsMenu({
 }: { user: NidoUser; onEdit: () => void; onRefresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ top: 0, right: 16 });
-  const [resetPwOpen, setResetPwOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<"disable" | "suspend" | "invite" | null>(null);
+  const [confirmingAction, setConfirmingAction] = useState(false);
   const [invitationSentOpen, setInvitationSentOpen] = useState(false);
   const [resending, setResending] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -215,10 +216,21 @@ export function ActionsMenu({
     }
   };
 
-  const handleForcePasswordChange = () => {
-    updateUser(user.id, { forcePasswordChange: true });
-    onRefresh();
-    toast.success("Force password change set", { description: `${user.name} will be prompted to change their password on next login.` });
+  const handleConfirmWarningAction = async () => {
+    if (!pendingConfirmAction || confirmingAction) return;
+    setConfirmingAction(true);
+    try {
+      if (pendingConfirmAction === "disable") {
+        await handleStatus("Inactive");
+      } else if (pendingConfirmAction === "suspend") {
+        await handleStatus("Suspended");
+      } else if (pendingConfirmAction === "invite") {
+        await handleSendInvitation();
+      }
+      setPendingConfirmAction(null);
+    } finally {
+      setConfirmingAction(false);
+    }
   };
 
   const handleSendInvitation = async () => {
@@ -312,9 +324,6 @@ export function ActionsMenu({
             <button className={itemCls} onClick={() => act(onEdit)}>
               <Pencil size={14} className="text-muted-foreground" /> Edit User
             </button>
-            <button className={itemCls} onClick={() => { setResetPwOpen(true); setOpen(false); }}>
-              <Key size={14} className="text-muted-foreground" /> Reset Password
-            </button>
             <button className={itemCls} onClick={() => { setHistoryOpen(true); setOpen(false); }}>
               <History size={14} className="text-muted-foreground" /> View Login History
             </button>
@@ -330,23 +339,20 @@ export function ActionsMenu({
               </button>
             )}
             {user.status === "Active" && (
-              <button className={itemCls} onClick={() => act(() => handleStatus("Inactive"))}>
+              <button className={itemCls} onClick={() => act(() => setPendingConfirmAction("disable"))}>
                 <UserX size={14} className="text-muted-foreground" /> Disable Account
               </button>
             )}
             {user.status === "Active" && (
-              <button className={itemCls} onClick={() => act(() => handleStatus("Suspended"))}>
+              <button className={itemCls} onClick={() => act(() => setPendingConfirmAction("suspend"))}>
                 <PauseCircle size={14} className="text-amber-600" /> Suspend Account
               </button>
             )}
             <div className="my-1 border-t border-border" />
-            <button className={itemCls} onClick={() => act(handleForcePasswordChange)}>
-              <AlertTriangle size={14} className="text-amber-600" /> Force Password Change
-            </button>
             <button
               className={itemCls}
               disabled={resending}
-              onClick={() => act(() => void handleSendInvitation())}
+              onClick={() => act(() => setPendingConfirmAction("invite"))}
             >
               <MailPlus size={14} className="text-muted-foreground" />
               {resending ? "Sending Invitation..." : user.invitationStatus === "sent" ? "Resend Invitation" : "Send Invitation"}
@@ -360,8 +366,59 @@ export function ActionsMenu({
         )}
       </div>
 
-      <ResetPasswordDialog user={user} open={resetPwOpen} onOpenChange={setResetPwOpen} />
       <LoginHistoryDialog user={user} open={historyOpen} onOpenChange={setHistoryOpen} />
+      <Dialog open={Boolean(pendingConfirmAction)} onOpenChange={(isOpen) => { if (!isOpen && !confirmingAction) setPendingConfirmAction(null); }}>
+        <DialogContent data-confirmation-skip className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle size={18} className="text-amber-600" />
+              {pendingConfirmAction === "disable"
+                ? "Disable Account"
+                : pendingConfirmAction === "suspend"
+                  ? "Suspend Account"
+                  : user.invitationStatus === "sent"
+                    ? "Resend Invitation"
+                    : "Send Invitation"}
+            </DialogTitle>
+            <DialogDescription>
+              {pendingConfirmAction === "disable" ? (
+                <>
+                  Are you sure you want to disable <strong>{user.name}</strong> ({user.email})? They will no longer be able to sign in until re-enabled.
+                </>
+              ) : pendingConfirmAction === "suspend" ? (
+                <>
+                  Are you sure you want to suspend <strong>{user.name}</strong> ({user.email})? Their account access will be temporarily blocked.
+                </>
+              ) : (
+                <>
+                  Are you sure you want to {user.invitationStatus === "sent" ? "resend" : "send"} an onboarding invitation email to <strong>{user.name}</strong> ({user.email})?
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={confirmingAction} onClick={() => setPendingConfirmAction(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant={pendingConfirmAction === "invite" ? "default" : "destructive"}
+              disabled={confirmingAction}
+              onClick={() => void handleConfirmWarningAction()}
+            >
+              {confirmingAction
+                ? "Processing..."
+                : pendingConfirmAction === "disable"
+                  ? "Yes, Disable Account"
+                  : pendingConfirmAction === "suspend"
+                    ? "Yes, Suspend Account"
+                    : user.invitationStatus === "sent"
+                      ? "Yes, Resend Invitation"
+                      : "Yes, Send Invitation"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={invitationSentOpen} onOpenChange={setInvitationSentOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -409,9 +466,6 @@ function ProtectedOwnerBadge() {
 }
 
 // ── Main panel ─────────────────────────────────────────────────────────────────
-/** Roles that are allowed to view passwords in the user table. */
-const SHOW_PASSWORD_ROLES = new Set(["System Owner", "System Admin"])
-
 interface ProvisionedInviteBanner {
   name: string;
   email: string;
@@ -445,27 +499,18 @@ async function extractEdgeFunctionErrorMessage(
 }
 
 export default function ManageUsersPanel() {
-  const { user: currentUser } = useAuth()
+  useAuth()
   const navigate = useNavigate()
-  const canViewPasswords = SHOW_PASSWORD_ROLES.has(currentUser?.role ?? "")
 
   const [search, setSearch] = useState("")
   const [users, setUsers] = useState<NidoUser[]>([])
   const [roles, setRoles] = useState<NidoRole[]>([])
   const [userDialogOpen, setUserDialogOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<NidoUser | null>(null)
-  const [visiblePasswords, setVisiblePasswords] = useState<Set<string>>(new Set())
   const [currentPage, setCurrentPage] = useState(1)
   const [lastProvisionedInvite, setLastProvisionedInvite] = useState<ProvisionedInviteBanner | null>(null)
   const [resendingBanner, setResendingBanner] = useState(false)
   const pageSize = 10
-
-  const togglePassword = (id: string) =>
-    setVisiblePasswords(prev => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    })
 
   const refresh = () => {
     setUsers(getUsers());
@@ -776,7 +821,7 @@ export default function ManageUsersPanel() {
           <table className="w-full">
             <thead>
               <tr className="border-b bg-muted/40">
-                {["Emp ID", "Name", "Email", "Role", "Department", "Password", "Status", "Last Login", "Actions"].map(h => (
+                {["Emp ID", "Name", "Email", "Role", "Department", "Status", "Last Login", "Actions"].map(h => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider whitespace-nowrap">{h}</th>
                 ))}
               </tr>
@@ -818,27 +863,6 @@ export default function ManageUsersPanel() {
                   <td className="px-4 py-3 text-sm text-muted-foreground">{user.email}</td>
                   <td className="px-4 py-3 text-sm">{user.role}</td>
                   <td className="px-4 py-3 text-sm">{user.department}</td>
-                  <td className="px-4 py-3 text-sm">
-                    {!user.password ? (
-                      <span className="text-xs text-muted-foreground">Invited (onboarding)</span>
-                    ) : canViewPasswords ? (
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-xs text-gray-700">
-                          {visiblePasswords.has(user.id) ? user.password : "••••••••"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => togglePassword(user.id)}
-                          className="text-muted-foreground hover:text-foreground transition-colors"
-                          title={visiblePasswords.has(user.id) ? "Hide password" : "Show password"}
-                        >
-                          {visiblePasswords.has(user.id) ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
                   <td className="px-4 py-3"><StatusBadge status={user.status} locked={isUserLocked(user)} /></td>
                   <td className="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{user.lastLogin ?? "Never"}</td>
                   <td className="px-4 py-3">
