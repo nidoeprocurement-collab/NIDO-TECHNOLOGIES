@@ -34,6 +34,7 @@ import { loadNidoRolesAndPermissionsFromSupabase } from "@/lib/nidoRolesApi"
 import {
   deactivateNidoUserInSupabase,
   loadNidoUsersFromSupabase,
+  loadUserLoginHistoryFromSupabase,
   setNidoUserStatusInSupabase,
   unlockNidoUserInSupabase,
   updateNidoUserInSupabase,
@@ -106,10 +107,43 @@ export function ResetPasswordDialog({
 export function LoginHistoryDialog({
   user, open, onOpenChange,
 }: { user: NidoUser | null; open: boolean; onOpenChange: (v: boolean) => void }) {
-  const history = [...(user?.loginHistory ?? [])].reverse();
+  const [remoteHistory, setRemoteHistory] = useState<Array<{ timestamp: string; result: string }> | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open || !user?.email) {
+      setRemoteHistory(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    void loadUserLoginHistoryFromSupabase(user.email)
+      .then((rows) => {
+        if (active) setRemoteHistory(rows);
+      })
+      .catch(() => {
+        if (active) setRemoteHistory(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, user?.email]);
+
+  const localHistory = [...(user?.loginHistory ?? [])].reverse();
+  const baseHistory = remoteHistory && remoteHistory.length > 0 ? remoteHistory : localHistory;
+  const history =
+    baseHistory.length > 0
+      ? baseHistory
+      : user?.lastLogin
+        ? [{ timestamp: user.lastLogin, result: "success" }]
+        : [];
   const resultLabel: Record<string, string> = {
     success: "Signed in",
     invalid_password: "Failed — wrong password",
+    invalid_credentials: "Failed — wrong password",
     inactive: "Blocked — account disabled",
     suspended: "Blocked — account suspended",
     locked: "Blocked — account locked",
@@ -117,6 +151,7 @@ export function LoginHistoryDialog({
   const resultCls: Record<string, string> = {
     success: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
     invalid_password: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
+    invalid_credentials: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
     inactive: "bg-muted text-muted-foreground",
     suspended: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
     locked: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
@@ -130,10 +165,12 @@ export function LoginHistoryDialog({
           <DialogDescription>Recent sign-in attempts for <strong>{user?.name}</strong>.</DialogDescription>
         </DialogHeader>
         <div className="max-h-80 overflow-y-auto space-y-2">
-          {history.length === 0 && (
+          {loading ? (
+            <p className="text-sm text-muted-foreground py-6 text-center">Loading login history...</p>
+          ) : history.length === 0 ? (
             <p className="text-sm text-muted-foreground py-6 text-center">No login history recorded yet.</p>
-          )}
-          {history.map((h, idx) => (
+          ) : null}
+          {!loading && history.map((h, idx) => (
             <div key={idx} className="flex items-center justify-between border-b border-border pb-2 last:border-0">
               <span className="text-sm text-muted-foreground">{new Date(h.timestamp).toLocaleString()}</span>
               <Badge className={resultCls[h.result] ?? "bg-muted text-muted-foreground"}>

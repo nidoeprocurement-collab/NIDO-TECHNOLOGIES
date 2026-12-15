@@ -114,6 +114,40 @@ export async function loadNidoUsersFromSupabase(): Promise<NidoUser[]> {
   }
 }
 
+export async function loadUserLoginHistoryFromSupabase(
+  email: string,
+): Promise<LoginHistoryEntry[]> {
+  const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
+  if (typeof fromFn !== 'function' || !email.trim()) {
+    return [];
+  }
+
+  const { data, error } = await supabase
+    .from('nido_login_history')
+    .select('created_at,result')
+    .ilike('email', email.trim())
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  if (error || !Array.isArray(data)) {
+    return [];
+  }
+
+  return data.map((row: { created_at?: string; result?: string }) => {
+    const rawResult = String(row.result || 'success');
+    const mappedResult: LoginHistoryEntry['result'] =
+      rawResult === 'invalid_credentials'
+        ? 'invalid_password'
+        : rawResult === 'inactive' || rawResult === 'suspended' || rawResult === 'locked'
+          ? rawResult
+          : 'success';
+    return {
+      timestamp: row.created_at || new Date().toISOString(),
+      result: mappedResult,
+    };
+  });
+}
+
 export async function updateNidoUserInSupabase(
   userId: string,
   payload: {
