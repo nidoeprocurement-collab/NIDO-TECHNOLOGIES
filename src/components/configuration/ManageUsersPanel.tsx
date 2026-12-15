@@ -521,13 +521,28 @@ export default function ManageUsersPanel() {
     }
   }, [])
 
-  const filteredUsers = users.filter(u =>
-    u.name.toLowerCase().includes(search.toLowerCase()) ||
-    u.email.toLowerCase().includes(search.toLowerCase()) ||
-    u.department.toLowerCase().includes(search.toLowerCase()) ||
-    u.role.toLowerCase().includes(search.toLowerCase()) ||
-    (u.employeeId || "").toLowerCase().includes(search.toLowerCase())
-  )
+  const parseEmpSerial = (empId?: string): number => {
+    const match = String(empId || "").match(/(\d+)\s*$/);
+    return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+  };
+
+  const filteredUsers = users
+    .filter(u =>
+      u.name.toLowerCase().includes(search.toLowerCase()) ||
+      u.email.toLowerCase().includes(search.toLowerCase()) ||
+      u.department.toLowerCase().includes(search.toLowerCase()) ||
+      u.role.toLowerCase().includes(search.toLowerCase()) ||
+      (u.employeeId || "").toLowerCase().includes(search.toLowerCase())
+    )
+    .slice()
+    .sort((a, b) => {
+      const aOwner = isSystemOwner(a) ? 0 : 1;
+      const bOwner = isSystemOwner(b) ? 0 : 1;
+      if (aOwner !== bOwner) return aOwner - bOwner;
+      const serialDiff = parseEmpSerial(a.employeeId) - parseEmpSerial(b.employeeId);
+      if (serialDiff !== 0) return serialDiff;
+      return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+    });
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize))
   const paginatedUsers = filteredUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 

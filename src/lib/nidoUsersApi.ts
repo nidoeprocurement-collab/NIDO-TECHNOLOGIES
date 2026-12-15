@@ -92,7 +92,7 @@ export async function loadNidoUsersFromSupabase(): Promise<NidoUser[]> {
 
     const { data, error } = await (
       typeof (query as unknown as { order?: unknown }).order === 'function'
-        ? (query as unknown as { order: (col: string, opts: { ascending: boolean }) => Promise<{ data: unknown; error: { message?: string } | null }> }).order('created_at', { ascending: false })
+        ? (query as unknown as { order: (col: string, opts: { ascending: boolean }) => Promise<{ data: unknown; error: { message?: string } | null }> }).order('created_at', { ascending: true })
         : (query as unknown as Promise<{ data: unknown; error: { message?: string } | null }>)
     );
 
