@@ -2733,27 +2733,42 @@ function AddTrackingModal({ current, onSave, onClose }) {
       ? {
           trackingNumber: current.trackingNumber || current.number || "",
           carrier: current.carrier || "",
-          note: current.note || "",
-          linkLabel: current.linkLabel || current.link || current.linkUrl || current.url || "Track Package",
+          courierMode: current.courierMode || "",
+          service: current.service || "",
+          note: current.note && !/status changed from/i.test(current.note) ? current.note : "",
+          linkLabel: current.linkLabel || current.link || current.linkUrl || current.url || "",
         }
-      : { trackingNumber: "", carrier: "", note: "", linkLabel: "Track Package" },
+      : { trackingNumber: "", carrier: "", courierMode: "", service: "", note: "", linkLabel: "" },
   );
   return (
     <Overlay onClose={onClose} closeOnBackdrop={false}>
       <ModalBox title={current ? "Update Tracking Info" : "Add Tracking Info"} onClose={onClose}>
         <div style={{ padding: "20px 22px 8px" }}>
-          {[["trackingNumber", "Tracking Number", "e.g. 1Z999AA1234567890"], ["note", "Tracking Note", "e.g. Shipped on Apr 17, 2026"], ["linkLabel", "Link Label / URL", "e.g. https://... or Track Package"]].map(([k, label, ph]) => (
-            <div key={k} style={{ marginBottom: 14 }}>
-              <label style={lbSt}>{label}</label>
-              <input value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} placeholder={ph} style={inSt} />
-            </div>
-          ))}
           <div style={{ marginBottom: 14 }}>
-            <label style={lbSt}>Carrier</label>
+            <label style={lbSt}>Tracking Number *</label>
+            <input value={form.trackingNumber} onChange={e => setForm({ ...form, trackingNumber: e.target.value })} placeholder="e.g. 1Z999AA1234567890" style={inSt} />
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <label style={lbSt}>Carrier / Courier *</label>
             <select value={form.carrier} onChange={e => setForm({ ...form, carrier: e.target.value })} style={{ ...inSt, appearance: "none" }}>
               <option value="">Select carrier</option>
-              {["UPS", "FedEx", "DHL", "USPS", "BlueDart", "Delhivery", "Other"].map(c => <option key={c}>{c}</option>)}
+              {["UPS", "FedEx", "DHL", "USPS", "BlueDart", "Delhivery", "DTDC", "Other"].map(c => <option key={c}>{c}</option>)}
             </select>
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <label style={lbSt}>Mode of Courier</label>
+            <select value={form.courierMode} onChange={e => setForm({ ...form, courierMode: e.target.value })} style={{ ...inSt, appearance: "none" }}>
+              <option value="">Select mode</option>
+              {["Air", "Surface", "Express", "Standard", "Same Day", "Hand Delivery"].map(m => <option key={m}>{m}</option>)}
+            </select>
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <label style={lbSt}>Service Used</label>
+            <input value={form.service} onChange={e => setForm({ ...form, service: e.target.value })} placeholder="e.g. Priority Overnight, Dart Apex, Surface Cargo" style={inSt} />
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <label style={lbSt}>Tracking URL</label>
+            <input value={form.linkLabel} onChange={e => setForm({ ...form, linkLabel: e.target.value })} placeholder="e.g. https://track.carrier.com/..." style={inSt} />
           </div>
         </div>
         <ModalFooter onCancel={onClose} onSave={() => { if (form.trackingNumber && form.carrier) { onSave(form); onClose(); } }} saveLabel="Save Tracking" skipConfirmation />
@@ -4912,10 +4927,18 @@ export default function MyOrderPage() {
     const actor = user?.name || user?.email || getActivityActor(isClientPortalUser ? "Client" : "System Owner");
     const resolvedTrackingNumber = String(tracking?.trackingNumber || tracking?.number || "").trim();
     const resolvedTrackingLink = String(tracking?.linkLabel || tracking?.link || tracking?.linkUrl || tracking?.url || "").trim();
-    const resolvedTrackingNote = String(tracking?.note || "").trim();
+    const resolvedCourierMode = String(tracking?.courierMode || "").trim();
+    const resolvedService = String(tracking?.service || "").trim();
+    const resolvedTrackingNote = [
+      resolvedCourierMode ? `Mode: ${resolvedCourierMode}` : "",
+      resolvedService ? `Service: ${resolvedService}` : "",
+      String(tracking?.note || "").trim(),
+    ].filter(Boolean).join(" · ");
     const normalizedTracking = {
       ...tracking,
       carrier: String(tracking?.carrier || "").trim(),
+      courierMode: resolvedCourierMode,
+      service: resolvedService,
       trackingNumber: resolvedTrackingNumber,
       number: resolvedTrackingNumber,
       linkLabel: resolvedTrackingLink,
@@ -7130,9 +7153,25 @@ export default function MyOrderPage() {
                             <span style={{ color: "#d1d5db" }}>—</span>
                           ) : sub.tracking ? (
                             <>
-                              <div style={{ fontWeight: 600, fontSize: 12 }}>{sub.tracking.trackingNumber || sub.tracking.number}</div>
-                              <div style={{ color: "#6b7280" }}>{sub.tracking.carrier}</div>
-                              <div style={{ color: "#6b7280" }}>{sub.tracking.note}</div>
+                              {(sub.tracking.trackingNumber || sub.tracking.number) && (
+                                <div style={{ fontWeight: 600, fontSize: 12, color: "#111827" }}>
+                                  #{sub.tracking.trackingNumber || sub.tracking.number}
+                                </div>
+                              )}
+                              {sub.tracking.carrier && (
+                                <div style={{ color: "#374151", fontWeight: 500 }}>
+                                  Courier: {sub.tracking.carrier}
+                                  {sub.tracking.courierMode ? ` (${sub.tracking.courierMode})` : ""}
+                                </div>
+                              )}
+                              {!sub.tracking.carrier && sub.tracking.courierMode && (
+                                <div style={{ color: "#6b7280" }}>Mode: {sub.tracking.courierMode}</div>
+                              )}
+                              {sub.tracking.service ? (
+                                <div style={{ color: "#6b7280" }}>Service: {sub.tracking.service}</div>
+                              ) : sub.tracking.note && !/status changed from/i.test(String(sub.tracking.note)) ? (
+                                <div style={{ color: "#6b7280" }}>{sub.tracking.note}</div>
+                              ) : null}
                               {(() => {
                                 const { href, label } = resolveTrackingLink(sub.tracking);
                                 return href ? (
@@ -7142,11 +7181,11 @@ export default function MyOrderPage() {
                                     rel="noopener noreferrer"
                                     style={{ color: "#2563eb", textDecoration: "underline", fontSize: 11.5, wordBreak: "break-all" }}
                                   >
-                                    {label}
+                                    {href}
                                   </a>
-                                ) : (
+                                ) : label && label !== "Track Package" ? (
                                   <span style={{ color: "#6b7280", fontSize: 11.5 }}>{label}</span>
-                                );
+                                ) : null;
                               })()}
                             </>
                           ) : <span style={{ color: "#d1d5db" }}>-</span>}
