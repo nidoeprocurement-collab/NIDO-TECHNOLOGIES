@@ -622,6 +622,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     resetAuthoritativeInvoicesCache();
     resetStage6bBootstrap();
     try {
+      await supabase.rpc('record_my_logout_event', {
+        p_client_reported_device: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+      });
+    } catch {
+      // Non-blocking audit log
+    }
+    try {
       await supabase.auth.signOut();
     } catch {
       // State is already cleared locally

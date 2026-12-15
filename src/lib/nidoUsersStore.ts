@@ -20,7 +20,7 @@ export interface NidoRole {
 
 export interface LoginHistoryEntry {
   timestamp: string;
-  result: "success" | "invalid_password" | "inactive" | "suspended" | "locked";
+  result: "success" | "invalid_password" | "inactive" | "suspended" | "locked" | "logged_out";
   ip?: string;
   device?: string;
   latitude?: number;

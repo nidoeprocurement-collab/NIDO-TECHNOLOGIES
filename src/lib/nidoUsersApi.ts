@@ -138,7 +138,7 @@ export async function loadUserLoginHistoryFromSupabase(
     const mappedResult: LoginHistoryEntry['result'] =
       rawResult === 'invalid_credentials'
         ? 'invalid_password'
-        : rawResult === 'inactive' || rawResult === 'suspended' || rawResult === 'locked'
+        : rawResult === 'inactive' || rawResult === 'suspended' || rawResult === 'locked' || rawResult === 'logged_out'
           ? rawResult
           : 'success';
     return {

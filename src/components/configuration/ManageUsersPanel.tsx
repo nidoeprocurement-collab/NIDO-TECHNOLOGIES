@@ -142,6 +142,7 @@ export function LoginHistoryDialog({
         : [];
   const resultLabel: Record<string, string> = {
     success: "Signed in",
+    logged_out: "Signed out",
     invalid_password: "Failed — wrong password",
     invalid_credentials: "Failed — wrong password",
     inactive: "Blocked — account disabled",
@@ -150,6 +151,7 @@ export function LoginHistoryDialog({
   };
   const resultCls: Record<string, string> = {
     success: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
+    logged_out: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
     invalid_password: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
     invalid_credentials: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
     inactive: "bg-muted text-muted-foreground",
