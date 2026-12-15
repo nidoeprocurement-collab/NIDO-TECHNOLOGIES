@@ -19,3 +19,26 @@ export function ensurePdfSpace(
   return currentY;
 }
 
+/**
+ * Normalizes a comma/newline-separated address into a single comma-joined
+ * string and wraps it to `maxWidth` so company, vendor, billing, and shipping
+ * blocks stay compact (typically 5–7 lines total including header/contact lines).
+ */
+export function formatPdfAddressLines(
+  doc: jsPDF,
+  value: string | undefined,
+  maxWidth: number,
+  fontSize = 8.5,
+): string[] {
+  const normalized = (value || '')
+    .replace(/\r?\n+/g, ', ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/^,\s*|,\s*$/g, '')
+    .trim();
+  if (!normalized) return [];
+  doc.setFont('helvetica', 'normal').setFontSize(fontSize);
+  const wrapped = doc.splitTextToSize(normalized, Math.max(40, maxWidth));
+  return Array.isArray(wrapped)
+    ? wrapped.map((line) => String(line).trim()).filter(Boolean)
+    : [String(wrapped).trim()].filter(Boolean);
+}

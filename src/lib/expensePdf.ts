@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadConfig } from './configService';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 import { formatCurrency, getCurrencySymbol } from './formatters';
 
 // ── Colour palette (identical to invoicePdf.ts) ───────────────────────────────
@@ -163,7 +163,7 @@ export async function generateExpensePdf(expense: ExpenseForPdf): Promise<void> 
   // ── Company address (left) ───────────────────────────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);
@@ -407,7 +407,7 @@ export async function generateRecurringExpensePdf(profile: RecurringExpenseProfi
   // Company address
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);

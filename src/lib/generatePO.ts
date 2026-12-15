@@ -5,7 +5,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadConfig } from './configService';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 import { numberToWords } from './quotePdfGenerator';
 import { getPOByNumber, type PODocument, type StoredPO } from './purchaseOrderStore';
 import { hasAuthenticatedSupabaseSession } from './financeApi';
@@ -94,7 +94,7 @@ function drawCard(
   address: string,
   extraLines: string[] = [],
 ): number {
-  const addressLines = splitLines(address);
+  const addressLines = formatPdfAddressLines(doc, address, width - 26, 8.5);
   const totalLines = addressLines.length + extraLines.length;
   const cardHeight = Math.max(92, 54 + totalLines * 12);
 
@@ -237,7 +237,7 @@ export async function generatePOPdfBase64(po: StoredPO): Promise<string> {
   // ── Company address block (left, below logo) ──────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);

@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadConfig } from './configService';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 import { formatCurrency, getCurrencySymbol } from './formatters';
 import { numberToWords } from './quotePdfGenerator';
 import type { StoredQuote } from './quoteStore';
@@ -100,7 +100,7 @@ function drawCard(
   address: string,
   gstin?: string,
 ): number {
-  const addressLines = lines(address);
+  const addressLines = formatPdfAddressLines(doc, address, width - 26, 8.5);
   const cardHeight = Math.max(92, 54 + addressLines.length * 12 + (gstin ? 12 : 0));
 
   doc.setDrawColor(...BORDER).setLineWidth(0.7);
@@ -231,7 +231,7 @@ export async function generateReferenceQuotePdfBase64(
 
   const companyLines = [
     org.companyName || org.displayName,
-    ...lines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);

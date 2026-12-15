@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadConfig } from './configService';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 
 // ── Colour palette (same as invoicePdf) ──────────────────────────────────────
 const BLUE: [number, number, number] = [31, 95, 190];
@@ -114,7 +114,7 @@ function drawAddressCard(
   address: string,
   extras: string[] = [],
 ): number {
-  const addressLines = splitLines(address);
+  const addressLines = formatPdfAddressLines(doc, address, width - 26, 8.5);
   const totalLines = addressLines.length + extras.length;
   const cardHeight = Math.max(92, 54 + totalLines * 12);
 
@@ -250,7 +250,7 @@ export async function generateDCPdfBase64(dc: DeliveryChallanData): Promise<stri
   // ── Company address block (left) ──────────────────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
     org.website ? `Web: ${org.website}` : '',

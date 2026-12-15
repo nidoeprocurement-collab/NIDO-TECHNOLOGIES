@@ -6,7 +6,7 @@ import { numberToWords } from './quotePdfGenerator';
 import type { StoredInvoice } from './invoiceStore';
 import { getCommercialTermsLines } from './productCommercialTerms';
 import { getDocumentProductPresentation, isDigitalDocumentProduct } from './productDocumentRules';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 import { downloadDataUri } from './generatePO';
 
 // ── Colour palette (identical to referenceQuotePdfGenerator) ─────────────────
@@ -104,7 +104,7 @@ function drawCard(
   address: string,
   extraLines: string[] = [],
 ): number {
-  const addressLines = splitLines(address);
+  const addressLines = formatPdfAddressLines(doc, address, width - 26, 8.5);
   const totalLines = addressLines.length + extraLines.length;
   const cardHeight = Math.max(92, 54 + totalLines * 12);
 
@@ -263,7 +263,7 @@ export async function generateInvoicePdfBase64(invoice: StoredInvoice): Promise<
   // ── Company address block (left, below logo) ──────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);

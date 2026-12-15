@@ -2,7 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadConfig } from './configService';
 import { numberToWords } from './quotePdfGenerator';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 
 // ── Colour palette — exactly identical to invoicePdf.ts ─────────────────────
 const BLUE: [number, number, number] = [31, 95, 190];
@@ -156,7 +156,7 @@ export async function generateCreditNotePdf(note: CreditNotePdfData, options?: C
   // ── Company address (left) ────────────────────────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);
@@ -184,13 +184,13 @@ export async function generateCreditNotePdf(note: CreditNotePdfData, options?: C
 
   // ── Bill To card ──────────────────────────────────────────────────────────
   let y = Math.max(companyY + 12, 175);
-  const addressLines = splitLines(note.customerAddress);
+  const cardWidth = contentWidth * 0.52;
+  const addressLines = formatPdfAddressLines(doc, note.customerAddress, cardWidth - 26, 8.5);
   const extraLines: string[] = [];
   if (note.customerGstin) extraLines.push(`GSTIN: ${note.customerGstin}`);
   if (note.placeOfSupply) extraLines.push(`Place of Supply: ${note.placeOfSupply}`);
   const totalLines = addressLines.length + extraLines.length;
   const cardHeight = Math.max(92, 54 + totalLines * 12);
-  const cardWidth = contentWidth * 0.52;
 
   doc.setDrawColor(...BORDER).setLineWidth(0.7);
   doc.setFillColor(255, 255, 255);

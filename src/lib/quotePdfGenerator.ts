@@ -5,6 +5,7 @@
   import jsPDF from 'jspdf';
   import autoTable from 'jspdf-autotable';
   import { loadConfig } from './configService';
+  import { formatPdfAddressLines } from './pdfLayout';
   import type { StoredQuote } from './quoteStore';
 
   // ── Number to Words (Indian format) ──────────────────────────────────────────
@@ -155,9 +156,8 @@
     rightY += 13;
 
     doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(70, 70, 70);
-    const addrLines = (org.registeredAddress || org.billingAddress || '')
-      .split(/[,\n]/).map((s: string) => s.trim()).filter(Boolean);
-    for (const line of addrLines.slice(0, 4)) {
+    const addrLines = formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 230, 8);
+    for (const line of addrLines) {
       doc.text(line, rightX, rightY, { align: 'right' });
       rightY += 11;
     }
@@ -197,8 +197,8 @@
     y += 13;
 
     doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(60, 60, 60);
-    const billLines = (quote.billingAddress || '').split(/[,\n]/).map((s: string) => s.trim()).filter(Boolean);
-    for (const line of billLines.slice(0, 4)) {
+    const billLines = formatPdfAddressLines(doc, quote.billingAddress, contentW * 0.48, 8.5);
+    for (const line of billLines) {
       doc.text(line, margin, y);
       y += 11;
     }
@@ -241,9 +241,8 @@
     y += 13;
 
     doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(60, 60, 60);
-    const shipLines = (quote.shippingAddress || quote.billingAddress || '')
-      .split(/[,\n]/).map((s: string) => s.trim()).filter(Boolean);
-    for (const line of shipLines.slice(0, 4)) {
+    const shipLines = formatPdfAddressLines(doc, quote.shippingAddress || quote.billingAddress, contentW * 0.48, 8.5);
+    for (const line of shipLines) {
       doc.text(line, margin, y);
       y += 11;
     }

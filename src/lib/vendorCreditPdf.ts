@@ -2,7 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadConfig } from './configService';
 import { numberToWords } from './quotePdfGenerator';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 
 // ── Colour palette (identical to invoicePdf.ts) ───────────────────────────────
 const BLUE: [number, number, number] = [31, 95, 190];
@@ -162,7 +162,7 @@ export async function generateVendorCreditPdf(credit: VendorCreditForPdf, option
   // ── Company address block ─────────────────────────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);
@@ -206,7 +206,7 @@ export async function generateVendorCreditPdf(credit: VendorCreditForPdf, option
   let cardY = y + 48;
   drawText(doc, credit.vendorName, margin + 13, cardY, { size: 9, color: DARK, bold: true });
   cardY += 13;
-  splitLines(credit.vendorAddress).forEach((line) => {
+  formatPdfAddressLines(doc, credit.vendorAddress, cardWidth - 26, 8.5).forEach((line) => {
     drawText(doc, line, margin + 13, cardY, { size: 8.5 });
     cardY += 12;
   });

@@ -4,7 +4,7 @@ import { loadConfig } from './configService';
 import { formatCurrency, getCurrencySymbol } from './formatters';
 import { numberToWords } from './quotePdfGenerator';
 import { getDocumentProductPresentation, isDigitalDocumentProduct } from './productDocumentRules';
-import { ensurePdfSpace } from './pdfLayout';
+import { ensurePdfSpace, formatPdfAddressLines } from './pdfLayout';
 
 // ── Colour palette (identical to invoicePdf) ──────────────────────────────────
 const BLUE: [number, number, number] = [31, 95, 190];
@@ -176,7 +176,7 @@ async function buildBillPdfDoc(bill: BillForPdf): Promise<jsPDF> {
   // ── Company address block (left, below logo) ──────────────────────────────
   const companyLines = [
     org.companyName || org.displayName,
-    ...splitLines(org.registeredAddress || org.billingAddress),
+    ...formatPdfAddressLines(doc, org.registeredAddress || org.billingAddress, 255, 7.5),
     [org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(' | '),
     org.gstNumber ? `GSTIN: ${org.gstNumber}` : '',
   ].filter(Boolean);
@@ -219,7 +219,7 @@ async function buildBillPdfDoc(bill: BillForPdf): Promise<jsPDF> {
   const cardWidth = (contentWidth - cardGap) / 2;
 
   // Bill From card (left)
-  const addressLines = splitLines(bill.vendorAddress);
+  const addressLines = formatPdfAddressLines(doc, bill.vendorAddress, cardWidth - 26, 8.5);
   const cardHeight = Math.max(92, 54 + addressLines.length * 12);
 
   doc.setDrawColor(...BORDER).setLineWidth(0.7);
