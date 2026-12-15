@@ -216,19 +216,60 @@ export function EmailTemplatesTab({
     }
     const resolvedSubject = resolveDynamicVariablesWithSamples(draft.subject).resolved;
     const resolvedBodyHtml = resolveDynamicVariablesWithSamples(draft.bodyHtml || '').resolved;
+    const logoSrc =
+      branding.logoDataUrl ||
+      (typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/email/nido-logo.jpg`
+        : 'https://nidotechnologies.in/email/nido-logo.jpg');
+    const websiteHref = branding.websiteUrl || 'https://nidotechnologies.in';
+    const websiteLabel = websiteHref.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const primaryColor = /^#[0-9a-fA-F]{6}$/.test(branding.primaryColor) ? branding.primaryColor : '#4338CA';
+    const secondaryColor = /^#[0-9a-fA-F]{6}$/.test(branding.secondaryColor) ? branding.secondaryColor : '#0F172A';
     const wrappedHtml = `
-      <div style="font-family:${branding.fontFamily || 'Inter,Arial,sans-serif'};max-width:640px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#ffffff;">
-        <div style="background:${branding.primaryColor};color:#ffffff;padding:18px 24px;">
-          <div style="font-size:15px;font-weight:700;">${branding.headerText}</div>
-        </div>
-        <div style="padding:24px;color:#334155;font-size:13px;line-height:1.6;">
-          ${resolvedBodyHtml}
-        </div>
-        <div style="background:#f8fafc;padding:14px 24px;border-top:1px solid #e2e8f0;color:#64748b;font-size:11px;line-height:1.5;">
-          ${branding.footerText ? `<div>${branding.footerText}</div>` : ''}
-          <div>${branding.companyAddress} • ${branding.supportEmail} • ${branding.supportPhone}</div>
-          <div>${branding.copyrightText}</div>
-        </div>
+      <div style="margin:0;background:#F1F4FA;font-family:${branding.fontFamily || 'Arial,Helvetica,sans-serif'};color:#0F172A">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#F1F4FA">
+          <tr>
+            <td align="center" style="padding:24px 10px">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden">
+                <tr><td height="5" bgcolor="#4F46E5" style="background:linear-gradient(90deg,#A21CAF,#4F46E5,#06B6D4)"></td></tr>
+                <tr>
+                  <td style="padding:24px 28px">
+                    <img src="${logoSrc}" width="120" alt="NIDO-TECH" style="display:block;max-width:120px;height:auto">
+                    <p style="margin:8px 0 0;font-size:12px;color:#475569">${branding.headerText || 'CORPORATE ESSENTIALS'}</p>
+                  </td>
+                </tr>
+                <tr>
+                  <td bgcolor="#F8F9FF" style="padding:28px;text-align:center">
+                    <p style="font-size:12px;font-weight:bold;color:#92400E;letter-spacing:1px;margin:0 0 12px">${(draft.triggerEvent || 'TRANSACTION NOTIFICATION').toUpperCase()}</p>
+                    <h1 style="font-size:26px;line-height:1.25;margin:0;color:#0F172A">${resolvedSubject}</h1>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:28px;font-size:15px;line-height:1.65;color:#0F172A">
+                    ${resolvedBodyHtml}
+                    <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px auto">
+                      <tr>
+                        <td bgcolor="${primaryColor}" style="border-radius:8px;mso-padding-alt:14px 24px">
+                          <a href="${websiteHref}" style="display:inline-block;padding:14px 24px;color:#FFFFFF;text-decoration:none;font-weight:bold">Open NIDO Platform &rarr;</a>
+                        </td>
+                      </tr>
+                    </table>
+                    <p style="font-size:13px;color:#475569">Need assistance? <a href="mailto:${branding.supportEmail || 'info@nidotechnologies.in'}" style="color:${primaryColor}">Contact our team</a> or call ${branding.supportPhone || '+91 98444 40412'}.</p>
+                    <p style="margin-bottom:0">Best regards,<br><strong>Team NIDO-TECH</strong></p>
+                  </td>
+                </tr>
+                <tr>
+                  <td bgcolor="${secondaryColor}" align="center" style="padding:24px;color:#E2E8F0;font-size:12px;line-height:1.6">
+                    <strong style="color:#FFFFFF">${branding.copyrightText || 'Empowering Businesses. Simplifying Operations.'}</strong><br>
+                    <a href="${websiteHref}" style="color:#C7D2FE">${websiteLabel}</a><br>
+                    ${branding.companyAddress || '#41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bengaluru – 560027'}<br><br>
+                    ${branding.footerText || 'Automated transactional notification from NIDO CorpEssentials.'}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
       </div>
     `;
     setSendingTestEmail(true);
@@ -932,47 +973,103 @@ export function EmailTemplatesTab({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto bg-slate-100 p-6 flex justify-center">
+            <div className="flex-1 overflow-y-auto bg-[#F1F4FA] p-6 flex justify-center">
               <div
-                className={`bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden transition-all ${previewViewport === 'mobile' ? 'w-[375px]' : 'w-full max-w-2xl'
+                className={`bg-white border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden transition-all ${previewViewport === 'mobile' ? 'w-[375px]' : 'w-full max-w-[600px]'
                   }`}
+                style={{ fontFamily: brandingDraft.fontFamily || 'Arial, Helvetica, sans-serif', color: '#0F172A' }}
               >
-                {/* Branded Header */}
+                {/* Top Gradient Accent Bar */}
                 <div
-                  className="px-6 py-4 text-white flex items-center justify-between"
-                  style={{ backgroundColor: brandingDraft.primaryColor }}
-                >
-                  <div className="flex items-center gap-3">
-                    {brandingDraft.logoDataUrl && (
-                      <img
-                        src={brandingDraft.logoDataUrl}
-                        alt="Logo"
-                        className="h-8 object-contain bg-white rounded px-1.5 py-0.5"
-                      />
-                    )}
-                    <span className="text-sm font-bold">{brandingDraft.headerText}</span>
-                  </div>
+                  className="h-[5px] w-full"
+                  style={{ background: 'linear-gradient(90deg, #A21CAF, #4F46E5, #06B6D4)' }}
+                />
+
+                {/* Logo Header */}
+                <div className="px-7 py-6 bg-white">
+                  <img
+                    src={brandingDraft.logoDataUrl || '/email/nido-logo.jpg'}
+                    width={120}
+                    alt="NIDO-TECH"
+                    className="block max-w-[120px] h-auto"
+                  />
+                  <p className="mt-2 text-xs text-slate-600 uppercase tracking-wide">
+                    {brandingDraft.headerText || 'CORPORATE ESSENTIALS'}
+                  </p>
                 </div>
 
-                <div className="p-6 space-y-4">
-                  <div className="border-b border-slate-100 pb-3 text-xs">
-                    <p className="text-slate-400">Subject:</p>
-                    <p className="text-sm font-bold text-slate-900 mt-0.5">{previewSubjectResult.resolved}</p>
-                  </div>
+                {/* Soft Tint Hero Banner */}
+                <div className="bg-[#F8F9FF] px-7 py-7 text-center">
+                  <p className="text-xs font-bold tracking-[1px] text-[#92400E] uppercase mb-3">
+                    {draft.triggerEvent || 'TRANSACTION NOTIFICATION'}
+                  </p>
+                  <h1 className="text-[26px] font-bold leading-tight text-[#0F172A] m-0">
+                    {previewSubjectResult.resolved}
+                  </h1>
+                </div>
 
+                {/* Email Body */}
+                <div className="p-7 text-[15px] leading-relaxed text-[#0F172A] space-y-4">
                   <div
-                    className="text-sm text-slate-700 space-y-2 [&_a]:text-blue-600 [&_a]:underline"
+                    className="space-y-3 [&_a]:text-[#4338CA] [&_a]:underline [&_table]:w-full [&_table]:border [&_table]:border-[#E2E8F0] [&_table]:rounded-lg [&_th]:text-left [&_td]:text-right"
                     dangerouslySetInnerHTML={{ __html: previewBodyResult.resolved }}
                   />
+
+                  <div className="py-2 text-center">
+                    <a
+                      href={brandingDraft.websiteUrl || 'https://nidotechnologies.in/'}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block px-6 py-3.5 rounded-lg text-white font-bold text-sm no-underline"
+                      style={{ backgroundColor: brandingDraft.primaryColor || '#4338CA' }}
+                    >
+                      Open NIDO Platform &rarr;
+                    </a>
+                  </div>
+
+                  <p className="text-[13px] text-[#475569]">
+                    Need assistance?{' '}
+                    <a
+                      href={`mailto:${brandingDraft.supportEmail || 'info@nidotechnologies.in'}`}
+                      style={{ color: brandingDraft.primaryColor || '#4338CA' }}
+                      className="underline"
+                    >
+                      Contact our team
+                    </a>{' '}
+                    or call {brandingDraft.supportPhone || '+91 98444 40412'}.
+                  </p>
+                  <p className="text-[15px] mb-0">
+                    Best regards,
+                    <br />
+                    <strong>Team NIDO-TECH</strong>
+                  </p>
                 </div>
 
-                {/* Branded Footer */}
-                <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
-                  <p className="font-medium text-slate-700">{brandingDraft.footerText}</p>
-                  <p>
-                    {brandingDraft.companyAddress} • {brandingDraft.supportEmail} • {brandingDraft.supportPhone}
-                  </p>
-                  <p>{brandingDraft.copyrightText}</p>
+                {/* Dark Slate Branded Footer */}
+                <div
+                  className="px-6 py-6 text-center text-xs leading-relaxed text-[#E2E8F0]"
+                  style={{ backgroundColor: brandingDraft.secondaryColor || '#0F172A' }}
+                >
+                  <strong className="text-white">
+                    {brandingDraft.copyrightText || 'Empowering Businesses. Simplifying Operations.'}
+                  </strong>
+                  <br />
+                  <a
+                    href={brandingDraft.websiteUrl || 'https://nidotechnologies.in'}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[#C7D2FE] underline"
+                  >
+                    {(brandingDraft.websiteUrl || 'https://nidotechnologies.in')
+                      .replace(/^https?:\/\//i, '')
+                      .replace(/\/+$/, '')}
+                  </a>
+                  <br />
+                  {brandingDraft.companyAddress ||
+                    '#41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bengaluru – 560027'}
+                  <br />
+                  <br />
+                  {brandingDraft.footerText || 'Automated transactional notification from NIDO CorpEssentials.'}
                 </div>
               </div>
             </div>

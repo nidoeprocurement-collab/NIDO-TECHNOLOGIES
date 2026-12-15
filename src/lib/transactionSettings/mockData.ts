@@ -396,17 +396,17 @@ export const INITIAL_EMAIL_TEMPLATES: EmailTemplateSetting[] = [
 
 export const INITIAL_EMAIL_BRANDING: EmailBrandingSetting = {
   useDefaultDesign: true,
-  headerText: 'NIDO B2B Procurement Platform',
-  footerText: 'Thank you for partnering with Nido Technologies.',
-  primaryColor: '#1F5FBE',
+  headerText: 'CORPORATE ESSENTIALS',
+  footerText: 'Automated transactional notification from NIDO CorpEssentials.',
+  primaryColor: '#4338CA',
   secondaryColor: '#0F172A',
-  fontFamily: 'Inter, Arial, sans-serif',
-  companyAddress: 'Koramangala 4th Block, Bengaluru - 560034, Karnataka, India',
-  supportEmail: 'support@nidotech.in',
-  supportPhone: '+91 80 4123 9000',
-  websiteUrl: 'https://nidotech.in',
+  fontFamily: 'Arial, Helvetica, sans-serif',
+  companyAddress: '#41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bengaluru – 560027',
+  supportEmail: 'info@nidotechnologies.in',
+  supportPhone: '+91 98444 40412',
+  websiteUrl: 'https://nidotechnologies.in',
   socialLinks: 'https://linkedin.com/company/nidotech',
-  copyrightText: '© 2026 Nido Technologies Pvt. Ltd. All rights reserved.',
+  copyrightText: 'Empowering Businesses. Simplifying Operations.',
 };
 
 export const INITIAL_EMAIL_LOGS: EmailActivityLogItem[] = [
