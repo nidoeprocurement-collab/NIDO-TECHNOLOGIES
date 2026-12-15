@@ -51,7 +51,9 @@ export interface LocalAssignmentResult {
 }
 
 const SETTINGS_KEY = "nido_live_auto_assignment_settings";
+const PO_SETTINGS_KEY = "nido_live_po_auto_assignment_settings";
 export const LIVE_ASSIGNMENT_UPDATED_EVENT = "nidoLiveAssignmentSettingsUpdated";
+export const PO_LIVE_ASSIGNMENT_UPDATED_EVENT = "nidoLivePOAssignmentSettingsUpdated";
 
 function normalizeTier(value: string): AssignmentTierName {
   const tier = value.trim().toLowerCase();
@@ -86,9 +88,9 @@ function parseAssignmentConfig(parsed: Partial<AssignmentConfig> | null | undefi
   };
 }
 
-export function getLiveAssignmentConfig(): AssignmentConfig | null {
+function getConfigForKey(storageKey: string): AssignmentConfig | null {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     return parseAssignmentConfig(JSON.parse(raw) as Partial<AssignmentConfig>);
   } catch {
@@ -96,7 +98,9 @@ export function getLiveAssignmentConfig(): AssignmentConfig | null {
   }
 }
 
-export function saveLiveAssignmentConfig(
+function saveConfigForKey(
+  storageKey: string,
+  eventName: string,
   config: Omit<AssignmentConfig, "updatedAt" | "updatedBy"> & { updatedBy?: string },
 ): AssignmentConfig {
   const saved: AssignmentConfig = {
@@ -104,27 +108,34 @@ export function saveLiveAssignmentConfig(
     updatedAt: new Date().toISOString(),
     updatedBy: config.updatedBy || "local browser",
   };
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
-  window.dispatchEvent(new Event(LIVE_ASSIGNMENT_UPDATED_EVENT));
+  localStorage.setItem(storageKey, JSON.stringify(saved));
+  window.dispatchEvent(new Event(eventName));
   return saved;
 }
 
-export async function hydrateLiveAssignmentConfigFromSupabase(): Promise<AssignmentConfig | null> {
+async function hydrateConfigFromSupabase(
+  storageKey: string,
+  eventName: string,
+  settingsField: "autoAssignment" | "poAutoAssignment",
+): Promise<AssignmentConfig | null> {
   const { organization, settings } = await loadDefaultNidoOrgSettingsFromSupabase();
-  if (!organization || !settings || typeof settings.autoAssignment !== "object" || settings.autoAssignment === null) {
-    return getLiveAssignmentConfig();
+  if (!organization || !settings || typeof settings[settingsField] !== "object" || settings[settingsField] === null) {
+    return getConfigForKey(storageKey);
   }
-  const parsed = parseAssignmentConfig(settings.autoAssignment as Partial<AssignmentConfig>);
-  if (!parsed) return getLiveAssignmentConfig();
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
-  window.dispatchEvent(new Event(LIVE_ASSIGNMENT_UPDATED_EVENT));
+  const parsed = parseAssignmentConfig(settings[settingsField] as Partial<AssignmentConfig>);
+  if (!parsed) return getConfigForKey(storageKey);
+  localStorage.setItem(storageKey, JSON.stringify(parsed));
+  window.dispatchEvent(new Event(eventName));
   return parsed;
 }
 
-export async function saveLiveAssignmentConfigToSupabase(
+async function saveConfigToSupabase(
+  storageKey: string,
+  eventName: string,
+  settingsField: "autoAssignment" | "poAutoAssignment",
   config: Omit<AssignmentConfig, "updatedAt" | "updatedBy"> & { updatedBy?: string },
 ): Promise<AssignmentConfig> {
-  const saved = saveLiveAssignmentConfig({
+  const saved = saveConfigForKey(storageKey, eventName, {
     ...config,
     updatedBy: config.updatedBy || "Supabase",
   });
@@ -132,17 +143,60 @@ export async function saveLiveAssignmentConfigToSupabase(
   if (organization) {
     await saveDefaultNidoOrgSettingsToSupabase(organization.id, {
       ...(settings ?? {}),
-      autoAssignment: saved,
+      [settingsField]: saved,
     });
   }
   return saved;
 }
 
-export function assignOrderLocally(options: {
+export function getLiveAssignmentConfig(): AssignmentConfig | null {
+  return getConfigForKey(SETTINGS_KEY);
+}
+
+export function saveLiveAssignmentConfig(
+  config: Omit<AssignmentConfig, "updatedAt" | "updatedBy"> & { updatedBy?: string },
+): AssignmentConfig {
+  return saveConfigForKey(SETTINGS_KEY, LIVE_ASSIGNMENT_UPDATED_EVENT, config);
+}
+
+export async function hydrateLiveAssignmentConfigFromSupabase(): Promise<AssignmentConfig | null> {
+  return hydrateConfigFromSupabase(SETTINGS_KEY, LIVE_ASSIGNMENT_UPDATED_EVENT, "autoAssignment");
+}
+
+export async function saveLiveAssignmentConfigToSupabase(
+  config: Omit<AssignmentConfig, "updatedAt" | "updatedBy"> & { updatedBy?: string },
+): Promise<AssignmentConfig> {
+  return saveConfigToSupabase(SETTINGS_KEY, LIVE_ASSIGNMENT_UPDATED_EVENT, "autoAssignment", config);
+}
+
+export function getLivePOAssignmentConfig(): AssignmentConfig | null {
+  return getConfigForKey(PO_SETTINGS_KEY);
+}
+
+export function saveLivePOAssignmentConfig(
+  config: Omit<AssignmentConfig, "updatedAt" | "updatedBy"> & { updatedBy?: string },
+): AssignmentConfig {
+  return saveConfigForKey(PO_SETTINGS_KEY, PO_LIVE_ASSIGNMENT_UPDATED_EVENT, config);
+}
+
+export async function hydrateLivePOAssignmentConfigFromSupabase(): Promise<AssignmentConfig | null> {
+  return hydrateConfigFromSupabase(PO_SETTINGS_KEY, PO_LIVE_ASSIGNMENT_UPDATED_EVENT, "poAutoAssignment");
+}
+
+export async function saveLivePOAssignmentConfigToSupabase(
+  config: Omit<AssignmentConfig, "updatedAt" | "updatedBy"> & { updatedBy?: string },
+): Promise<AssignmentConfig> {
+  return saveConfigToSupabase(PO_SETTINGS_KEY, PO_LIVE_ASSIGNMENT_UPDATED_EVENT, "poAutoAssignment", config);
+}
+
+function assignLocallyForTarget(options: {
+  storageKey: string;
+  eventName: string;
+  settingsField: "autoAssignment" | "poAutoAssignment";
   clientTier: string;
   roster: AssignmentRosterEmployee[];
 }): LocalAssignmentResult {
-  const config = getLiveAssignmentConfig();
+  const config = getConfigForKey(options.storageKey);
   if (!config) {
     return { assignedEmployeeId: null, assignedEmployeeName: null, status: "unassigned" };
   }
@@ -177,18 +231,23 @@ export function assignOrderLocally(options: {
 
   if (selected && selectedIndex >= 0 && sequence.length) {
     const next = sequence[(selectedIndex + 1) % sequence.length];
-    const savedConfig = getLiveAssignmentConfig();
+    const savedConfig = getConfigForKey(options.storageKey);
     if (savedConfig) {
       savedConfig.tiers = savedConfig.tiers.map((item) =>
         item.tier === tier.tier ? { ...item, nextEmployeeId: next.id } : item,
       );
       savedConfig.updatedAt = new Date().toISOString();
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(savedConfig));
-      window.dispatchEvent(new Event(LIVE_ASSIGNMENT_UPDATED_EVENT));
+      localStorage.setItem(options.storageKey, JSON.stringify(savedConfig));
+      window.dispatchEvent(new Event(options.eventName));
       void hasAuthenticatedSupabaseSession()
         .then((hasSession) => {
           if (hasSession) {
-            return saveLiveAssignmentConfigToSupabase(savedConfig);
+            return saveConfigToSupabase(
+              options.storageKey,
+              options.eventName,
+              options.settingsField,
+              savedConfig,
+            );
           }
           return undefined;
         })
@@ -215,7 +274,10 @@ export function assignOrderLocally(options: {
   return { assignedEmployeeId: null, assignedEmployeeName: null, status: "unassigned" };
 }
 
-export async function resolveAndAssignOrderLive(options: {
+async function resolveAndAssignLiveForTarget(options: {
+  storageKey: string;
+  eventName: string;
+  settingsField: "autoAssignment" | "poAutoAssignment";
   clientTier: string;
   fallbackRoster?: AssignmentRosterEmployee[];
 }): Promise<LocalAssignmentResult & { assignedRole: string }> {
@@ -223,7 +285,11 @@ export async function resolveAndAssignOrderLive(options: {
   try {
     const hasSession = await hasAuthenticatedSupabaseSession();
     if (hasSession) {
-      await hydrateLiveAssignmentConfigFromSupabase().catch(() => null);
+      await hydrateConfigFromSupabase(
+        options.storageKey,
+        options.eventName,
+        options.settingsField,
+      ).catch(() => null);
       const [users, rolesResult] = await Promise.all([
         loadNidoUsersFromSupabase().catch(() => null),
         loadNidoRolesAndPermissionsFromSupabase().catch(() => null),
@@ -249,10 +315,13 @@ export async function resolveAndAssignOrderLive(options: {
   }
 
   if (roster.length === 0) {
-    roster = getLiveAssignmentConfig()?.employees ?? [];
+    roster = getConfigForKey(options.storageKey)?.employees ?? [];
   }
 
-  const result = assignOrderLocally({
+  const result = assignLocallyForTarget({
+    storageKey: options.storageKey,
+    eventName: options.eventName,
+    settingsField: options.settingsField,
     clientTier: options.clientTier,
     roster,
   });
@@ -264,4 +333,56 @@ export async function resolveAndAssignOrderLive(options: {
     ...result,
     assignedRole: matched?.role || "",
   };
+}
+
+export function assignOrderLocally(options: {
+  clientTier: string;
+  roster: AssignmentRosterEmployee[];
+}): LocalAssignmentResult {
+  return assignLocallyForTarget({
+    storageKey: SETTINGS_KEY,
+    eventName: LIVE_ASSIGNMENT_UPDATED_EVENT,
+    settingsField: "autoAssignment",
+    clientTier: options.clientTier,
+    roster: options.roster,
+  });
+}
+
+export async function resolveAndAssignOrderLive(options: {
+  clientTier: string;
+  fallbackRoster?: AssignmentRosterEmployee[];
+}): Promise<LocalAssignmentResult & { assignedRole: string }> {
+  return resolveAndAssignLiveForTarget({
+    storageKey: SETTINGS_KEY,
+    eventName: LIVE_ASSIGNMENT_UPDATED_EVENT,
+    settingsField: "autoAssignment",
+    clientTier: options.clientTier,
+    fallbackRoster: options.fallbackRoster,
+  });
+}
+
+export function assignPurchaseOrderLocally(options: {
+  clientTier: string;
+  roster: AssignmentRosterEmployee[];
+}): LocalAssignmentResult {
+  return assignLocallyForTarget({
+    storageKey: PO_SETTINGS_KEY,
+    eventName: PO_LIVE_ASSIGNMENT_UPDATED_EVENT,
+    settingsField: "poAutoAssignment",
+    clientTier: options.clientTier,
+    roster: options.roster,
+  });
+}
+
+export async function resolveAndAssignPurchaseOrderLive(options: {
+  clientTier: string;
+  fallbackRoster?: AssignmentRosterEmployee[];
+}): Promise<LocalAssignmentResult & { assignedRole: string }> {
+  return resolveAndAssignLiveForTarget({
+    storageKey: PO_SETTINGS_KEY,
+    eventName: PO_LIVE_ASSIGNMENT_UPDATED_EVENT,
+    settingsField: "poAutoAssignment",
+    clientTier: options.clientTier,
+    fallbackRoster: options.fallbackRoster,
+  });
 }

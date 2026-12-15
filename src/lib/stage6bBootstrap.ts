@@ -14,6 +14,10 @@ import { hydrateReportCenterFromSupabase } from './reportCenterStore';
 import { hydrateInvoicesFromSupabase } from './invoiceStore';
 import { hydrateClientsFromSupabase } from './clientStore';
 import { hydrateMasterCatalogueFromSupabase } from './masterCatalogueApi';
+import {
+  hydrateLiveAssignmentConfigFromSupabase,
+  hydrateLivePOAssignmentConfigFromSupabase,
+} from './liveAssignmentStore';
 
 let hydratedSessionUserId: string | null = null;
 
@@ -41,5 +45,7 @@ export async function hydrateStage6bModulesForUser(userId: string): Promise<void
     hydrateTransactionSettingsFromSupabase(),
     hydrateReportCenterFromSupabase(),
     hydrateInvoicesFromSupabase(),
+    hydrateLiveAssignmentConfigFromSupabase(),
+    hydrateLivePOAssignmentConfigFromSupabase(),
   ]);
 }

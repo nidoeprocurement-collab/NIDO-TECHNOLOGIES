@@ -25,9 +25,13 @@ import {
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import {
   getLiveAssignmentConfig,
+  getLivePOAssignmentConfig,
   hydrateLiveAssignmentConfigFromSupabase,
+  hydrateLivePOAssignmentConfigFromSupabase,
   saveLiveAssignmentConfig,
   saveLiveAssignmentConfigToSupabase,
+  saveLivePOAssignmentConfig,
+  saveLivePOAssignmentConfigToSupabase,
   type AssignmentConfig,
   type AssignmentRosterEmployee,
   type AssignmentTierConfig,
@@ -131,7 +135,18 @@ function hasSavedLocalConfig(config: AssignmentConfig): boolean {
   );
 }
 
-export default function AutoAssignmentDemo() {
+export interface AutoAssignmentDemoProps {
+  mode?: "order" | "purchase_order";
+}
+
+export default function AutoAssignmentDemo({ mode = "order" }: AutoAssignmentDemoProps) {
+  const isPO = mode === "purchase_order";
+  const getConfigFn = isPO ? getLivePOAssignmentConfig : getLiveAssignmentConfig;
+  const hydrateConfigFn = isPO ? hydrateLivePOAssignmentConfigFromSupabase : hydrateLiveAssignmentConfigFromSupabase;
+  const saveLocalConfigFn = isPO ? saveLivePOAssignmentConfig : saveLiveAssignmentConfig;
+  const saveSupabaseConfigFn = isPO ? saveLivePOAssignmentConfigToSupabase : saveLiveAssignmentConfigToSupabase;
+  const targetLabel = isPO ? "vendor purchase orders" : "client orders";
+
   const [employees, setEmployees] = useState<Employee[]>(() => getNidoAssignmentEmployees());
   const [boot] = useState(() => loadDemoState(employees));
   const employeesRef = useRef(employees);
@@ -193,12 +208,12 @@ export default function AutoAssignmentDemo() {
         setNoticeKind("success");
       } else {
         setNeedsPersistence(true);
-        setNotice("No assignment rules have been saved yet. Save rules to use them for new client orders.");
+        setNotice(`No assignment rules have been saved yet. Save rules to use them for new ${targetLabel}.`);
         setNoticeKind("warning");
       }
     };
 
-    const localConfig = getLiveAssignmentConfig();
+    const localConfig = getConfigFn();
     applyConfig(localConfig, "Local assignment rules loaded.");
 
     void (async () => {
@@ -208,7 +223,7 @@ export default function AutoAssignmentDemo() {
 
         const [liveEmployees, liveConfig] = await Promise.all([
           loadLiveNidoAssignmentEmployees().catch(() => null),
-          hydrateLiveAssignmentConfigFromSupabase().catch(() => null),
+          hydrateConfigFn().catch(() => null),
         ]);
         if (!active) return;
 
@@ -261,8 +276,8 @@ export default function AutoAssignmentDemo() {
       const payload = toLocalConfig(draft.enabled, draft.tiers, employees);
       const hasSession = await hasAuthenticatedSupabaseSession().catch(() => false);
       const saved = hasSession
-        ? await saveLiveAssignmentConfigToSupabase(payload)
-        : saveLiveAssignmentConfig(payload);
+        ? await saveSupabaseConfigFn(payload)
+        : saveLocalConfigFn(payload);
       const next = fromLocalConfig(saved, employees, state.history);
       const nextDraft = { enabled: next.enabled, tiers: { ...next.tiers } };
       setState(next);
@@ -270,8 +285,8 @@ export default function AutoAssignmentDemo() {
       setNeedsPersistence(false);
       setNotice(
         hasSession
-          ? "Live assignment rules saved to Supabase. New client orders will use these tier settings."
-          : "Assignment rules saved in this browser. New orders here will use these tier settings.",
+          ? `Live assignment rules saved to Supabase. New ${targetLabel} will use these tier settings.`
+          : `Assignment rules saved in this browser. New ${targetLabel} here will use these tier settings.`,
       );
       setNoticeKind("success");
     } catch (error) {
@@ -301,13 +316,21 @@ export default function AutoAssignmentDemo() {
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/25 bg-sky-300/10 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-sky-200">
-                <Sparkles className="h-3 w-3" /> Live order rules
+                <Sparkles className="h-3 w-3" /> {isPO ? "Live vendor PO rules" : "Live order rules"}
               </span>
-              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400">Administration / Order Assignment / Auto Assignment Configuration</span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400">
+                {isPO
+                  ? "Administration / Purchase Order Assignment / Auto Assignment Configuration"
+                  : "Administration / Order Assignment / Auto Assignment Configuration"}
+              </span>
             </div>
-            <h2 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">Order assignment control</h2>
+            <h2 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">
+              {isPO ? "Purchase Order assignment control" : "Order assignment control"}
+            </h2>
             <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-300">
-              Configure tier-specific rotation rules that control automatic assignment for new client orders.
+              {isPO
+                ? "Configure tier-specific rotation rules that control automatic assignment for new vendor purchase orders."
+                : "Configure tier-specific rotation rules that control automatic assignment for new client orders."}
             </p>
           </div>
           <div className="flex shrink-0 flex-col gap-3 rounded-xl border border-white/10 bg-white/[0.06] p-4 sm:min-w-[265px] sm:flex-row sm:items-center lg:flex-col lg:items-stretch">
@@ -345,7 +368,7 @@ export default function AutoAssignmentDemo() {
 
       {configDirty && (
         <p className="flex items-center gap-2 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900">
-          <CircleHelp className="h-4 w-4 shrink-0" /> Configuration edits are drafts. Save changes to apply the updated rules to new client orders.
+          <CircleHelp className="h-4 w-4 shrink-0" /> Configuration edits are drafts. Save changes to apply the updated rules to new {targetLabel}.
         </p>
       )}
 

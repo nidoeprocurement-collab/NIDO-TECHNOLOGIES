@@ -42,6 +42,14 @@ import { getPODocumentSignedUrl } from "@/lib/purchaseOrdersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { appendOrderNoteInSupabase } from "@/lib/ordersApi";
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
+import { getClients } from "@/lib/clientStore";
+import { supabase } from "@/lib/supabase";
+import {
+  getLivePOAssignmentConfig,
+  hydrateLivePOAssignmentConfigFromSupabase,
+  PO_LIVE_ASSIGNMENT_UPDATED_EVENT,
+  resolveAndAssignPurchaseOrderLive,
+} from "@/lib/liveAssignmentStore";
 
 // ── Mock Data ─────────────────────────────────────────────────────────────────
 const PO_DATA: Record<string, any> = {
@@ -1427,13 +1435,26 @@ function storedPOToDetail(po: StoredPO) {
       paymentTerms: po.paymentTerms,
       paymentMethod: "Bank Transfer",
     },
-    assignment: {
-      assignedTo: "System Owner",
-      initials: "SO",
-      role: "Procurement Manager",
-      assignedOn: dateDisp,
-      notes: "Auto-generated purchase order from the Nido procurement system.",
-    },
+    assignment: (() => {
+      const savedAssignment = (po.metadata as Record<string, any> | undefined)?.assignment;
+      if (savedAssignment && typeof savedAssignment === "object" && savedAssignment.assignedTo) {
+        const name = String(savedAssignment.assignedTo);
+        return {
+          assignedTo: name,
+          initials: String(savedAssignment.initials || name.split(/\s+/).map((p: string) => p[0] || "").join("").slice(0, 2).toUpperCase() || "UN"),
+          role: String(savedAssignment.role || "—"),
+          assignedOn: String(savedAssignment.assignedOn || dateDisp),
+          notes: String(savedAssignment.notes || "Handles vendor coordination and purchase order fulfillment."),
+        };
+      }
+      return {
+        assignedTo: "Unassigned",
+        initials: "UN",
+        role: "—",
+        assignedOn: dateDisp,
+        notes: "Awaiting purchase order assignment.",
+      };
+    })(),
     items:
       po.items && po.items.length > 0
         ? po.items.map((li, i) => ({
@@ -1553,6 +1574,26 @@ export default function VendorOrderDetailPage() {
     return () => { active = false; };
   }, [initialData.poNumber]);
   const [showEditAssignment, setShowEditAssignment] = useState(false);
+  const [poAutoAssignmentEnabled, setPoAutoAssignmentEnabled] = useState<boolean>(() =>
+    Boolean(getLivePOAssignmentConfig()?.enabled),
+  );
+  const autoAssignedPoRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => setPoAutoAssignmentEnabled(Boolean(getLivePOAssignmentConfig()?.enabled));
+    sync();
+    void hydrateLivePOAssignmentConfigFromSupabase()
+      .then((cfg) => {
+        if (cfg) setPoAutoAssignmentEnabled(Boolean(cfg.enabled));
+      })
+      .catch(() => undefined);
+    window.addEventListener(PO_LIVE_ASSIGNMENT_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(PO_LIVE_ASSIGNMENT_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   const [noteText, setNoteText] = useState("");
   const [noteVisibility, setNoteVisibility] = useState("Internal Note");
   const [cancelled, setCancelled] = useState(false);
@@ -1706,6 +1747,81 @@ export default function VendorOrderDetailPage() {
     appendPOActivity(poKey, activity);
     syncActivityToOrderNotes(activity);
   };
+
+  useEffect(() => {
+    if (poLoadState !== "loaded" || cancelled || !poAutoAssignmentEnabled) return;
+    const isUnassigned =
+      !assignment.assignedTo ||
+      assignment.assignedTo === "Unassigned" ||
+      assignment.assignedTo === "Assignment pending" ||
+      assignment.assignedTo === "—";
+    if (!isUnassigned) return;
+    if (autoAssignedPoRef.current === poKey) return;
+    autoAssignedPoRef.current = poKey;
+
+    let active = true;
+    void (async () => {
+      try {
+        const localClient = getClients().find(
+          (c) =>
+            (linkedMasterOrder?.clientId && c.id === linkedMasterOrder.clientId) ||
+            (linkedMasterOrder?.client && c.name === linkedMasterOrder.client),
+        );
+        let clientTier = String(localClient?.client_tier || localClient?.tier || "");
+        if (!clientTier && linkedMasterOrder?.clientId && isSupabaseUuid(linkedMasterOrder.clientId)) {
+          const { data } = await supabase
+            .from("clients")
+            .select("client_tier")
+            .eq("id", linkedMasterOrder.clientId)
+            .maybeSingle();
+          clientTier = String((data as { client_tier?: string | null } | null)?.client_tier || "");
+        }
+        const result = await resolveAndAssignPurchaseOrderLive({ clientTier: clientTier || "Standard" });
+        if (!active || result.status !== "assigned" || !result.assignedEmployeeName) return;
+
+        const assignedName = result.assignedEmployeeName;
+        const assignedRole = result.assignedRole || "—";
+        const initials = assignedName
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((part) => part[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase() || "PO";
+        const assignedOn = new Date().toISOString().split("T")[0];
+        const nextAssignment = {
+          assignedTo: assignedName,
+          initials,
+          role: assignedRole,
+          assignedOn,
+          notes: "Handles vendor coordination and purchase order fulfillment.",
+        };
+        setAssignment(nextAssignment);
+        const existingPO = getPOByNumber(poKey);
+        void updatePOAndPersist(poKey, {
+          metadata: {
+            ...(existingPO?.metadata || {}),
+            assignment: nextAssignment,
+          },
+        }).catch(() => undefined);
+        const actNote = createActivityNote(
+          `Purchase Order ${poKey} automatically assigned to ${assignedName}${assignedRole && assignedRole !== "—" ? ` (${assignedRole})` : ""}.`,
+          { actor: "Auto Assignment", eventType: "activity", id: `activity_po_auto_assign_${poKey}` },
+        );
+        recordPOActivity({
+          ...actNote,
+          initials: actNote.initials || "AA",
+          color: actNote.color || "#059669",
+        });
+      } catch {
+        // Leave unassigned if PO auto-assignment fails
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [poLoadState, cancelled, poAutoAssignmentEnabled, assignment.assignedTo, poKey, linkedMasterOrder?.clientId, linkedMasterOrder?.client]);
 
   useEffect(() => {
     if (isDelivered || isCancelled) setShowUploadDocument(false);
@@ -2926,7 +3042,12 @@ export default function VendorOrderDetailPage() {
 
             <div style={card}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
-                <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
+                  {poAutoAssignmentEnabled && (
+                    <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
+                  )}
+                </div>
                 {!isCancelled && !isDraft && canEditVendorOrders && (
                   <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>Edit</button>
                 )}
@@ -3651,6 +3772,13 @@ export default function VendorOrderDetailPage() {
           data={assignment}
           onSave={d => {
             setAssignment(d);
+            const existingPO = getPOByNumber(poKey);
+            void updatePOAndPersist(poKey, {
+              metadata: {
+                ...(existingPO?.metadata || {}),
+                assignment: d,
+              },
+            }).catch(() => undefined);
             if (d.assignedTo !== assignment.assignedTo || d.team !== assignment.team || d.notes !== assignment.notes) {
               recordPOActivity(
                 makePOActivity(
