@@ -27,10 +27,11 @@ import { getPODisplayStatus, type StoredPO, type POStatus } from "@/lib/purchase
 import {
   cancelPOInSupabase,
   deleteDraftPOInSupabase,
-  loadPurchaseOrdersFromSupabase,
+  loadPurchaseOrdersPageFromSupabase,
   savePOToSupabase,
   type HydratedStoredPO,
 } from "@/lib/purchaseOrdersApi";
+import { ServerPaginationBar } from "@/components/shared/ServerPaginationBar";
 import {
   hasAuthenticatedSupabaseSession,
   loadVendorBillsFromSupabase,
@@ -499,6 +500,8 @@ export default function PurchaseOrdersPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalCount, setTotalCount] = useState(0);
   const [showPdfView, setShowPdfView] = useState(true);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(false);
@@ -511,15 +514,20 @@ export default function PurchaseOrdersPage() {
     setCurrentPage(1);
   }, [search]);
 
-  // Load all Purchase Orders exclusively from Supabase (single source of truth)
-  const syncPOsFromSupabase = async (): Promise<HydratedStoredPO[]> => {
+  // Load paginated Purchase Orders exclusively from Supabase
+  const syncPOsFromSupabase = async (force = false): Promise<HydratedStoredPO[]> => {
     setLoadingPOs(true);
     setLoadError(null);
     try {
-      const loaded = await loadPurchaseOrdersFromSupabase();
+      const res = await loadPurchaseOrdersPageFromSupabase({
+        page: currentPage,
+        pageSize,
+        search,
+        force,
+      });
       const manual: PurchaseOrderEntry[] = [];
       const system: HydratedStoredPO[] = [];
-      for (const po of loaded) {
+      for (const po of res.rows) {
         if (isManualPurchaseOrder(po)) {
           manual.push(storedPOToManualEntry(po));
         } else {
@@ -528,7 +536,8 @@ export default function PurchaseOrdersPage() {
       }
       setManualOrders(manual);
       setSystemOrders(system);
-      return loaded;
+      setTotalCount(res.totalCount);
+      return res.rows;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unable to load purchase orders from Supabase.";
       setLoadError(message);
@@ -539,7 +548,10 @@ export default function PurchaseOrdersPage() {
   };
 
   useEffect(() => {
-    void syncPOsFromSupabase();
+    void syncPOsFromSupabase(false);
+  }, [currentPage, pageSize, search]);
+
+  useEffect(() => {
     void loadVendorsFromSupabase()
       .then((vendorsList) => setLiveVendors(vendorsList))
       .catch((err) => {
@@ -1524,15 +1536,8 @@ export default function PurchaseOrdersPage() {
     })),
   ];
 
-  const filteredList = unifiedList.filter((o) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return o.poNumber.toLowerCase().includes(q) || o.vendorName.toLowerCase().includes(q) || o.referenceNumber.toLowerCase().includes(q) || o.sourceOrderNumber.toLowerCase().includes(q);
-  });
-  const totalPages = Math.max(1, Math.ceil(filteredList.length / ORDERS_PER_PAGE));
-  const safePage = Math.min(currentPage, totalPages);
-  const pageList = filteredList.slice((safePage - 1) * ORDERS_PER_PAGE, safePage * ORDERS_PER_PAGE);
-  const paginationItems = getPaginationItems(safePage, totalPages);
+  const filteredList = unifiedList;
+  const pageList = filteredList;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -1645,42 +1650,18 @@ export default function PurchaseOrdersPage() {
                 )}
               </TableBody>
             </Table>
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-gray-200 pt-3">
-              <span className="text-xs text-gray-500">
-                Showing {filteredList.length === 0 ? 0 : (safePage - 1) * ORDERS_PER_PAGE + 1}–{Math.min(safePage * ORDERS_PER_PAGE, filteredList.length)} of {filteredList.length} purchase orders
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  aria-label="Previous page"
-                  onClick={() => setCurrentPage(safePage - 1)}
-                  disabled={safePage === 1}
-                  className="flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  ‹
-                </button>
-                {paginationItems.map((item, index) => item === "ellipsis" ? (
-                  <span key={`ellipsis-${index}`} className="px-1 text-sm text-gray-400">…</span>
-                ) : (
-                  <button
-                    key={item}
-                    onClick={() => setCurrentPage(item)}
-                    aria-current={safePage === item ? "page" : undefined}
-                    className={`h-8 min-w-8 rounded-md px-2 text-sm font-medium ${safePage === item ? "bg-blue-600 text-white" : "border border-gray-200 text-gray-700 hover:bg-gray-50"
-                      }`}
-                  >
-                    {item}
-                  </button>
-                ))}
-                <button
-                  aria-label="Next page"
-                  onClick={() => setCurrentPage(safePage + 1)}
-                  disabled={safePage === totalPages}
-                  className="flex h-8 w-8 items-center justify-center rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  ›
-                </button>
-              </div>
-            </div>
+            <ServerPaginationBar
+              page={currentPage}
+              pageSize={pageSize}
+              totalCount={totalCount}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setCurrentPage(1);
+              }}
+              loading={loadingPOs}
+              itemLabel="purchase orders"
+            />
           </CardContent>
         </Card>
       </div>

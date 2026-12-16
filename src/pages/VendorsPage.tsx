@@ -45,10 +45,11 @@ import {
   archiveVendorInSupabase,
   deleteVendorInSupabase,
   getVendorDisplayCode,
-  loadVendorsFromSupabase,
+  loadVendorsPageFromSupabase,
   migrateLocalVendorsToSupabaseIfNeeded,
   updateVendorInSupabase,
 } from "@/lib/vendorsApi";
+import { ServerPaginationBar } from "@/components/shared/ServerPaginationBar";
 import { migrateLocalVendorProductsToSupabaseIfNeeded } from "@/lib/vendorProductsApi";
 import { getAllPOs, type StoredPO } from "@/lib/purchaseOrderStore";
 import { useAuth } from "@/contexts/AuthContext";
@@ -412,7 +413,14 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const syncFromSupabase = async () => {
+  const [showArchived, setShowArchived] = useState(false);
+  const [archivedOverview, setArchivedOverview] = useState<Vendor | null>(null);
+  const [activeTileFilter, setActiveTileFilter] = useState("All");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalCount, setTotalCount] = useState(0);
+
+  const syncFromSupabase = async (force = false) => {
     setIsSyncing(true);
     setSyncError(null);
     try {
@@ -424,8 +432,16 @@ export default function App() {
       } catch {
         // Non-blocking: legacy migration must never prevent loading authoritative Supabase vendors
       }
-      const loaded = await loadVendorsFromSupabase();
-      setRawVendors(loaded);
+      const res = await loadVendorsPageFromSupabase({
+        page: currentPage,
+        pageSize,
+        search: searchQuery,
+        status: activeTileFilter === "All" ? "all" : activeTileFilter,
+        archived: showArchived,
+        force,
+      });
+      setRawVendors(res.rows);
+      setTotalCount(res.totalCount);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load vendors from database";
       setRawVendors([]);
@@ -437,8 +453,8 @@ export default function App() {
 
   useEffect(() => {
     const refreshPOs = () => setPurchaseOrders(getAllPOs());
-    const refreshFromStore = () => setRawVendors(getVendors());
-    void syncFromSupabase();
+    const refreshFromStore = () => void syncFromSupabase(true);
+    void syncFromSupabase(false);
     window.addEventListener("nidoVendorsUpdated", refreshFromStore);
     window.addEventListener("poCreated", refreshPOs);
     window.addEventListener("poActivityUpdated", refreshPOs);
@@ -447,18 +463,12 @@ export default function App() {
       window.removeEventListener("poCreated", refreshPOs);
       window.removeEventListener("poActivityUpdated", refreshPOs);
     };
-  }, []);
+  }, [currentPage, pageSize, searchQuery, activeTileFilter, showArchived]);
 
   const vendors = useMemo(
     () => computeLiveVendors(rawVendors, purchaseOrders),
     [rawVendors, purchaseOrders],
   );
-
-  const [showArchived, setShowArchived] = useState(false);
-  const [archivedOverview, setArchivedOverview] = useState<Vendor | null>(null);
-  const [activeTileFilter, setActiveTileFilter] = useState("All");
-  const [currentPage, setCurrentPage] = useState(1);
-  const ITEMS_PER_PAGE = 10;
 
   const activeVendors = vendors.filter(v => !v.archived);
   const archivedVendors = vendors.filter(v => v.archived);
@@ -497,9 +507,7 @@ export default function App() {
     });
   }, [activeVendors, activeTileFilter, searchQuery]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredVendors.length / ITEMS_PER_PAGE));
-  const safePage = Math.min(currentPage, totalPages);
-  const pagedVendors = filteredVendors.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
+  const pagedVendors = filteredVendors;
 
   const handleTileClick = (filterKey: string) => {
     setActiveTileFilter(prev => prev === filterKey ? "All" : filterKey);
@@ -821,30 +829,18 @@ export default function App() {
             </table>
 
             {/* Pagination */}
-            <div className="px-2 py-3 flex items-center justify-between text-sm text-gray-600 border-t">
-              <span>
-                {filteredVendors.length === 0 ? "0 vendors" : `${(safePage - 1) * ITEMS_PER_PAGE + 1}–${Math.min(safePage * ITEMS_PER_PAGE, filteredVendors.length)} of ${filteredVendors.length} vendors`}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={safePage === 1}
-                  className="p-1.5 rounded border border-gray-200 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >←</button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                  <button
-                    key={p}
-                    onClick={() => setCurrentPage(p)}
-                    className={`w-8 h-8 rounded border text-xs font-medium transition-colors ${p === safePage ? "bg-blue-600 text-white border-blue-600" : "border-gray-200 hover:bg-gray-50"}`}
-                  >{p}</button>
-                ))}
-                <button
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  disabled={safePage === totalPages}
-                  className="p-1.5 rounded border border-gray-200 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >→</button>
-              </div>
-            </div>
+            <ServerPaginationBar
+              page={currentPage}
+              pageSize={pageSize}
+              totalCount={totalCount}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setCurrentPage(1);
+              }}
+              loading={isSyncing}
+              itemLabel="vendors"
+            />
           </CardContent>
         </Card>
       </div>

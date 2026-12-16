@@ -14,6 +14,8 @@ import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import { normalizeOrdersForList } from "@/lib/orderListData";
 import { getDocumentProductType, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import { getPaginationItems } from "@/lib/pagination";
+import { loadOrdersPageFromSupabase } from "@/lib/ordersApi";
+import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 
 const ORDERS_PER_PAGE = 10;
 
@@ -461,7 +463,44 @@ export default function MyOrderPage() {
   const { orders } = useMyOrders();
   const { user, isImpersonating, isClientPortalUser } = useAuth();
   const isViewOnly = isImpersonating;
-  const orderListData = useMemo(() => normalizeOrdersForList(orders), [orders]);
+  const [activeTab, setActiveTab] = useState("All Orders");
+  const [search, setSearch] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [remoteOrders, setRemoteOrders] = useState<Order[] | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const fetchPage = async (force = false) => {
+      try {
+        if (!(await hasAuthenticatedSupabaseSession())) return;
+        const res = await loadOrdersPageFromSupabase({
+          clientId: isClientPortalUser ? user?.clientId : undefined,
+          page: currentPage,
+          pageSize,
+          search,
+          status: activeTab === "All Orders" ? "all" : activeTab,
+          force,
+        });
+        if (!active) return;
+        setRemoteOrders(res.rows);
+        setTotalCount(res.totalCount);
+      } catch {
+        // Fallback to local context orders
+      }
+    };
+    void fetchPage(false);
+    const onRefresh = () => void fetchPage(true);
+    window.addEventListener("nidoOrdersRefreshRequested", onRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener("nidoOrdersRefreshRequested", onRefresh);
+    };
+  }, [currentPage, pageSize, search, activeTab, isClientPortalUser, user?.clientId]);
+
+  const effectiveOrders = remoteOrders ?? orders;
+  const orderListData = useMemo(() => normalizeOrdersForList(effectiveOrders), [effectiveOrders]);
   const visibleOrders = useMemo(() => {
     if (!isClientPortalUser || !user?.clientId) return orderListData.orders;
     return orderListData.orders.filter(o =>
@@ -485,15 +524,12 @@ export default function MyOrderPage() {
       .map(([value, label]) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [visibleOrders]);
-  const [activeTab, setActiveTab] = useState("All Orders");
-  const [search, setSearch] = useState("");
   const [showFilter, setShowFilter] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [selected, setSelected] = useState<Set<string>>(new Set<string>());
-  const [currentPage, setCurrentPage] = useState(1);
   const [showBulkNotes, setShowBulkNotes] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -535,9 +571,12 @@ export default function MyOrderPage() {
       return true;
     });
   }, [visibleOrders, activeTab, search, appliedFilters]);
-  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / ORDERS_PER_PAGE));
+  const effectiveTotal = remoteOrders ? totalCount : filteredOrders.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
   const safePage = Math.min(currentPage, totalPages);
-  const pageOrders = filteredOrders.slice((safePage - 1) * ORDERS_PER_PAGE, safePage * ORDERS_PER_PAGE);
+  const pageOrders = remoteOrders
+    ? filteredOrders
+    : filteredOrders.slice((safePage - 1) * pageSize, safePage * pageSize);
   const paginationItems = getPaginationItems(safePage, totalPages);
 
   const allChecked = filteredOrders.length > 0 && filteredOrders.every(o => selected.has(o.id));
@@ -910,11 +949,19 @@ export default function MyOrderPage() {
                 </>
               )}
               {selectedCount === 0 && (
-                <span>Showing {filteredOrders.length === 0 ? 0 : (safePage - 1) * ORDERS_PER_PAGE + 1} to {Math.min(safePage * ORDERS_PER_PAGE, filteredOrders.length)} of {filteredOrders.length} orders</span>
+                <span>Showing {effectiveTotal === 0 ? 0 : (safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, effectiveTotal)} of {effectiveTotal} orders</span>
               )}
               {selectedCount > 0 && (
-                <span style={{ color: "hsl(var(--muted-foreground))" }}>· Showing {filteredOrders.length === 0 ? 0 : (safePage - 1) * ORDERS_PER_PAGE + 1} to {Math.min(safePage * ORDERS_PER_PAGE, filteredOrders.length)} of {filteredOrders.length} orders</span>
+                <span style={{ color: "hsl(var(--muted-foreground))" }}>· Showing {effectiveTotal === 0 ? 0 : (safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, effectiveTotal)} of {effectiveTotal} orders</span>
               )}
+              <select
+                aria-label="Orders per page"
+                value={pageSize}
+                onChange={e => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+                style={{ marginLeft: 8, padding: "4px 8px", borderRadius: 6, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", fontSize: 12 }}
+              >
+                {[20, 30, 50].map(sz => <option key={sz} value={sz}>{sz} / page</option>)}
+              </select>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
               <button

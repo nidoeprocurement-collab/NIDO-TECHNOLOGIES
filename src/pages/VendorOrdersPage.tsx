@@ -3,7 +3,7 @@ import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS } from "@/li
 import { useNavigate } from "react-router-dom";
 import { POLink, OrderLink } from "@/components/shared/IdLinks";
 import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePOAndPersist, type StoredPO } from "@/lib/purchaseOrderStore";
-import { loadPurchaseOrdersFromSupabase } from "@/lib/purchaseOrdersApi";
+import { loadPurchaseOrdersPageFromSupabase } from "@/lib/purchaseOrdersApi";
 import { derivePOFulfillmentStatus } from "@/lib/orderFulfillmentStatus";
 import { getProcurementSLA, hydrateSlaEngineFromSupabase } from "@/lib/slaEngine";
 import { computeSLAStatus } from "@/lib/slaUtils";
@@ -217,37 +217,42 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   };
 
   const [orders, setOrders] = useState<Order[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [pageSize, setPageSize] = useState(20);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const syncOrdersFromSupabase = async () => {
+  const syncOrdersFromSupabase = async (force = false) => {
     setLoadError(null);
     try {
-      const loaded = await loadPurchaseOrdersFromSupabase();
-      setOrders(mapPOsToOrders(loaded));
+      const res = await loadPurchaseOrdersPageFromSupabase({
+        page,
+        pageSize,
+        search,
+        status: activeTab === "All" ? "all" : activeTab,
+        vendorId: hasVendorScope(scope) ? scope.vendorId : undefined,
+        vendorName: vendorFilter !== "All Vendors" ? vendorFilter : undefined,
+        force,
+      });
+      setOrders(mapPOsToOrders(res.rows));
+      setTotalCount(res.totalCount);
     } catch (err) {
       setOrders([]);
+      setTotalCount(0);
       setLoadError(err instanceof Error ? err.message : "Unable to load vendor purchase orders from Supabase.");
     }
   };
 
-  // Load exclusively from Supabase on mount and refresh when resumed or updated.
+  // Load paginated POs from Supabase when filters/page change.
   useEffect(() => {
-    void syncOrdersFromSupabase();
-    const refreshFromStore = () => setOrders(mapPOsToOrders(getAllPOs()));
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void syncOrdersFromSupabase();
-    };
+    void syncOrdersFromSupabase(false);
+    const refreshFromStore = () => void syncOrdersFromSupabase(true);
     window.addEventListener("poCreated", refreshFromStore);
     window.addEventListener("poActivityUpdated", refreshFromStore);
-    window.addEventListener("focus", onVisibilityChange);
-    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("poCreated", refreshFromStore);
       window.removeEventListener("poActivityUpdated", refreshFromStore);
-      window.removeEventListener("focus", onVisibilityChange);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [scope.vendorId, scope.vendorName]);
+  }, [page, pageSize, search, activeTab, vendorFilter, scope.vendorId, scope.vendorName]);
   const poStatusOptions = Array.from(new Set([
     ...orderStatusConfig.statuses
       .filter(status => status.category === "Purchase Orders" && status.visible)
@@ -354,9 +359,9 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   };
 
   const filtered = getFiltered();
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const listedOrders = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const listedOrders = filtered;
   const pageRows = listedOrders;
   const vendorOptions = ["All Vendors", ...Array.from(new Set(displayedOrders.map(order => order.vendor))).sort()];
 
@@ -794,13 +799,22 @@ export default function VendorOrderList(scope: VendorScope = {}) {
 
         {/* Pagination */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "14px 16px", fontSize: 13, color: muted, borderTop: `1px solid ${bdr}` }}>
-          <span>{filtered.length === 0
-            ? "No live purchase orders match these filters."
-            : `Showing ${(currentPage - 1) * PAGE_SIZE + 1}–${Math.min(currentPage * PAGE_SIZE, filtered.length)} of ${filtered.length} live purchase orders`}</span>
-          {filtered.length > 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span>{totalCount === 0
+              ? "No live purchase orders match these filters."
+              : `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalCount)} of ${totalCount} live purchase orders`}</span>
+            <select
+              value={pageSize}
+              onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}
+              style={{ ...s.btn, padding: "4px 8px", fontSize: 12 }}
+            >
+              {[20, 30, 50].map(sz => <option key={sz} value={sz}>{sz} / page</option>)}
+            </select>
+          </div>
+          {totalCount > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <button style={{ ...s.btn, padding: "6px 11px" }} onClick={() => setPage(p => Math.max(1, p - 1))} disabled={currentPage <= 1}>Previous</button>
-              <span>Page {currentPage} of {totalPages} · {PAGE_SIZE} per page</span>
+              <span>Page {currentPage} of {totalPages} · {pageSize} per page</span>
               <button style={{ ...s.btn, padding: "6px 11px" }} onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={currentPage >= totalPages}>Next</button>
             </div>
           )}

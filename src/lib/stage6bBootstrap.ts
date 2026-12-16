@@ -11,9 +11,6 @@ import { hydrateTaxEngineFromSupabase } from './taxEngine';
 import { hydrateVendorPriceEngineSettingsFromSupabase } from './priceEngineStore';
 import { hydrateTransactionSettingsFromSupabase } from './transactionSettings/service';
 import { hydrateReportCenterFromSupabase } from './reportCenterStore';
-import { hydrateInvoicesFromSupabase } from './invoiceStore';
-import { hydrateClientsFromSupabase } from './clientStore';
-import { hydrateMasterCatalogueFromSupabase } from './masterCatalogueApi';
 import {
   hydrateLiveAssignmentConfigFromSupabase,
   hydrateLivePOAssignmentConfigFromSupabase,
@@ -29,8 +26,6 @@ export async function hydrateStage6bModulesForUser(userId: string): Promise<void
   if (!userId || hydratedSessionUserId === userId) return;
   hydratedSessionUserId = userId;
   await Promise.allSettled([
-    hydrateClientsFromSupabase(),
-    hydrateMasterCatalogueFromSupabase(),
     hydrateContractsFromSupabase(),
     hydrateServiceRequestsFromSupabase(),
     hydrateSupportTicketsFromSupabase(),
@@ -44,7 +39,6 @@ export async function hydrateStage6bModulesForUser(userId: string): Promise<void
     hydrateVendorPriceEngineSettingsFromSupabase(),
     hydrateTransactionSettingsFromSupabase(),
     hydrateReportCenterFromSupabase(),
-    hydrateInvoicesFromSupabase(),
     hydrateLiveAssignmentConfigFromSupabase(),
     hydrateLivePOAssignmentConfigFromSupabase(),
   ]);

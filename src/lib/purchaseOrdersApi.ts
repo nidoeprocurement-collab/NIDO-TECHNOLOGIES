@@ -264,6 +264,11 @@ export async function loadPurchaseOrdersPageFromSupabase(options: {
   pageSize?: number;
   search?: string;
   status?: string;
+  vendorId?: string;
+  vendorName?: string;
+  sortBy?: 'created_at' | 'po_number' | 'grand_total' | 'status';
+  sortDir?: 'asc' | 'desc';
+  force?: boolean;
 }): Promise<{ rows: HydratedStoredPO[]; totalCount: number }> {
   assertSupabaseFrom();
   const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
@@ -272,31 +277,48 @@ export async function loadPurchaseOrdersPageFromSupabase(options: {
   const to = from + pageSize - 1;
   const search = (options.search || '').trim();
   const status = options.status || 'all';
+  const sortBy = options.sortBy || 'created_at';
+  const sortDir = options.sortDir || 'desc';
 
-  let query = supabase
-    .from('purchase_orders')
-    .select(PO_SUMMARY_SELECT, { count: 'exact' })
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  const cacheKey = `purchase_orders:page:${page}:${pageSize}:${status}:${options.vendorId || 'all'}:${options.vendorName || 'all'}:${sortBy}:${sortDir}:${search}`;
 
-  if (status !== 'all') {
-    query = query.eq('status', status);
-  }
-  if (search) {
-    const safe = search.replace(/[%_,]/g, ' ').trim();
-    if (safe) {
-      query = query.or(`po_number.ilike.%${safe}%,order_number.ilike.%${safe}%,vendor_name.ilike.%${safe}%,primary_item.ilike.%${safe}%`);
-    }
-  }
+  return getCachedOrFetch(
+    cacheKey,
+    CACHE_STALE_TIMES.PURCHASE_ORDER_SUMMARIES_MS,
+    async () => {
+      let query = supabase
+        .from('purchase_orders')
+        .select(PO_SUMMARY_SELECT, { count: 'exact' })
+        .order(sortBy, { ascending: sortDir === 'asc' })
+        .range(from, to);
 
-  const { data, error, count } = await query;
-  if (error) {
-    throw new Error(error.message || 'Unable to load purchase orders from Supabase.');
-  }
-  return {
-    rows: (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map(mapDbPurchaseOrderRow),
-    totalCount: count ?? 0,
-  };
+      if (status !== 'all') {
+        query = query.eq('status', status);
+      }
+      if (options.vendorId && isSupabaseUuid(options.vendorId)) {
+        query = query.eq('vendor_id', options.vendorId);
+      }
+      if (options.vendorName && options.vendorName !== 'All Vendors') {
+        query = query.eq('vendor_name', options.vendorName);
+      }
+      if (search) {
+        const safe = search.replace(/[%_,]/g, ' ').trim();
+        if (safe) {
+          query = query.or(`po_number.ilike.%${safe}%,order_number.ilike.%${safe}%,vendor_name.ilike.%${safe}%,primary_item.ilike.%${safe}%`);
+        }
+      }
+
+      const { data, error, count } = await query;
+      if (error) {
+        throw new Error(error.message || 'Unable to load purchase orders from Supabase.');
+      }
+      return {
+        rows: (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map(mapDbPurchaseOrderRow),
+        totalCount: count ?? 0,
+      };
+    },
+    { force: options.force },
+  );
 }
 
 export async function loadPurchaseOrderHistoryFromSupabase(purchaseOrderId: string): Promise<PONote[]> {

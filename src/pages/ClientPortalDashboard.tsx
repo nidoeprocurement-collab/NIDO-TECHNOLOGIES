@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { loadDashboardSummaryFromSupabase, type DashboardSummaryMetrics } from '@/lib/dashboardApi';
-import { loadOrdersFromSupabase } from '@/lib/ordersApi';
-import { loadClientInvoicesFromSupabase } from '@/lib/financeApi';
+import { loadOrdersPageFromSupabase } from '@/lib/ordersApi';
+import { loadClientInvoicesPageFromSupabase } from '@/lib/financeApi';
 import { getPortalUsersByClient } from '@/lib/portalUserStore';
 import {
   ShoppingBag,
@@ -26,16 +26,21 @@ export default function ClientPortalDashboard() {
   const clientId = user?.clientId ?? '';
   const clientName = user?.clientName ?? 'Your Company';
   const [summary, setSummary] = useState<DashboardSummaryMetrics | null>(null);
+  const [recentOrders, setRecentOrders] = useState<Awaited<ReturnType<typeof loadOrdersPageFromSupabase>>['rows']>([]);
+  const [recentInvoices, setRecentInvoices] = useState<Awaited<ReturnType<typeof loadClientInvoicesPageFromSupabase>>['rows']>([]);
 
   useEffect(() => {
     if (!isSupabaseUuid(clientId)) return;
     let cancelled = false;
     void Promise.all([
       loadDashboardSummaryFromSupabase(clientId).catch(() => null),
-      loadOrdersFromSupabase(clientId).catch(() => []),
-      loadClientInvoicesFromSupabase().catch(() => []),
-    ]).then(([metrics]) => {
-      if (!cancelled && metrics) setSummary(metrics);
+      loadOrdersPageFromSupabase({ clientId, page: 1, pageSize: 20 }).catch(() => ({ rows: [], totalCount: 0 })),
+      loadClientInvoicesPageFromSupabase({ clientId, page: 1, pageSize: 20 }).catch(() => ({ rows: [], totalCount: 0 })),
+    ]).then(([metrics, ordersRes, invoicesRes]) => {
+      if (cancelled) return;
+      if (metrics) setSummary(metrics);
+      setRecentOrders(ordersRes.rows);
+      setRecentInvoices(invoicesRes.rows);
     });
     return () => {
       cancelled = true;
@@ -43,9 +48,9 @@ export default function ClientPortalDashboard() {
   }, [clientId]);
 
   const portalUsers = getPortalUsersByClient(clientId);
-  const clientOrders = clientId ? getClientOrders(clientId, clientName) : [];
+  const clientOrders = recentOrders.length > 0 ? recentOrders : (clientId ? getClientOrders(clientId, clientName) : []);
   const clientServices = clientId ? getClientServices(clientId) : [];
-  const clientInvoices = getInvoices().filter((invoice) => {
+  const clientInvoices = recentInvoices.length > 0 ? recentInvoices : getInvoices().filter((invoice) => {
     const invoiceClientId = (invoice as typeof invoice & { clientId?: string }).clientId;
     return invoiceClientId
       ? invoiceClientId === clientId

@@ -19,7 +19,12 @@ import {
 } from '@/lib/invoiceStore';
 import { getActiveReceipts, type PaymentReceipt } from '@/lib/paymentReceiptStore';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
-import { loadClientInvoiceByIdFromSupabase } from '@/lib/financeApi';
+import {
+  hasAuthenticatedSupabaseSession,
+  loadClientInvoiceByIdFromSupabase,
+  loadClientInvoicesPageFromSupabase,
+} from '@/lib/financeApi';
+import { ServerPaginationBar } from '@/components/shared/ServerPaginationBar';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
 
 async function ensureFullInvoice(inv: StoredInvoice): Promise<StoredInvoice> {
@@ -319,10 +324,12 @@ export default function InvoicePage() {
   const [sendingInvoiceId, setSendingInvoiceId] = useState<string | null>(null);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(false);
   const [loadInvoicesError, setLoadInvoicesError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalCount, setTotalCount] = useState(0);
   const rowMenuRef = useRef<HTMLDivElement>(null);
 
   const refresh = () => {
-    setInvoices(getInvoices());
     setReceipts(getActiveReceipts());
   };
 
@@ -330,8 +337,27 @@ export default function InvoicePage() {
     setIsLoadingInvoices(true);
     setLoadInvoicesError(null);
     try {
-      await hydrateInvoicesFromSupabase(force);
-      refresh();
+      const authed = await hasAuthenticatedSupabaseSession();
+      if (!authed) {
+        const local = getInvoices();
+        setInvoices(local);
+        setTotalCount(local.length);
+        setReceipts(getActiveReceipts());
+        return;
+      }
+      const res = await loadClientInvoicesPageFromSupabase({
+        page,
+        pageSize,
+        search,
+        status: statusFilter,
+        documentTab,
+        archived: false,
+        clientId: isClientPortalUser ? user?.clientId ?? null : null,
+        force,
+      });
+      setInvoices(res.rows);
+      setTotalCount(res.totalCount);
+      setReceipts(getActiveReceipts());
     } catch (err) {
       setLoadInvoicesError(err instanceof Error ? err.message : 'Unable to load invoices from database.');
     } finally {
@@ -340,15 +366,21 @@ export default function InvoicePage() {
   };
 
   useEffect(() => {
-    refresh();
-    void reloadInvoices();
-    window.addEventListener('nidoInvoicesUpdated', refresh);
-    window.addEventListener('nidoPaymentReceiptsUpdated', refresh);
-    return () => {
-      window.removeEventListener('nidoInvoicesUpdated', refresh);
-      window.removeEventListener('nidoPaymentReceiptsUpdated', refresh);
+    void reloadInvoices(false);
+  }, [page, pageSize, search, statusFilter, documentTab, isClientPortalUser, user?.clientId]);
+
+  useEffect(() => {
+    const onUpdated = () => {
+      refresh();
+      void reloadInvoices(true);
     };
-  }, []);
+    window.addEventListener('nidoInvoicesUpdated', onUpdated);
+    window.addEventListener('nidoPaymentReceiptsUpdated', onUpdated);
+    return () => {
+      window.removeEventListener('nidoInvoicesUpdated', onUpdated);
+      window.removeEventListener('nidoPaymentReceiptsUpdated', onUpdated);
+    };
+  }, [page, pageSize, search, statusFilter, documentTab, isClientPortalUser, user?.clientId]);
 
   useEffect(() => {
     if (!rowMenu) return;
@@ -409,6 +441,7 @@ export default function InvoicePage() {
   const switchDocumentTab = (tab: InvoiceDocumentTab) => {
     setDocumentTab(tab);
     setStatusFilter('all');
+    setPage(1);
   };
 
   const getInvoiceAmounts = (invoice: StoredInvoice) => {
@@ -689,13 +722,13 @@ export default function InvoicePage() {
       <div className="flex flex-col sm:flex-row gap-3">
         <input
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => { setSearch(event.target.value); setPage(1); }}
           placeholder="Search invoices..."
           className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm"
         />
         <select
           value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value as 'all' | InvoiceStatus)}
+          onChange={(event) => { setStatusFilter(event.target.value as 'all' | InvoiceStatus); setPage(1); }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
         >
           <option value="all">All statuses</option>
@@ -810,6 +843,18 @@ export default function InvoicePage() {
             </table>
           </div>
         )}
+        <ServerPaginationBar
+          page={page}
+          pageSize={pageSize}
+          totalCount={totalCount}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          loading={isLoadingInvoices}
+          itemLabel={documentTab === 'proforma' ? 'proforma invoices' : 'invoices'}
+        />
       </div>
 
       {/* Fixed-position row action menu */}

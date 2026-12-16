@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { loadDashboardSummaryFromSupabase } from '@/lib/dashboardApi';
-import { loadVendorsFromSupabase } from '@/lib/vendorsApi';
-import { loadPurchaseOrdersFromSupabase } from '@/lib/purchaseOrdersApi';
+import { loadVendorsPageFromSupabase } from '@/lib/vendorsApi';
+import { loadPurchaseOrdersPageFromSupabase } from '@/lib/purchaseOrdersApi';
 import { ArrowUp, ArrowDown, TrendingUp, Package, DollarSign, ShoppingCart, AlertCircle, CheckCircle, Clock, Eye, Wrench } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { Link } from 'react-router-dom';
@@ -268,23 +268,28 @@ export default function MainDashboard() {
   const formatRupees = (v: number) => fmt(v, true);
   const { orders } = useMyOrders();
   const [syncTick, setSyncTick] = useState(0);
+  const [recentVendors, setRecentVendors] = useState<ReturnType<typeof getVendors>>([]);
+  const [recentPOs, setRecentPOs] = useState<StoredPO[]>([]);
   useEffect(() => {
     if (!user?.id || !isSupabaseUuid(user.id)) return;
     let cancelled = false;
     void Promise.all([
-      loadVendorsFromSupabase().catch(() => []),
-      loadPurchaseOrdersFromSupabase().catch(() => []),
+      loadVendorsPageFromSupabase({ page: 1, pageSize: 20, archived: false }).catch(() => ({ rows: [], totalCount: 0 })),
+      loadPurchaseOrdersPageFromSupabase({ page: 1, pageSize: 20 }).catch(() => ({ rows: [], totalCount: 0 })),
       loadDashboardSummaryFromSupabase(null, 'all').catch(() => null),
-    ]).then(() => {
-      if (!cancelled) setSyncTick((t) => t + 1);
+    ]).then(([vendorsRes, posRes]) => {
+      if (cancelled) return;
+      if (vendorsRes.rows.length > 0) setRecentVendors(vendorsRes.rows);
+      if (posRes.rows.length > 0) setRecentPOs(posRes.rows);
+      setSyncTick((t) => t + 1);
     });
     return () => {
       cancelled = true;
     };
   }, [user?.id]);
-  const vendors = useMemo(() => getVendors().filter(v => !v.archived), [syncTick]);
+  const vendors = useMemo(() => (recentVendors.length > 0 ? recentVendors : getVendors().filter(v => !v.archived)), [recentVendors, syncTick]);
   const clients = useMemo(() => getClients(), [syncTick]);
-  const pos = useMemo(() => getAllPOs(), [syncTick]);
+  const pos = useMemo(() => (recentPOs.length > 0 ? recentPOs : getAllPOs()), [recentPOs, syncTick]);
   const serviceRequests = useMemo(() => getServiceRequests(), []);
   // Each pie chart has its own period selector so changing one chart does
   // not unexpectedly change the other chart's reporting window.

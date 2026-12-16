@@ -30,9 +30,10 @@ import {
 import {
   createClientOrganizationWithAdminInSupabase,
   getClientDisplayCode,
-  loadClientOrganizationsFromSupabase,
+  loadClientOrganizationsPageFromSupabase,
   updateClientOrganizationInSupabase,
 } from "@/lib/clientOrganizationsApi"
+import { ServerPaginationBar } from "@/components/shared/ServerPaginationBar"
 import { isSupabaseUuid } from "@/lib/nidoRolesApi"
 import {
   Users, Building2, ChevronDown, ChevronRight, X, Mail, MapPin, Calendar,
@@ -505,19 +506,27 @@ export default function ClientsPageUI() {
   // Tile filter
   const [activeFilter, setActiveFilter] = useState("All")
   const [currentPage, setCurrentPage] = useState(1)
-  const ITEMS_PER_PAGE = 10
+  const [pageSize, setPageSize] = useState(20)
+  const [totalCount, setTotalCount] = useState(0)
 
   const persistClients = (list: StoredClient[]) => { setClientsState(list); saveStoredClients(list) }
   const persistArchived = (list: ArchivedClient[]) => { setArchivedClientsState(list); saveArchivedClients(list) }
 
-  const reloadClients = async (isMounted?: () => boolean) => {
+  const reloadClients = async (isMounted?: () => boolean, force = false) => {
     setIsLoadingClients(true)
     setLoadClientsError(null)
     try {
-      const remote = await loadClientOrganizationsFromSupabase()
+      const res = await loadClientOrganizationsPageFromSupabase({
+        page: currentPage,
+        pageSize,
+        status: activeFilter === "All" || activeFilter === "Premium" ? "all" : activeFilter,
+        tier: activeFilter === "Premium" ? "Premium" : "all",
+        archived: false,
+        force,
+      })
       if (isMounted && !isMounted()) return
-      replaceClientsFromSupabase(remote)
-      setClientsState(getStoredClients())
+      setClientsState(res.rows)
+      setTotalCount(res.totalCount)
       setArchivedClientsState(getArchivedClients())
     } catch (err) {
       if (isMounted && !isMounted()) return
@@ -532,17 +541,20 @@ export default function ClientsPageUI() {
   }
 
   useEffect(() => {
-    setClientsState(getStoredClients())
-    setArchivedClientsState(getArchivedClients())
     let mounted = true
-    void reloadClients(() => mounted)
+    void reloadClients(() => mounted, false)
+    return () => {
+      mounted = false
+    }
+  }, [currentPage, pageSize, activeFilter])
+
+  useEffect(() => {
+    setArchivedClientsState(getArchivedClients())
     const onUpdate = () => {
-      setClientsState(getStoredClients())
-      setArchivedClientsState(getArchivedClients())
+      void reloadClients(undefined, true)
     }
     window.addEventListener("nidoClientsUpdated", onUpdate)
     return () => {
-      mounted = false
       window.removeEventListener("nidoClientsUpdated", onUpdate)
     }
   }, [userScope])
@@ -567,9 +579,7 @@ export default function ClientsPageUI() {
     }
   }, [clients, activeFilter])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE))
-  const safePage = Math.min(currentPage, totalPages)
-  const paged = filtered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE)
+  const paged = clients
 
   const handleTileClick = (filterKey: string) => {
     setActiveFilter(prev => prev === filterKey ? "All" : filterKey)
@@ -718,8 +728,7 @@ export default function ClientsPageUI() {
 
         if (savedClients.length > 0) {
           try {
-            const refreshed = await loadClientOrganizationsFromSupabase()
-            setClientsState(refreshed)
+            await reloadClients(undefined, true)
           } catch {
             persistClients([...clients, ...savedClients])
           }
@@ -1004,32 +1013,18 @@ export default function ClientsPageUI() {
             </table>
 
             {/* Pagination */}
-            <div className="px-3 py-3 flex items-center justify-between text-sm text-gray-600 border-t">
-              <span>
-                {filtered.length === 0
-                  ? "0 clients"
-                  : `${(safePage - 1) * ITEMS_PER_PAGE + 1}–${Math.min(safePage * ITEMS_PER_PAGE, filtered.length)} of ${filtered.length} clients`}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  disabled={safePage === 1}
-                  className="p-1.5 rounded border border-gray-200 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >←</button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                  <button
-                    key={p}
-                    onClick={() => setCurrentPage(p)}
-                    className={`w-8 h-8 rounded border text-xs font-medium transition-colors ${p === safePage ? "bg-blue-600 text-white border-blue-600" : "border-gray-200 hover:bg-gray-50"}`}
-                  >{p}</button>
-                ))}
-                <button
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  disabled={safePage === totalPages}
-                  className="p-1.5 rounded border border-gray-200 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                >→</button>
-              </div>
-            </div>
+            <ServerPaginationBar
+              page={currentPage}
+              pageSize={pageSize}
+              totalCount={totalCount}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize)
+                setCurrentPage(1)
+              }}
+              loading={isLoadingClients}
+              itemLabel="clients"
+            />
           </CardContent>
         </Card>
       </div>

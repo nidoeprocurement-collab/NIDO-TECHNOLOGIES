@@ -107,7 +107,9 @@ export async function loadClientOrganizationsPageFromSupabase(options: {
   pageSize?: number;
   search?: string;
   status?: string;
+  tier?: string;
   archived?: boolean;
+  force?: boolean;
 }): Promise<{ rows: StoredClient[]; totalCount: number }> {
   const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
   if (typeof fromFn !== 'function') {
@@ -120,38 +122,52 @@ export async function loadClientOrganizationsPageFromSupabase(options: {
   const to = from + pageSize - 1;
   const search = (options.search || '').trim();
   const status = options.status || 'all';
+  const tier = options.tier || 'all';
+  const archivedFlag = options.archived === undefined ? 'all' : String(options.archived);
 
-  let query = supabase
-    .from('client_organizations')
-    .select(CLIENT_ORG_LIST_COLUMNS, { count: 'exact' })
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  const cacheKey = `client_organizations:page:${page}:${pageSize}:${status}:${tier}:${archivedFlag}:${search}`;
 
-  if (options.archived === true) {
-    query = query.not('archived_at', 'is', null);
-  } else if (options.archived === false) {
-    query = query.is('archived_at', null);
-  }
-  if (status !== 'all') {
-    query = query.eq('status', status);
-  }
-  if (search) {
-    const safe = search.replace(/[%_,]/g, ' ').trim();
-    if (safe) {
-      query = query.or(`name.ilike.%${safe}%,client_code.ilike.%${safe}%,email.ilike.%${safe}%,rep_name.ilike.%${safe}%`);
-    }
-  }
+  return getCachedOrFetch(
+    cacheKey,
+    CACHE_STALE_TIMES.CLIENT_SUMMARIES_MS,
+    async () => {
+      let query = supabase
+        .from('client_organizations')
+        .select(CLIENT_ORG_LIST_COLUMNS, { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .range(from, to);
 
-  const { data, error, count } = await query;
-  if (error) {
-    throw new Error(error.message || 'Unable to load client organizations from Supabase.');
-  }
-  return {
-    rows: (Array.isArray(data) ? (data as DbClientOrganizationRow[]) : []).map(
-      mapDbClientOrgToStoredClient,
-    ),
-    totalCount: count ?? 0,
-  };
+      if (options.archived === true) {
+        query = query.not('archived_at', 'is', null);
+      } else if (options.archived === false) {
+        query = query.is('archived_at', null);
+      }
+      if (status !== 'all') {
+        query = query.eq('status', status);
+      }
+      if (tier !== 'all') {
+        query = query.ilike('tier', `${tier}%`);
+      }
+      if (search) {
+        const safe = search.replace(/[%_,]/g, ' ').trim();
+        if (safe) {
+          query = query.or(`name.ilike.%${safe}%,client_code.ilike.%${safe}%,email.ilike.%${safe}%,rep_name.ilike.%${safe}%`);
+        }
+      }
+
+      const { data, error, count } = await query;
+      if (error) {
+        throw new Error(error.message || 'Unable to load client organizations from Supabase.');
+      }
+      return {
+        rows: (Array.isArray(data) ? (data as DbClientOrganizationRow[]) : []).map(
+          mapDbClientOrgToStoredClient,
+        ),
+        totalCount: count ?? 0,
+      };
+    },
+    { force: options.force },
+  );
 }
 
 export async function loadClientOrganizationByIdFromSupabase(

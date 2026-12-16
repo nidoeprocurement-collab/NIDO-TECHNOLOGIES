@@ -317,6 +317,9 @@ export async function loadVendorsPageFromSupabase(options: {
   search?: string;
   status?: string;
   archived?: boolean;
+  sortBy?: 'created_at' | 'name' | 'rating' | 'total_spend';
+  sortDir?: 'asc' | 'desc';
+  force?: boolean;
 }): Promise<{ rows: StoredVendor[]; totalCount: number }> {
   assertSupabaseFrom();
   const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
@@ -326,34 +329,50 @@ export async function loadVendorsPageFromSupabase(options: {
   const search = (options.search || '').trim();
   const status = options.status || 'all';
   const archived = Boolean(options.archived);
+  const sortBy = options.sortBy || 'created_at';
+  const sortDir = options.sortDir || 'desc';
 
-  let query = supabase
-    .from('vendors')
-    .select(LIST_COLUMNS, { count: 'exact' })
-    .eq('archived', archived)
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  const cacheKey = `vendors:page:${page}:${pageSize}:${status}:${archived}:${sortBy}:${sortDir}:${search}`;
 
-  if (status !== 'all') {
-    query = query.eq('status', status);
-  }
-  if (search) {
-    const safe = search.replace(/[%_,]/g, ' ').trim();
-    if (safe) {
-      query = query.or(`name.ilike.%${safe}%,vendor_code.ilike.%${safe}%,email.ilike.%${safe}%,category.ilike.%${safe}%`);
-    }
-  }
+  return getCachedOrFetch(
+    cacheKey,
+    CACHE_STALE_TIMES.VENDOR_SUMMARIES_MS,
+    async () => {
+      let query = supabase
+        .from('vendors')
+        .select(LIST_COLUMNS, { count: 'exact' })
+        .eq('archived', archived)
+        .order(sortBy, { ascending: sortDir === 'asc' })
+        .range(from, to);
 
-  const { data, error, count } = await query;
-  if (error) {
-    throw new Error(error.message || 'Unable to load vendors from Supabase.');
-  }
-  return {
-    rows: (Array.isArray(data) ? (data as DbVendorRow[]) : []).map(
-      mapDbVendorRowToStoredVendor,
-    ),
-    totalCount: count ?? 0,
-  };
+      if (status === 'High Risk') {
+        query = query.gt('compliance_issues', 0);
+      } else if (status === 'Top Rated') {
+        query = query.gte('rating', 4.5);
+      } else if (status !== 'all') {
+        query = query.eq('status', status);
+      }
+
+      if (search) {
+        const safe = search.replace(/[%_,]/g, ' ').trim();
+        if (safe) {
+          query = query.or(`name.ilike.%${safe}%,vendor_code.ilike.%${safe}%,email.ilike.%${safe}%,category.ilike.%${safe}%,primary_contact.ilike.%${safe}%`);
+        }
+      }
+
+      const { data, error, count } = await query;
+      if (error) {
+        throw new Error(error.message || 'Unable to load vendors from Supabase.');
+      }
+      return {
+        rows: (Array.isArray(data) ? (data as DbVendorRow[]) : []).map(
+          mapDbVendorRowToStoredVendor,
+        ),
+        totalCount: count ?? 0,
+      };
+    },
+    { force: options.force },
+  );
 }
 
 export async function loadVendorByIdFromSupabase(

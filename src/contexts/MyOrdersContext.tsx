@@ -11,7 +11,7 @@ import { getClientForPortal, getClients } from "../lib/clientStore";
 import { appendOrderActivityOnce, formatClientNoteActor, getActivityActor } from "../lib/orderActivityStore";
 import { useAuth } from "./AuthContext";
 import { isSupabaseUuid } from "../lib/nidoRolesApi";
-import { loadOrdersFromSupabase, updateOrderStatusInSupabase } from "../lib/ordersApi";
+import { loadOrdersPageFromSupabase, updateOrderStatusInSupabase } from "../lib/ordersApi";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type MyOrderStatus =
@@ -260,8 +260,8 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
     const clientFilter = (effectiveUser as { clientId?: string }).clientId;
     let cancelled = false;
     const refreshRemoteOrders = () => {
-      void loadOrdersFromSupabase(clientFilter)
-        .then((remoteOrders) => {
+      void loadOrdersPageFromSupabase({ clientId: clientFilter, page: 1, pageSize: 20 })
+        .then(({ rows: remoteOrders }) => {
           if (cancelled) return;
           setOrders((prev) => {
             const remoteIds = new Set(remoteOrders.map((r) => r.id));

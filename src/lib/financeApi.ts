@@ -328,8 +328,12 @@ export async function loadClientInvoicesPageFromSupabase(options: {
   pageSize?: number;
   search?: string;
   status?: string;
+  documentTab?: 'invoice' | 'proforma';
   archived?: boolean;
   clientId?: string | null;
+  sortBy?: 'created_at' | 'invoice_date' | 'due_date' | 'grand_total';
+  sortDir?: 'asc' | 'desc';
+  force?: boolean;
 }): Promise<{ rows: StoredInvoice[]; totalCount: number }> {
   assertSupabaseFrom();
   const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
@@ -338,34 +342,51 @@ export async function loadClientInvoicesPageFromSupabase(options: {
   const to = from + pageSize - 1;
   const search = (options.search || '').trim();
   const status = options.status || 'all';
+  const documentTab = options.documentTab || 'invoice';
   const archived = Boolean(options.archived);
+  const sortBy = options.sortBy || 'created_at';
+  const sortDir = options.sortDir || 'desc';
 
-  let query = supabase
-    .from('client_invoices')
-    .select(CLIENT_INVOICE_SUMMARY_COLUMNS, { count: 'exact' })
-    .eq('archived', archived)
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  const cacheKey = `client_invoices:page:${page}:${pageSize}:${documentTab}:${status}:${archived}:${options.clientId || 'all'}:${sortBy}:${sortDir}:${search}`;
 
-  if (options.clientId && isSupabaseUuid(options.clientId)) {
-    query = query.eq('client_id', options.clientId);
-  }
-  if (status !== 'all') {
-    query = query.eq('status', status);
-  }
-  if (search) {
-    const safe = search.replace(/[%_,]/g, ' ').trim();
-    if (safe) {
-      query = query.or(`invoice_number.ilike.%${safe}%,client_name.ilike.%${safe}%,originating_order_number.ilike.%${safe}%`);
-    }
-  }
+  return getCachedOrFetch(
+    cacheKey,
+    CACHE_STALE_TIMES.INVOICE_SUMMARIES_MS,
+    async () => {
+      let query = supabase
+        .from('client_invoices')
+        .select(CLIENT_INVOICE_SUMMARY_COLUMNS, { count: 'exact' })
+        .eq('archived', archived)
+        .order(sortBy, { ascending: sortDir === 'asc' })
+        .range(from, to);
 
-  const { data, error, count } = await query;
-  if (error) throw new Error(error.message || 'Unable to load client invoices.');
-  return {
-    rows: (Array.isArray(data) ? (data as DbClientInvoiceRow[]) : []).map(mapDbInvoiceToStoredInvoice),
-    totalCount: count ?? 0,
-  };
+      if (documentTab === 'proforma') {
+        query = query.eq('status', 'Proforma Invoice');
+      } else {
+        query = query.neq('status', 'Proforma Invoice');
+      }
+      if (options.clientId && isSupabaseUuid(options.clientId)) {
+        query = query.eq('client_id', options.clientId);
+      }
+      if (status !== 'all') {
+        query = query.eq('status', status);
+      }
+      if (search) {
+        const safe = search.replace(/[%_,]/g, ' ').trim();
+        if (safe) {
+          query = query.or(`invoice_number.ilike.%${safe}%,client_name.ilike.%${safe}%,originating_order_number.ilike.%${safe}%`);
+        }
+      }
+
+      const { data, error, count } = await query;
+      if (error) throw new Error(error.message || 'Unable to load client invoices.');
+      return {
+        rows: (Array.isArray(data) ? (data as DbClientInvoiceRow[]) : []).map(mapDbInvoiceToStoredInvoice),
+        totalCount: count ?? 0,
+      };
+    },
+    { force: options.force },
+  );
 }
 
 export async function loadClientInvoiceByIdFromSupabase(idOrNumber: string): Promise<StoredInvoice | null> {
