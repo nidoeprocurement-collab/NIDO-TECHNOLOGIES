@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { getCatalogProducts } from '@/lib/catalogStore';
+import { CACHE_STALE_TIMES, getCachedOrFetch, invalidateEgressCache } from '@/lib/egressCache';
 import {
   getAllPOs,
   replacePOsFromSupabase,
@@ -230,22 +231,113 @@ export function mapDbPurchaseOrderRow(row: DbPurchaseOrderRow): HydratedStoredPO
   };
 }
 
-export async function loadPurchaseOrdersFromSupabase(): Promise<HydratedStoredPO[]> {
-  assertSupabaseFrom();
-  const { data, error } = await supabase
-    .from('purchase_orders')
-    .select('*,purchase_order_items(*),purchase_order_status_history(*),purchase_order_documents(*)')
-    .order('created_at', { ascending: false });
+const PO_SUMMARY_SELECT =
+  'id,po_number,order_id,order_number,sub_order_id,sub_order_ids,vendor_id,vendor_name,vendor_contact,vendor_email,vendor_phone,primary_item,primary_sku,category,qty,unit_price,subtotal,sgst_pct,cgst_pct,sgst_amt,cgst_amt,grand_total,payment_terms,status,stock_consumed,created_on,created_on_display,requested_delivery,cancel_reason,metadata,created_at,updated_at,purchase_order_items(id,sub_order_id,item_name,sku,product_code,category,qty,unit_price,line_subtotal,gst_pct,product_type,item_status,cancel_reason,cancel_source)';
 
+export async function loadPurchaseOrdersFromSupabase(force = false): Promise<HydratedStoredPO[]> {
+  assertSupabaseFrom();
+  return getCachedOrFetch(
+    'purchase_orders:summaries',
+    CACHE_STALE_TIMES.PURCHASE_ORDER_SUMMARIES_MS,
+    async () => {
+      const { data, error } = await supabase
+        .from('purchase_orders')
+        .select(PO_SUMMARY_SELECT)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        throw new Error(error.message || 'Unable to load purchase orders from Supabase.');
+      }
+
+      const mapped = (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map(
+        mapDbPurchaseOrderRow,
+      );
+      replacePOsFromSupabase(mapped);
+      return mapped;
+    },
+    { force },
+  );
+}
+
+export async function loadPurchaseOrdersPageFromSupabase(options: {
+  page: number;
+  pageSize?: number;
+  search?: string;
+  status?: string;
+}): Promise<{ rows: HydratedStoredPO[]; totalCount: number }> {
+  assertSupabaseFrom();
+  const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
+  const page = Math.max(1, options.page);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const search = (options.search || '').trim();
+  const status = options.status || 'all';
+
+  let query = supabase
+    .from('purchase_orders')
+    .select(PO_SUMMARY_SELECT, { count: 'exact' })
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (search) {
+    const safe = search.replace(/[%_,]/g, ' ').trim();
+    if (safe) {
+      query = query.or(`po_number.ilike.%${safe}%,order_number.ilike.%${safe}%,vendor_name.ilike.%${safe}%,primary_item.ilike.%${safe}%`);
+    }
+  }
+
+  const { data, error, count } = await query;
   if (error) {
     throw new Error(error.message || 'Unable to load purchase orders from Supabase.');
   }
+  return {
+    rows: (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map(mapDbPurchaseOrderRow),
+    totalCount: count ?? 0,
+  };
+}
 
-  const mapped = (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map(
-    mapDbPurchaseOrderRow,
-  );
-  replacePOsFromSupabase(mapped);
-  return mapped;
+export async function loadPurchaseOrderHistoryFromSupabase(purchaseOrderId: string): Promise<PONote[]> {
+  assertSupabaseFrom();
+  const { data, error } = await supabase
+    .from('purchase_order_status_history')
+    .select('id,event_id,actor_name,initials,color,display_date,note_text,visibility,kind,created_at')
+    .eq('purchase_order_id', purchaseOrderId)
+    .order('created_at', { ascending: false });
+  if (error) throw new Error(error.message || 'Unable to load PO history.');
+  return (Array.isArray(data) ? data : []).map((n: any) => ({
+    id: n.event_id || n.id,
+    author: n.actor_name,
+    initials: n.initials || String(n.actor_name || 'SY').slice(0, 2).toUpperCase(),
+    color: n.color || (n.kind === 'status-change' ? '#d97706' : '#6b7280'),
+    date: n.display_date || n.created_at,
+    text: n.note_text,
+    visibility: n.visibility || 'Internal Note',
+    ...(n.kind === 'status-change' || n.kind === 'activity' ? { kind: n.kind } : {}),
+  }));
+}
+
+export async function loadPurchaseOrderDocumentsFromSupabase(purchaseOrderId: string): Promise<PODocument[]> {
+  assertSupabaseFrom();
+  const { data, error } = await supabase
+    .from('purchase_order_documents')
+    .select('id,doc_key,name,ext,doc_type,uploaded_by,uploaded_on,file_size,storage_bucket,storage_path,data_url')
+    .eq('purchase_order_id', purchaseOrderId);
+  if (error) throw new Error(error.message || 'Unable to load PO documents.');
+  return (Array.isArray(data) ? data : []).map((d: any) => ({
+    id: d.doc_key || d.id,
+    name: d.name,
+    ext: d.ext,
+    type: d.doc_type,
+    uploadedBy: d.uploaded_by,
+    uploadedOn: d.uploaded_on,
+    size: d.file_size || undefined,
+    storageBucket: d.storage_bucket || undefined,
+    storagePath: d.storage_path || undefined,
+    dataUrl: d.data_url || undefined,
+  }));
 }
 
 export async function loadPurchaseOrderByNumberFromSupabase(
@@ -405,7 +497,8 @@ export async function createDraftPOsForOrderInSupabase(
   if (error) {
     throw new Error(error.message || 'Unable to create draft purchase orders.');
   }
-  const all = await loadPurchaseOrdersFromSupabase();
+  invalidateEgressCache('purchase_orders');
+  const all = await loadPurchaseOrdersFromSupabase(true);
   const createdNumbers = new Set(
     (Array.isArray(data) ? (data as DbPurchaseOrderRow[]) : []).map((r) => r.po_number),
   );
@@ -424,7 +517,8 @@ export async function raisePOAndConsumeStockInSupabase(
   if (error) {
     throw new Error(error.message || 'Unable to raise Purchase Order and transition stock.');
   }
-  const all = await loadPurchaseOrdersFromSupabase();
+  invalidateEgressCache('purchase_orders');
+  const all = await loadPurchaseOrdersFromSupabase(true);
   const match = all.find((po) => po.poNumber === poNumber);
   if (!match) {
     throw new Error(`Purchase Order ${poNumber} could not be reloaded after raising.`);
@@ -465,11 +559,13 @@ export async function cancelPOInSupabase(
   if (error) {
     throw new Error(error.message || 'Unable to cancel Purchase Order.');
   }
-  await loadPurchaseOrdersFromSupabase();
+  invalidateEgressCache('purchase_orders');
+  await loadPurchaseOrdersFromSupabase(true);
 }
 
 export async function savePOToSupabase(po: StoredPO): Promise<void> {
   assertSupabaseFrom();
+  invalidateEgressCache('purchase_orders');
   if (!isSupabaseUuid(po.vendorId)) {
     throw new Error(
       `Cannot save Purchase Order ${po.poNumber}: a valid Supabase vendor record is required.`,
@@ -709,7 +805,8 @@ export async function deleteDraftPOInSupabase(poNumber: string): Promise<void> {
   if (error) {
     throw new Error(error.message || 'Unable to delete Draft Purchase Order.');
   }
-  await loadPurchaseOrdersFromSupabase();
+  invalidateEgressCache('purchase_orders');
+  await loadPurchaseOrdersFromSupabase(true);
 }
 
 /**

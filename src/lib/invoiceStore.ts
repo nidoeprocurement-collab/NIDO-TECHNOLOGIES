@@ -477,7 +477,7 @@ export async function hydrateInvoicesFromSupabase(force = false): Promise<Stored
   hydrateInvoicesPromise = (async () => {
     try {
       if (!(await hasAuthenticatedSupabaseSession())) return [];
-      const rows = await loadClientInvoicesFromSupabase();
+      const rows = await loadClientInvoicesFromSupabase(force);
       return setInvoicesCache(rows);
     } finally {
       hydrateInvoicesPromise = null;

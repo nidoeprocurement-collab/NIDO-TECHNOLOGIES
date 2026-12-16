@@ -525,7 +525,7 @@ export async function hydrateClientsFromSupabase(force = false): Promise<StoredC
 
   hydrateClientsPromise = (async () => {
     try {
-      const remote = await loadClientOrganizationsFromSupabase();
+      const remote = await loadClientOrganizationsFromSupabase(force);
       return replaceClientsFromSupabase(remote);
     } finally {
       hydrateClientsPromise = null;

@@ -12,6 +12,7 @@ import { loadPurchaseOrdersFromSupabase } from '@/lib/purchaseOrdersApi';
 import { replacePOsFromSupabase } from '@/lib/purchaseOrderStore';
 import { hydrateSupportTicketsFromSupabase } from '@/lib/supportTicketStore';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { invalidateEgressCache } from '@/lib/egressCache';
 
 const REALTIME_TABLES = [
   'client_organizations',
@@ -40,8 +41,8 @@ const REALTIME_TABLES = [
 
 type RealtimeTable = (typeof REALTIME_TABLES)[number];
 
-const DEBOUNCE_MS = 300;
-const FOCUS_REFRESH_COOLDOWN_MS = 5000;
+const DEBOUNCE_MS = 800;
+const FOCUS_REFRESH_COOLDOWN_MS = 120000;
 
 function dispatchWindowEvent(name: string): void {
   if (typeof window !== 'undefined') {
@@ -77,7 +78,10 @@ export function RealtimeSyncManager(): null {
     const handleTableChange = (table: RealtimeTable) => {
       switch (table) {
         case 'client_organizations':
-          scheduleRefresh('clients', () => hydrateClientsFromSupabase(true));
+          scheduleRefresh('clients', () => {
+            invalidateEgressCache('client_organizations');
+            return hydrateClientsFromSupabase(true);
+          });
           break;
         case 'master_catalogue_items':
           if (!isClientPortalUser) {
@@ -101,7 +105,10 @@ export function RealtimeSyncManager(): null {
           break;
         case 'vendors':
           if (!isClientPortalUser) {
-            scheduleRefresh('vendors', () => loadVendorsFromSupabase());
+            scheduleRefresh('vendors', () => {
+              invalidateEgressCache('vendors');
+              return loadVendorsFromSupabase();
+            });
           } else {
             scheduleRefresh('shop_refresh', () => dispatchWindowEvent('nidoShopRefreshRequested'));
           }
@@ -121,11 +128,17 @@ export function RealtimeSyncManager(): null {
           });
           break;
         case 'client_invoices':
-          scheduleRefresh('invoices', () => hydrateInvoicesFromSupabase(true));
+          scheduleRefresh('invoices', () => {
+            invalidateEgressCache('client_invoices');
+            return hydrateInvoicesFromSupabase(true);
+          });
           break;
         case 'procurement_orders':
         case 'procurement_order_items':
-          scheduleRefresh('orders', () => dispatchWindowEvent('nidoOrdersRefreshRequested'));
+          scheduleRefresh('orders', () => {
+            invalidateEgressCache('procurement_orders');
+            dispatchWindowEvent('nidoOrdersRefreshRequested');
+          });
           break;
         case 'order_status_history':
           scheduleRefresh('order_notes', () => dispatchWindowEvent('orderNotesUpdated'));
@@ -141,6 +154,7 @@ export function RealtimeSyncManager(): null {
         case 'goods_receipts':
         case 'delivery_tracking':
           scheduleRefresh('purchase_orders', async () => {
+            invalidateEgressCache('purchase_orders');
             const rows = await loadPurchaseOrdersFromSupabase();
             replacePOsFromSupabase(rows);
             dispatchWindowEvent('nidoOrdersRefreshRequested');
@@ -172,17 +186,10 @@ export function RealtimeSyncManager(): null {
       if (now - lastFocusSyncAt < FOCUS_REFRESH_COOLDOWN_MS) return;
       lastFocusSyncAt = now;
 
-      scheduleRefresh('focus_orders', () => dispatchWindowEvent('nidoOrdersRefreshRequested'));
-      scheduleRefresh('focus_invoices', () => hydrateInvoicesFromSupabase(true));
-      scheduleRefresh('focus_pos', async () => {
-        const rows = await loadPurchaseOrdersFromSupabase();
-        replacePOsFromSupabase(rows);
-      });
+      // Realtime subscriptions already push row-level updates; avoid forced
+      // full-table reloads on every tab focus. Only notify active listeners.
       if (isClientPortalUser && user.clientId && isSupabaseUuid(user.clientId)) {
         scheduleRefresh('focus_shop', () => dispatchWindowEvent('nidoShopRefreshRequested'));
-      } else {
-        scheduleRefresh('focus_clients', () => hydrateClientsFromSupabase(true));
-        scheduleRefresh('focus_vendors', () => loadVendorsFromSupabase());
       }
     };
 

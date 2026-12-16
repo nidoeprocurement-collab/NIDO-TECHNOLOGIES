@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { invokeSupabaseEdgeFunction } from '@/lib/edgeFunctionError';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { CACHE_STALE_TIMES, getCachedOrFetch, invalidateEgressCache } from '@/lib/egressCache';
 import type { StoredClient } from '@/lib/clientStore';
 
 /** Returns the human-readable client code (e.g. CL-00001) and never leaks raw UUIDs to the UI. */
@@ -68,26 +69,89 @@ export function mapDbClientOrgToStoredClient(row: DbClientOrganizationRow): Stor
   };
 }
 
-export async function loadClientOrganizationsFromSupabase(): Promise<StoredClient[]> {
+const CLIENT_ORG_LIST_COLUMNS =
+  'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,status,archived_at,created_at,updated_at';
+
+const CLIENT_ORG_DETAIL_COLUMNS =
+  'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,website,tax_id,pan,billing_address,billing_city,billing_state,billing_pincode,contract_start_date,contract_end_date,status,archived_at,metadata,created_at,updated_at';
+
+export async function loadClientOrganizationsFromSupabase(force = false): Promise<StoredClient[]> {
   const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
   if (typeof fromFn !== 'function') {
     throw new Error('Supabase database client is unavailable.');
   }
 
-  const { data, error } = await supabase
-    .from('client_organizations')
-    .select(
-      'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,website,tax_id,pan,billing_address,billing_city,billing_state,billing_pincode,contract_start_date,contract_end_date,status,archived_at,metadata,created_at,updated_at',
-    )
-    .order('created_at', { ascending: false });
+  return getCachedOrFetch(
+    'client_organizations:summaries',
+    CACHE_STALE_TIMES.CLIENT_SUMMARIES_MS,
+    async () => {
+      const { data, error } = await supabase
+        .from('client_organizations')
+        .select(CLIENT_ORG_LIST_COLUMNS)
+        .order('created_at', { ascending: false });
 
+      if (error) {
+        throw new Error(error.message || 'Unable to load client organizations from Supabase.');
+      }
+
+      return (Array.isArray(data) ? (data as DbClientOrganizationRow[]) : []).map(
+        mapDbClientOrgToStoredClient,
+      );
+    },
+    { force },
+  );
+}
+
+export async function loadClientOrganizationsPageFromSupabase(options: {
+  page: number;
+  pageSize?: number;
+  search?: string;
+  status?: string;
+  archived?: boolean;
+}): Promise<{ rows: StoredClient[]; totalCount: number }> {
+  const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
+  if (typeof fromFn !== 'function') {
+    throw new Error('Supabase database client is unavailable.');
+  }
+
+  const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
+  const page = Math.max(1, options.page);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const search = (options.search || '').trim();
+  const status = options.status || 'all';
+
+  let query = supabase
+    .from('client_organizations')
+    .select(CLIENT_ORG_LIST_COLUMNS, { count: 'exact' })
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (options.archived === true) {
+    query = query.not('archived_at', 'is', null);
+  } else if (options.archived === false) {
+    query = query.is('archived_at', null);
+  }
+  if (status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (search) {
+    const safe = search.replace(/[%_,]/g, ' ').trim();
+    if (safe) {
+      query = query.or(`name.ilike.%${safe}%,client_code.ilike.%${safe}%,email.ilike.%${safe}%,rep_name.ilike.%${safe}%`);
+    }
+  }
+
+  const { data, error, count } = await query;
   if (error) {
     throw new Error(error.message || 'Unable to load client organizations from Supabase.');
   }
-
-  return (Array.isArray(data) ? (data as DbClientOrganizationRow[]) : []).map(
-    mapDbClientOrgToStoredClient,
-  );
+  return {
+    rows: (Array.isArray(data) ? (data as DbClientOrganizationRow[]) : []).map(
+      mapDbClientOrgToStoredClient,
+    ),
+    totalCount: count ?? 0,
+  };
 }
 
 export async function loadClientOrganizationByIdFromSupabase(
@@ -100,9 +164,7 @@ export async function loadClientOrganizationByIdFromSupabase(
 
   const { data, error } = await supabase
     .from('client_organizations')
-    .select(
-      'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,website,tax_id,pan,billing_address,billing_city,billing_state,billing_pincode,contract_start_date,contract_end_date,status,archived_at,metadata,created_at,updated_at',
-    )
+    .select(CLIENT_ORG_DETAIL_COLUMNS)
     .eq('id', clientId)
     .maybeSingle();
 
@@ -123,6 +185,7 @@ export async function createClientOrganizationWithAdminInSupabase(input: {
   tier?: string;
   repName?: string;
 }): Promise<{ client_id: string; client_code?: string; client_user_id?: string }> {
+  invalidateEgressCache('client_organizations');
   return invokeSupabaseEdgeFunction<{
     success: boolean;
     client_id: string;

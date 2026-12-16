@@ -3,6 +3,7 @@ import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { formatCurrency } from '@/lib/formatters';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
 import { calculateRemainingOrderPricing } from '@/lib/orderPricing';
+import { CACHE_STALE_TIMES, getCachedOrFetch, invalidateEgressCache } from '@/lib/egressCache';
 import type { MyOrder, MyOrderStatus, OrderCartItem } from '@/contexts/MyOrdersContext';
 
 export interface DbProcurementOrderItemRow {
@@ -270,38 +271,109 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
   return mappedOrder;
 }
 
-export async function loadOrdersFromSupabase(clientId?: string): Promise<HydratedMyOrder[]> {
+const PROCUREMENT_ORDER_SUMMARY_SELECT =
+  'id,order_number,client_id,client_name,po_number,approval_status,requester_user_id,requester_email,requester_name,ordered_for,defer_purchase_orders,requester_role,assigned_name,assigned_role,assigned_on,assignment_notes,assignment_completed,auto_assignment_status,order_date,order_time,status,sla_time,sla_alert,total_amount,initial_total_amount,total_amount_display,shipping_delivery_fee,platform_fee,subtotal,total_gst,total_discount,payment_method,payment_detail,payment_terms,order_notes,delivery_address,delivery_instructions,created_at,updated_at,procurement_order_items(id,order_id,sub_order_id,client_id,master_catalogue_item_id,vendor_id,vendor_product_id,product_code,sku_code,product_name,category,product_type,physical_type,fulfillment_type,image,quantity,moq,unit_price,vendor_price,client_selling_price_excl_gst,landed_cost,mrp,discount_pct,gst_pct,gst_amount,line_total,selected_vendor_id,selected_vendor_name,item_status,cancel_reason,cancel_source,tracking_number,tracking_link,dispatched_qty,delivered_qty,returned_qty,configuration,commercial_terms)';
+
+export async function loadOrdersFromSupabase(clientId?: string, force = false): Promise<HydratedMyOrder[]> {
   assertSupabaseFrom();
+  const scopeKey = clientId && isSupabaseUuid(clientId) ? `procurement_orders:${clientId}` : 'procurement_orders:all';
+  return getCachedOrFetch(
+    scopeKey,
+    CACHE_STALE_TIMES.PROCUREMENT_ORDER_SUMMARIES_MS,
+    async () => {
+      let query = supabase
+        .from('procurement_orders')
+        .select(PROCUREMENT_ORDER_SUMMARY_SELECT)
+        .order('created_at', { ascending: false });
+
+      if (clientId && isSupabaseUuid(clientId)) {
+        query = query.eq('client_id', clientId);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        throw new Error(error.message || 'Unable to load procurement orders from Supabase.');
+      }
+
+      const mapped = (Array.isArray(data) ? (data as DbProcurementOrderRow[]) : []).map(
+        mapDbOrderRowToMyOrder,
+      );
+      if (clientId && isSupabaseUuid(clientId)) {
+        return mapped.map((ord) => ({
+          ...ord,
+          assigned: 'Unassigned',
+          assignedRole: '',
+          assignedInitial: 'U',
+          assignedOn: undefined,
+          assignmentNotes: undefined,
+          autoAssignmentStatus: undefined,
+          assignmentCompleted: false,
+        }));
+      }
+      return mapped;
+    },
+    { force },
+  );
+}
+
+export async function loadOrdersPageFromSupabase(options: {
+  clientId?: string;
+  page: number;
+  pageSize?: number;
+  search?: string;
+  status?: string;
+}): Promise<{ rows: HydratedMyOrder[]; totalCount: number }> {
+  assertSupabaseFrom();
+  const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
+  const page = Math.max(1, options.page);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const search = (options.search || '').trim();
+  const status = options.status || 'all';
+
   let query = supabase
     .from('procurement_orders')
-    .select('*,procurement_order_items(*)')
-    .order('created_at', { ascending: false });
+    .select(PROCUREMENT_ORDER_SUMMARY_SELECT, { count: 'exact' })
+    .order('created_at', { ascending: false })
+    .range(from, to);
 
-  if (clientId && isSupabaseUuid(clientId)) {
-    query = query.eq('client_id', clientId);
+  if (options.clientId && isSupabaseUuid(options.clientId)) {
+    query = query.eq('client_id', options.clientId);
+  }
+  if (status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (search) {
+    const safe = search.replace(/[%_,]/g, ' ').trim();
+    if (safe) {
+      query = query.or(`order_number.ilike.%${safe}%,client_name.ilike.%${safe}%,requester_name.ilike.%${safe}%`);
+    }
   }
 
-  const { data, error } = await query;
+  const { data, error, count } = await query;
   if (error) {
     throw new Error(error.message || 'Unable to load procurement orders from Supabase.');
   }
+  return {
+    rows: (Array.isArray(data) ? (data as DbProcurementOrderRow[]) : []).map(mapDbOrderRowToMyOrder),
+    totalCount: count ?? 0,
+  };
+}
 
-  const mapped = (Array.isArray(data) ? (data as DbProcurementOrderRow[]) : []).map(
-    mapDbOrderRowToMyOrder,
-  );
-  if (clientId && isSupabaseUuid(clientId)) {
-    return mapped.map((ord) => ({
-      ...ord,
-      assigned: 'Unassigned',
-      assignedRole: '',
-      assignedInitial: 'U',
-      assignedOn: undefined,
-      assignmentNotes: undefined,
-      autoAssignmentStatus: undefined,
-      assignmentCompleted: false,
-    }));
+export async function loadOrderByNumberFromSupabase(orderNumber: string): Promise<HydratedMyOrder | null> {
+  assertSupabaseFrom();
+  const key = String(orderNumber || '').trim();
+  if (!key) return null;
+  const { data, error } = await supabase
+    .from('procurement_orders')
+    .select('*,procurement_order_items(*)')
+    .eq('order_number', key)
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message || `Unable to load order ${key}.`);
   }
-  return mapped;
+  if (!data) return null;
+  return mapDbOrderRowToMyOrder(data as DbProcurementOrderRow);
 }
 
 export async function checkoutCartToOrderInSupabase(params: {

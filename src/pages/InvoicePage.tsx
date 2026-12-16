@@ -19,7 +19,18 @@ import {
 } from '@/lib/invoiceStore';
 import { getActiveReceipts, type PaymentReceipt } from '@/lib/paymentReceiptStore';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
+import { loadClientInvoiceByIdFromSupabase } from '@/lib/financeApi';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
+
+async function ensureFullInvoice(inv: StoredInvoice): Promise<StoredInvoice> {
+  if (inv.items && inv.items.length > 0 && inv.billingAddress !== undefined) return inv;
+  try {
+    const detailed = await loadClientInvoiceByIdFromSupabase(inv.id || inv.invoiceNumber);
+    return detailed ?? inv;
+  } catch {
+    return inv;
+  }
+}
 import { toast } from 'sonner';
 
 const statusStyles: Record<InvoiceStatus, string> = {
@@ -142,8 +153,8 @@ function ArchiveConfirmDialog({
             onClick={() => canSubmit && onConfirm(reason)}
             disabled={!canSubmit}
             className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors flex items-center gap-2 ${canSubmit
-                ? 'bg-amber-600 text-white hover:bg-amber-700'
-                : 'bg-amber-100 text-amber-400 cursor-not-allowed'
+              ? 'bg-amber-600 text-white hover:bg-amber-700'
+              : 'bg-amber-100 text-amber-400 cursor-not-allowed'
               }`}
           >
             <Archive size={15} /> Archive Invoice
@@ -254,7 +265,7 @@ function ArchivedModal({
                         <div className="flex items-center gap-1">
                           <button
                             title="Download PDF"
-                            onClick={() => downloadInvoicePdf(inv)}
+                            onClick={() => void ensureFullInvoice(inv).then((full) => downloadInvoicePdf(full))}
                             className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded transition-colors"
                           >
                             <FileText size={15} />
@@ -315,11 +326,11 @@ export default function InvoicePage() {
     setReceipts(getActiveReceipts());
   };
 
-  const reloadInvoices = async () => {
+  const reloadInvoices = async (force = false) => {
     setIsLoadingInvoices(true);
     setLoadInvoicesError(null);
     try {
-      await hydrateInvoicesFromSupabase(true);
+      await hydrateInvoicesFromSupabase(force);
       refresh();
     } catch (err) {
       setLoadInvoicesError(err instanceof Error ? err.message : 'Unable to load invoices from database.');
@@ -532,7 +543,8 @@ export default function InvoicePage() {
       }
     }
     setSendingInvoiceId(`${invoice.id}:${kind}`);
-    const result = await sendInvoiceEmail(invoice, kind);
+    const fullInvoice = await ensureFullInvoice(invoice);
+    const result = await sendInvoiceEmail(fullInvoice, kind);
     if (result.sentCount === 0) {
       toast.error(result.error || 'The email could not be sent.');
       setSendingInvoiceId(null);
@@ -664,8 +676,8 @@ export default function InvoicePage() {
               aria-selected={documentTab === tab.id}
               onClick={() => switchDocumentTab(tab.id)}
               className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${documentTab === tab.id
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                 }`}
             >
               {tab.label}
@@ -822,7 +834,7 @@ export default function InvoicePage() {
               <Edit size={15} /> Edit
             </button>
             <button
-              onClick={() => { downloadInvoicePdf(rowMenu.invoice); setRowMenu(null); }}
+              onClick={() => { const target = rowMenu.invoice; setRowMenu(null); void ensureFullInvoice(target).then((full) => downloadInvoicePdf(full)); }}
               className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
             >
               <FileText size={15} /> Download PDF

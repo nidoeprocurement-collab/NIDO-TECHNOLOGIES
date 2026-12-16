@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { CACHE_STALE_TIMES, getCachedOrFetch, invalidateEgressCache } from '@/lib/egressCache';
 import {
   addVendor,
   deleteVendorById,
@@ -93,6 +94,9 @@ interface DbVendorRow {
 }
 
 const LOCAL_VENDORS_MIGRATED_KEY = 'nido_vendors_supabase_migrated_v1';
+
+const LIST_COLUMNS =
+  'id,vendor_code,name,legal_business_name,vendor_type,category,primary_contact,email,phone,rating,region,status,onboarding_status,onboarded_date,archived,archived_on,month_spend,total_spend,score,compliance_issues,city,state,country,payment_terms,created_at,updated_at';
 
 const SELECT_COLUMNS =
   'id,vendor_code,name,legal_business_name,vendor_type,category,primary_contact,email,phone,website,rating,region,status,onboarding_status,onboarded_date,archived,archived_on,month_spend,total_spend,score,compliance_issues,address,address_line1,address_line2,city,state,zip_code,country,billing_address_line1,billing_address_line2,billing_city,billing_state,billing_zip,billing_country,shipping_address_line1,shipping_address_line2,shipping_city,shipping_state,shipping_zip,shipping_country,registration_no,tax_id,pan,founded,employees,annual_revenue,payment_mode,payment_terms,credit_period,bank_account,ifsc_code,bank_name,bank_branch,documents,notes,performance_quality,performance_delivery,performance_responsiveness,performance_compliance,onboarding_form_data,last_updated_form_data,metadata,created_by_name,created_by_employee_id,created_by_email,updated_by_name,updated_by_employee_id,updated_by_email,created_at,updated_at';
@@ -282,22 +286,74 @@ function assertSupabaseFrom() {
   }
 }
 
-export async function loadVendorsFromSupabase(): Promise<StoredVendor[]> {
+export async function loadVendorsFromSupabase(force = false): Promise<StoredVendor[]> {
   assertSupabaseFrom();
-  const { data, error } = await supabase
-    .from('vendors')
-    .select(SELECT_COLUMNS)
-    .order('created_at', { ascending: false });
+  return getCachedOrFetch(
+    'vendors:summaries',
+    CACHE_STALE_TIMES.VENDOR_SUMMARIES_MS,
+    async () => {
+      const { data, error } = await supabase
+        .from('vendors')
+        .select(LIST_COLUMNS)
+        .order('created_at', { ascending: false });
 
+      if (error) {
+        throw new Error(error.message || 'Unable to load vendors from Supabase.');
+      }
+
+      const mapped = (Array.isArray(data) ? (data as DbVendorRow[]) : []).map(
+        mapDbVendorRowToStoredVendor,
+      );
+      replaceVendorsFromSupabase(mapped);
+      return mapped;
+    },
+    { force },
+  );
+}
+
+export async function loadVendorsPageFromSupabase(options: {
+  page: number;
+  pageSize?: number;
+  search?: string;
+  status?: string;
+  archived?: boolean;
+}): Promise<{ rows: StoredVendor[]; totalCount: number }> {
+  assertSupabaseFrom();
+  const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
+  const page = Math.max(1, options.page);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const search = (options.search || '').trim();
+  const status = options.status || 'all';
+  const archived = Boolean(options.archived);
+
+  let query = supabase
+    .from('vendors')
+    .select(LIST_COLUMNS, { count: 'exact' })
+    .eq('archived', archived)
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (search) {
+    const safe = search.replace(/[%_,]/g, ' ').trim();
+    if (safe) {
+      query = query.or(`name.ilike.%${safe}%,vendor_code.ilike.%${safe}%,email.ilike.%${safe}%,category.ilike.%${safe}%`);
+    }
+  }
+
+  const { data, error, count } = await query;
   if (error) {
     throw new Error(error.message || 'Unable to load vendors from Supabase.');
   }
-
-  const mapped = (Array.isArray(data) ? (data as DbVendorRow[]) : []).map(
-    mapDbVendorRowToStoredVendor,
-  );
-  replaceVendorsFromSupabase(mapped);
-  return mapped;
+  return {
+    rows: (Array.isArray(data) ? (data as DbVendorRow[]) : []).map(
+      mapDbVendorRowToStoredVendor,
+    ),
+    totalCount: count ?? 0,
+  };
 }
 
 export async function loadVendorByIdFromSupabase(
@@ -322,6 +378,7 @@ export async function createVendorInSupabase(
   vendor: Partial<StoredVendor> & { name: string },
 ): Promise<StoredVendor> {
   assertSupabaseFrom();
+  invalidateEgressCache('vendors');
   const payload = buildDbVendorPayload(vendor);
   if (!payload.name) {
     throw new Error('Vendor name is required.');
@@ -358,6 +415,7 @@ export async function updateVendorInSupabase(
     throw new Error('Valid Supabase vendor ID is required to update.');
   }
   assertSupabaseFrom();
+  invalidateEgressCache('vendors');
   const payload = buildDbVendorPayload(updates);
 
   const { data, error } = await supabase
@@ -396,6 +454,7 @@ export async function deleteVendorInSupabase(vendorId: string): Promise<void> {
     throw new Error('Valid Supabase vendor ID is required to delete.');
   }
   assertSupabaseFrom();
+  invalidateEgressCache('vendors');
   const { error } = await supabase.from('vendors').delete().eq('id', vendorId);
   if (error) {
     if (error.code === '23503') {

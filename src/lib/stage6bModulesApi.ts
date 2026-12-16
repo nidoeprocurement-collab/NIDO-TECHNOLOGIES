@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { toast } from '@/hooks/use-toast';
+import { CACHE_STALE_TIMES, getCachedOrFetch } from '@/lib/egressCache';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,16 +33,21 @@ export async function hasActiveSupabaseSession(): Promise<boolean> {
 export async function resolveAuthoritativeTenantContext(
   requestedClientId?: string | null,
 ): Promise<AuthoritativeTenantContext> {
-  const { data, error } = await supabase.rpc('get_my_auth_context');
-  if (error || !data || typeof data !== 'object') {
-    throw new Error(error?.message || 'Unable to verify authenticated tenant context');
-  }
-
-  const ctx = data as {
-    authenticated?: boolean;
-    user_scope?: 'nido_internal' | 'client_portal';
-    profile?: { client_id?: string | null };
-  };
+  const ctx = await getCachedOrFetch(
+    'auth:authoritative_tenant_context',
+    CACHE_STALE_TIMES.AUTH_CONTEXT_MS,
+    async () => {
+      const { data, error } = await supabase.rpc('get_my_auth_context');
+      if (error || !data || typeof data !== 'object') {
+        throw new Error(error?.message || 'Unable to verify authenticated tenant context');
+      }
+      return data as {
+        authenticated?: boolean;
+        user_scope?: 'nido_internal' | 'client_portal';
+        profile?: { client_id?: string | null };
+      };
+    },
+  );
 
   if (ctx.authenticated !== true) {
     throw new Error('Authentication required before saving records');

@@ -12,6 +12,7 @@ import {
   type StoredInvoice,
 } from '@/lib/invoiceStore';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
+import { loadClientInvoiceByIdFromSupabase } from '@/lib/financeApi';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
 import { getActiveReceipts, type PaymentReceipt } from '@/lib/paymentReceiptStore';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -80,9 +81,24 @@ export default function InvoiceDetails() {
       setInvoice(storedInvoice || null);
     };
     syncFromStore();
-    if (!isInvoicesHydrated() || !getInvoiceById(id)) {
-      void hydrateInvoicesFromSupabase().then(syncFromStore).catch(() => { });
-    }
+    void loadClientInvoiceByIdFromSupabase(id)
+      .then((detailed) => {
+        if (!active || !detailed) return;
+        if (
+          detailed.status === 'Proforma Invoice'
+          && !isProformaInvoiceEligible(detailed)
+        ) {
+          toast.error('This proforma invoice is not available because it contains non-physical products.');
+          navigate('/sales/invoices');
+          return;
+        }
+        setInvoice(detailed);
+      })
+      .catch(() => {
+        if (!isInvoicesHydrated() || !getInvoiceById(id)) {
+          void hydrateInvoicesFromSupabase().then(syncFromStore).catch(() => { });
+        }
+      });
     window.addEventListener('nidoInvoicesUpdated', syncFromStore);
     return () => {
       active = false;

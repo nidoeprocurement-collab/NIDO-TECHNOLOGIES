@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { CACHE_STALE_TIMES, getCachedOrFetch, invalidateEgressCache } from '@/lib/egressCache';
 import type { InvoiceLineItem, StoredInvoice } from '@/lib/invoiceStore';
 
 export interface DbVendorBillRow {
@@ -302,18 +303,89 @@ export async function saveVendorBillInSupabase(
   return saved;
 }
 
-export async function loadClientInvoicesFromSupabase(): Promise<StoredInvoice[]> {
+const CLIENT_INVOICE_SUMMARY_COLUMNS =
+  'id,invoice_number,source_proforma_id,client_id,client_name,contact_person,invoice_date,due_date,originating_order_number,po_reference,subtotal,cgst_amount,sgst_amount,igst_amount,total_tax,grand_total,amount_received,outstanding_amount,payment_terms,status,archived,sent_at,created_at,updated_at';
+
+export async function loadClientInvoicesFromSupabase(force = false): Promise<StoredInvoice[]> {
   assertSupabaseFrom();
+  return getCachedOrFetch(
+    'client_invoices:summaries',
+    CACHE_STALE_TIMES.INVOICE_SUMMARIES_MS,
+    async () => {
+      const { data, error } = await supabase
+        .from('client_invoices')
+        .select(CLIENT_INVOICE_SUMMARY_COLUMNS)
+        .order('created_at', { ascending: false });
+      if (error) throw new Error(error.message || 'Unable to load client invoices.');
+      return (Array.isArray(data) ? (data as DbClientInvoiceRow[]) : []).map(mapDbInvoiceToStoredInvoice);
+    },
+    { force },
+  );
+}
+
+export async function loadClientInvoicesPageFromSupabase(options: {
+  page: number;
+  pageSize?: number;
+  search?: string;
+  status?: string;
+  archived?: boolean;
+  clientId?: string | null;
+}): Promise<{ rows: StoredInvoice[]; totalCount: number }> {
+  assertSupabaseFrom();
+  const pageSize = Math.max(1, Math.min(100, options.pageSize ?? 20));
+  const page = Math.max(1, options.page);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const search = (options.search || '').trim();
+  const status = options.status || 'all';
+  const archived = Boolean(options.archived);
+
+  let query = supabase
+    .from('client_invoices')
+    .select(CLIENT_INVOICE_SUMMARY_COLUMNS, { count: 'exact' })
+    .eq('archived', archived)
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (options.clientId && isSupabaseUuid(options.clientId)) {
+    query = query.eq('client_id', options.clientId);
+  }
+  if (status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (search) {
+    const safe = search.replace(/[%_,]/g, ' ').trim();
+    if (safe) {
+      query = query.or(`invoice_number.ilike.%${safe}%,client_name.ilike.%${safe}%,originating_order_number.ilike.%${safe}%`);
+    }
+  }
+
+  const { data, error, count } = await query;
+  if (error) throw new Error(error.message || 'Unable to load client invoices.');
+  return {
+    rows: (Array.isArray(data) ? (data as DbClientInvoiceRow[]) : []).map(mapDbInvoiceToStoredInvoice),
+    totalCount: count ?? 0,
+  };
+}
+
+export async function loadClientInvoiceByIdFromSupabase(idOrNumber: string): Promise<StoredInvoice | null> {
+  assertSupabaseFrom();
+  const key = String(idOrNumber || '').trim();
+  if (!key) return null;
+  const column = isSupabaseUuid(key) ? 'id' : 'invoice_number';
   const { data, error } = await supabase
     .from('client_invoices')
     .select('*,client_invoice_items(*)')
-    .order('created_at', { ascending: false });
-  if (error) throw new Error(error.message || 'Unable to load client invoices.');
-  return (Array.isArray(data) ? (data as DbClientInvoiceRow[]) : []).map(mapDbInvoiceToStoredInvoice);
+    .eq(column, key)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Unable to load client invoice details.');
+  if (!data) return null;
+  return mapDbInvoiceToStoredInvoice(data as DbClientInvoiceRow);
 }
 
 export async function saveClientInvoiceInSupabase(invoice: StoredInvoice): Promise<DbClientInvoiceRow> {
   assertSupabaseFrom();
+  invalidateEgressCache('client_invoices');
   const { data, error } = await supabase
     .from('client_invoices')
     .upsert(

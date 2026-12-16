@@ -2,6 +2,7 @@ import { createInitialTransactionSettingsState, DYNAMIC_VARIABLES } from './mock
 import { hasAuthenticatedSupabaseSession } from '../financeApi';
 import { loadDefaultNidoOrgSettingsFromSupabase } from '../settingsApi';
 import { isValidUuid, runBackgroundSupabaseSync } from '../stage6bModulesApi';
+import { CACHE_STALE_TIMES, getCachedOrFetch, invalidateEgressCache } from '../egressCache';
 import {
   deleteBankAccountFromSupabase,
   deleteDigitalSignatureFromSupabase,
@@ -75,91 +76,99 @@ export function loadTransactionSettings(): TransactionSettingsStoreState {
   }
 }
 
-export async function hydrateTransactionSettingsFromSupabase(): Promise<void> {
+export async function hydrateTransactionSettingsFromSupabase(force = false): Promise<void> {
   try {
     if (!(await hasAuthenticatedSupabaseSession())) return;
-    const [bankRows, sigRows, docRows] = await Promise.all([
-      fetchBankAccountsFromSupabase().catch(() => []),
-      fetchDigitalSignaturesFromSupabase().catch(() => []),
-      fetchDocumentSettingsFromSupabase().catch(() => []),
-    ]);
-    const current = loadTransactionSettings();
-    const next: TransactionSettingsStoreState = { ...current };
+    await getCachedOrFetch(
+      'transaction_settings:all',
+      CACHE_STALE_TIMES.ORG_SETTINGS_MS,
+      async () => {
+        const [bankRows, sigRows, docRows] = await Promise.all([
+          fetchBankAccountsFromSupabase().catch(() => []),
+          fetchDigitalSignaturesFromSupabase().catch(() => []),
+          fetchDocumentSettingsFromSupabase().catch(() => []),
+        ]);
+        const current = loadTransactionSettings();
+        const next: TransactionSettingsStoreState = { ...current };
 
-    if (bankRows.length > 0) {
-      next.bankAccounts = bankRows.map((b) => ({
-        id: b.id,
-        accountHolderName: b.account_holder_name,
-        bankName: b.bank_name,
-        branchName: b.branch_name,
-        accountNumber: b.account_number,
-        ifscCode: b.ifsc_code,
-        swiftCode: b.swift_code,
-        accountType: b.account_type,
-        bankAddress: b.bank_address,
-        upiId: b.upi_id,
-        paymentInstructions: b.payment_instructions,
-        qrCodeDataUrl: b.qr_code_data_url ?? undefined,
-        isDefault: b.is_default,
-        isActive: b.is_active,
-        createdAt: b.created_at ?? '',
-        updatedAt: b.updated_at ?? '',
-      }));
-    }
+        if (bankRows.length > 0) {
+          next.bankAccounts = bankRows.map((b) => ({
+            id: b.id,
+            accountHolderName: b.account_holder_name,
+            bankName: b.bank_name,
+            branchName: b.branch_name,
+            accountNumber: b.account_number,
+            ifscCode: b.ifsc_code,
+            swiftCode: b.swift_code,
+            accountType: b.account_type,
+            bankAddress: b.bank_address,
+            upiId: b.upi_id,
+            paymentInstructions: b.payment_instructions,
+            qrCodeDataUrl: b.qr_code_data_url ?? undefined,
+            isDefault: b.is_default,
+            isActive: b.is_active,
+            createdAt: b.created_at ?? '',
+            updatedAt: b.updated_at ?? '',
+          }));
+        }
 
-    if (sigRows.length > 0) {
-      next.signatures = await Promise.all(
-        sigRows.map(async (s) => {
-          let signedUrl: string | undefined;
-          if (s.storage_path) {
-            signedUrl = await getOrganizationSignatureSignedUrl(s.storage_path).catch(() => undefined);
-          }
-          return {
-            id: s.id,
-            signatureName: s.signature_name,
-            authorizedPerson: s.authorized_person,
-            designation: s.designation,
-            description: s.description,
-            storagePath: s.storage_path ?? undefined,
-            signatureImageDataUrl: signedUrl,
-            isActive: s.is_active,
-            isDefault: s.is_default,
-            createdAt: s.created_at ?? '',
-            updatedAt: s.updated_at ?? '',
+        if (sigRows.length > 0) {
+          next.signatures = await Promise.all(
+            sigRows.map(async (s) => {
+              let signedUrl: string | undefined;
+              if (s.storage_path) {
+                signedUrl = await getOrganizationSignatureSignedUrl(s.storage_path).catch(() => undefined);
+              }
+              return {
+                id: s.id,
+                signatureName: s.signature_name,
+                authorizedPerson: s.authorized_person,
+                designation: s.designation,
+                description: s.description,
+                storagePath: s.storage_path ?? undefined,
+                signatureImageDataUrl: signedUrl,
+                isActive: s.is_active,
+                isDefault: s.is_default,
+                createdAt: s.created_at ?? '',
+                updatedAt: s.updated_at ?? '',
+              };
+            }),
+          );
+        }
+
+        const termsRows = docRows.filter((d) => d.setting_kind === 'document_terms');
+        if (termsRows.length > 0) {
+          next.documentTerms = termsRows.map((d) => d.payload as unknown as DocumentTermsSetting);
+        }
+        const tplRows = docRows.filter((d) => d.setting_kind === 'email_template');
+        if (tplRows.length > 0) {
+          next.emailTemplates = tplRows.map((d) => d.payload as unknown as EmailTemplateSetting);
+        }
+        const assignRows = docRows.filter((d) => d.setting_kind === 'signature_assignment');
+        if (assignRows.length > 0) {
+          next.signatureAssignments = assignRows.map((d) => d.payload as unknown as DocumentSignatureAssignment);
+        }
+        const defaultTermsRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'default_terms');
+        if (defaultTermsRow && typeof defaultTermsRow.payload?.defaultTermsHtml === 'string') {
+          next.defaultTermsHtml = defaultTermsRow.payload.defaultTermsHtml;
+        }
+        const brandingRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'email_branding');
+        if (brandingRow && brandingRow.payload && Object.keys(brandingRow.payload).length > 0) {
+          next.emailBranding = {
+            ...next.emailBranding,
+            ...(brandingRow.payload as unknown as Partial<EmailBrandingSetting>),
           };
-        }),
-      );
-    }
+        }
+        const logsRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'email_logs');
+        if (logsRow && Array.isArray(logsRow.payload?.logs)) {
+          next.emailLogs = logsRow.payload.logs as EmailActivityLogItem[];
+        }
 
-    const termsRows = docRows.filter((d) => d.setting_kind === 'document_terms');
-    if (termsRows.length > 0) {
-      next.documentTerms = termsRows.map((d) => d.payload as unknown as DocumentTermsSetting);
-    }
-    const tplRows = docRows.filter((d) => d.setting_kind === 'email_template');
-    if (tplRows.length > 0) {
-      next.emailTemplates = tplRows.map((d) => d.payload as unknown as EmailTemplateSetting);
-    }
-    const assignRows = docRows.filter((d) => d.setting_kind === 'signature_assignment');
-    if (assignRows.length > 0) {
-      next.signatureAssignments = assignRows.map((d) => d.payload as unknown as DocumentSignatureAssignment);
-    }
-    const defaultTermsRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'default_terms');
-    if (defaultTermsRow && typeof defaultTermsRow.payload?.defaultTermsHtml === 'string') {
-      next.defaultTermsHtml = defaultTermsRow.payload.defaultTermsHtml;
-    }
-    const brandingRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'email_branding');
-    if (brandingRow && brandingRow.payload && Object.keys(brandingRow.payload).length > 0) {
-      next.emailBranding = {
-        ...next.emailBranding,
-        ...(brandingRow.payload as unknown as Partial<EmailBrandingSetting>),
-      };
-    }
-    const logsRow = docRows.find((d) => d.setting_kind === 'document_footer' && d.setting_key === 'email_logs');
-    if (logsRow && Array.isArray(logsRow.payload?.logs)) {
-      next.emailLogs = logsRow.payload.logs as EmailActivityLogItem[];
-    }
-
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        return true;
+      },
+      { force },
+    );
   } catch {
     // Offline/non-config fallback
   }
@@ -182,6 +191,49 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
     .filter((prevItem) => !state.emailTemplates.some((nextItem) => nextItem.id === prevItem.id))
     .map((item) => item.templateCode || item.id);
 
+  const prevBankById = new Map(previous.bankAccounts.map((item) => [item.id, item]));
+  const prevSigById = new Map(previous.signatures.map((item) => [item.id, item]));
+  const prevTermsByKey = new Map(previous.documentTerms.map((item) => [`${item.category}:${item.documentType}`, item]));
+  const prevTplById = new Map(previous.emailTemplates.map((item) => [item.id, item]));
+  const prevAssignByDoc = new Map(previous.signatureAssignments.map((item) => [item.documentType, item]));
+
+  const changedBankAccounts = state.bankAccounts.filter(
+    (b) => JSON.stringify(b) !== JSON.stringify(prevBankById.get(b.id)),
+  );
+  const changedSignatures = state.signatures.filter(
+    (s) => JSON.stringify(s) !== JSON.stringify(prevSigById.get(s.id)),
+  );
+  const changedTerms = state.documentTerms.filter(
+    (t) => JSON.stringify(t) !== JSON.stringify(prevTermsByKey.get(`${t.category}:${t.documentType}`)),
+  );
+  const changedTemplates = state.emailTemplates.filter(
+    (tpl) => JSON.stringify(tpl) !== JSON.stringify(prevTplById.get(tpl.id)),
+  );
+  const changedAssignments = state.signatureAssignments.filter(
+    (a) => JSON.stringify(a) !== JSON.stringify(prevAssignByDoc.get(a.documentType)),
+  );
+  const defaultTermsChanged = previous.defaultTermsHtml !== state.defaultTermsHtml;
+  const brandingChanged = JSON.stringify(previous.emailBranding) !== JSON.stringify(state.emailBranding);
+  const logsChanged = JSON.stringify(previous.emailLogs) !== JSON.stringify(state.emailLogs);
+
+  if (
+    deletedBankIds.length === 0 &&
+    deletedSignatureIds.length === 0 &&
+    deletedTemplateKeys.length === 0 &&
+    changedBankAccounts.length === 0 &&
+    changedSignatures.length === 0 &&
+    changedTerms.length === 0 &&
+    changedTemplates.length === 0 &&
+    changedAssignments.length === 0 &&
+    !defaultTermsChanged &&
+    !brandingChanged &&
+    !logsChanged
+  ) {
+    return;
+  }
+
+  invalidateEgressCache('transaction_settings');
+
   runBackgroundSupabaseSync('transaction settings', async () => {
     if (!(await hasAuthenticatedSupabaseSession())) return;
     const { organization } = await loadDefaultNidoOrgSettingsFromSupabase().catch(() => ({ organization: null }));
@@ -191,7 +243,7 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
       ...deletedBankIds.map((id) => deleteBankAccountFromSupabase(id)),
       ...deletedSignatureIds.map((id) => deleteDigitalSignatureFromSupabase(id)),
       ...deletedTemplateKeys.map((key) => deleteDocumentSettingFromSupabase('email_template', key)),
-      ...state.bankAccounts.map((b) =>
+      ...changedBankAccounts.map((b) =>
         upsertBankAccountInSupabase({
           id: isValidUuid(b.id) ? b.id : crypto.randomUUID(),
           nido_org_id: nidoOrgId,
@@ -211,7 +263,7 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
           expected_updated_at: b.updatedAt || undefined,
         }),
       ),
-      ...state.signatures.map((s) =>
+      ...changedSignatures.map((s) =>
         upsertDigitalSignatureInSupabase({
           id: isValidUuid(s.id) ? s.id : crypto.randomUUID(),
           nido_org_id: nidoOrgId,
@@ -225,7 +277,7 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
           expected_updated_at: s.updatedAt || undefined,
         }),
       ),
-      ...state.documentTerms.map((t) =>
+      ...changedTerms.map((t) =>
         upsertDocumentSettingInSupabase({
           nido_org_id: nidoOrgId,
           setting_kind: 'document_terms',
@@ -235,7 +287,7 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
           is_enabled: t.isEnabled,
         }),
       ),
-      ...state.emailTemplates.map((tpl) =>
+      ...changedTemplates.map((tpl) =>
         upsertDocumentSettingInSupabase({
           nido_org_id: nidoOrgId,
           setting_kind: 'email_template',
@@ -245,7 +297,7 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
           is_enabled: true,
         }),
       ),
-      ...state.signatureAssignments.map((a) =>
+      ...changedAssignments.map((a) =>
         upsertDocumentSettingInSupabase({
           nido_org_id: nidoOrgId,
           setting_kind: 'signature_assignment',
@@ -255,30 +307,42 @@ export function saveTransactionSettings(state: TransactionSettingsStoreState): v
           is_enabled: a.isEnabled,
         }),
       ),
-      upsertDocumentSettingInSupabase({
-        nido_org_id: nidoOrgId,
-        setting_kind: 'document_footer',
-        setting_key: 'default_terms',
-        payload: { defaultTermsHtml: state.defaultTermsHtml },
-        current_version: 1,
-        is_enabled: true,
-      }),
-      upsertDocumentSettingInSupabase({
-        nido_org_id: nidoOrgId,
-        setting_kind: 'document_footer',
-        setting_key: 'email_branding',
-        payload: state.emailBranding as unknown as Record<string, unknown>,
-        current_version: 1,
-        is_enabled: true,
-      }),
-      upsertDocumentSettingInSupabase({
-        nido_org_id: nidoOrgId,
-        setting_kind: 'document_footer',
-        setting_key: 'email_logs',
-        payload: { logs: state.emailLogs.slice(0, 100) },
-        current_version: 1,
-        is_enabled: true,
-      }),
+      ...(defaultTermsChanged
+        ? [
+          upsertDocumentSettingInSupabase({
+            nido_org_id: nidoOrgId,
+            setting_kind: 'document_footer',
+            setting_key: 'default_terms',
+            payload: { defaultTermsHtml: state.defaultTermsHtml },
+            current_version: 1,
+            is_enabled: true,
+          }),
+        ]
+        : []),
+      ...(brandingChanged
+        ? [
+          upsertDocumentSettingInSupabase({
+            nido_org_id: nidoOrgId,
+            setting_kind: 'document_footer',
+            setting_key: 'email_branding',
+            payload: state.emailBranding as unknown as Record<string, unknown>,
+            current_version: 1,
+            is_enabled: true,
+          }),
+        ]
+        : []),
+      ...(logsChanged
+        ? [
+          upsertDocumentSettingInSupabase({
+            nido_org_id: nidoOrgId,
+            setting_kind: 'document_footer',
+            setting_key: 'email_logs',
+            payload: { logs: state.emailLogs.slice(0, 100) },
+            current_version: 1,
+            is_enabled: true,
+          }),
+        ]
+        : []),
     ]);
   });
 }

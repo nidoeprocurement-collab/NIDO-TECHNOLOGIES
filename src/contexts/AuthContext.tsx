@@ -11,6 +11,7 @@ import React, {
   useState,
 } from 'react';
 import { supabase } from '@/lib/supabase';
+import { clearAllEgressCaches, setEgressCacheScope } from '@/lib/egressCache';
 import { hydrateStage6bModulesForUser, resetStage6bBootstrap } from '@/lib/stage6bBootstrap';
 import { resetAuthoritativeClientsCache } from '@/lib/clientStore';
 import { resetAuthoritativeCatalogCache } from '@/lib/catalogStore';
@@ -268,6 +269,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const inFlightContextPromiseRef = useRef<Promise<AuthContextResult> | null>(null);
 
   const clearAuthState = useCallback((denied = false, reason: string | null = null) => {
+    clearAllEgressCaches();
     clearLegacyUserStorage();
     if (getImpersonationSession()) clearImpersonationSession();
     authenticatedProfileRef.current = null;
@@ -280,6 +282,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const fetchAuthoritativeAuthContext = useCallback(async (options?: { background?: boolean }): Promise<AuthContextResult> => {
+    if (options?.background && inFlightContextPromiseRef.current) {
+      return inFlightContextPromiseRef.current;
+    }
     const requestId = ++requestCounterRef.current;
     const isBackgroundWithActiveSession = Boolean(options?.background && authenticatedProfileRef.current);
     const run = async (): Promise<AuthContextResult> => {
@@ -324,6 +329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         setLegacyAuthScope(mappedUser.id);
+        setEgressCacheScope(mappedUser.id, mappedUser.clientId ?? null, payload.impersonation?.client_id ?? null);
         const serializedPayload = JSON.stringify(payload);
         if (authContextSerializedRef.current !== serializedPayload || !authenticatedProfileRef.current) {
           authContextSerializedRef.current = serializedPayload;
@@ -466,7 +472,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (now - lastRefreshAt < 15000) return;
+      if (now - lastRefreshAt < 120000) return;
       lastRefreshAt = now;
       void fetchAuthoritativeAuthContext({ background: true });
     };
