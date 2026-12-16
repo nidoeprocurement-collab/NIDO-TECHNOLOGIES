@@ -316,6 +316,34 @@ export async function loadOrdersFromSupabase(clientId?: string, force = false): 
   );
 }
 
+export async function loadOrderStatusCountsFromSupabase(
+  clientId?: string,
+  force = false,
+): Promise<{ total: number; byStatus: Record<string, number> }> {
+  assertSupabaseFrom();
+  const scopeKey = clientId && isSupabaseUuid(clientId) ? `procurement_orders:counts:${clientId}` : 'procurement_orders:counts:all';
+  return getCachedOrFetch(
+    scopeKey,
+    CACHE_STALE_TIMES.PROCUREMENT_ORDER_SUMMARIES_MS,
+    async () => {
+      let query = supabase.from('procurement_orders').select('status');
+      if (clientId && isSupabaseUuid(clientId)) {
+        query = query.eq('client_id', clientId);
+      }
+      const { data, error } = await query;
+      if (error) throw new Error(error.message || 'Unable to load order status counts.');
+      const rows = Array.isArray(data) ? data : [];
+      const byStatus: Record<string, number> = {};
+      for (const row of rows as Array<{ status?: string }>) {
+        const st = String(row.status || '');
+        if (st) byStatus[st] = (byStatus[st] || 0) + 1;
+      }
+      return { total: rows.length, byStatus };
+    },
+    { force },
+  );
+}
+
 export async function loadOrdersPageFromSupabase(options: {
   clientId?: string;
   page: number;

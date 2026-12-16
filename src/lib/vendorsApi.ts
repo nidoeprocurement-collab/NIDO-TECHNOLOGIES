@@ -311,6 +311,46 @@ export async function loadVendorsFromSupabase(force = false): Promise<StoredVend
   );
 }
 
+export interface VendorStatsSummary {
+  total: number;
+  active: number;
+  pending: number;
+  inactive: number;
+  onHold: number;
+  highRisk: number;
+  topRated: number;
+  totalSpend: number;
+  complianceIssues: number;
+}
+
+export async function loadVendorStatsFromSupabase(force = false): Promise<VendorStatsSummary> {
+  assertSupabaseFrom();
+  return getCachedOrFetch(
+    'vendors:stats',
+    CACHE_STALE_TIMES.VENDOR_SUMMARIES_MS,
+    async () => {
+      const { data, error } = await supabase
+        .from('vendors')
+        .select('status,rating,total_spend,compliance_issues')
+        .eq('archived', false);
+      if (error) throw new Error(error.message || 'Unable to load vendor stats.');
+      const rows = Array.isArray(data) ? data : [];
+      return {
+        total: rows.length,
+        active: rows.filter((r: any) => r.status === 'Active').length,
+        pending: rows.filter((r: any) => r.status === 'Pending').length,
+        inactive: rows.filter((r: any) => r.status === 'Inactive').length,
+        onHold: rows.filter((r: any) => r.status === 'On Hold').length,
+        highRisk: rows.filter((r: any) => (Number(r.compliance_issues) || 0) > 0).length,
+        topRated: rows.filter((r: any) => (Number(r.rating) || 0) >= 4.5).length,
+        totalSpend: rows.reduce((s, r: any) => s + (Number(r.total_spend) || 0), 0),
+        complianceIssues: rows.reduce((s, r: any) => s + (Number(r.compliance_issues) || 0), 0),
+      };
+    },
+    { force },
+  );
+}
+
 export async function loadVendorsPageFromSupabase(options: {
   page: number;
   pageSize?: number;

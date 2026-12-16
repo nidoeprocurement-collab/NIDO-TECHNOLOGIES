@@ -46,8 +46,10 @@ import {
   deleteVendorInSupabase,
   getVendorDisplayCode,
   loadVendorsPageFromSupabase,
+  loadVendorStatsFromSupabase,
   migrateLocalVendorsToSupabaseIfNeeded,
   updateVendorInSupabase,
+  type VendorStatsSummary,
 } from "@/lib/vendorsApi";
 import { ServerPaginationBar } from "@/components/shared/ServerPaginationBar";
 import { migrateLocalVendorProductsToSupabaseIfNeeded } from "@/lib/vendorProductsApi";
@@ -419,6 +421,7 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [totalCount, setTotalCount] = useState(0);
+  const [vendorStats, setVendorStats] = useState<VendorStatsSummary | null>(null);
 
   const syncFromSupabase = async (force = false) => {
     setIsSyncing(true);
@@ -432,16 +435,20 @@ export default function App() {
       } catch {
         // Non-blocking: legacy migration must never prevent loading authoritative Supabase vendors
       }
-      const res = await loadVendorsPageFromSupabase({
-        page: currentPage,
-        pageSize,
-        search: searchQuery,
-        status: activeTileFilter === "All" ? "all" : activeTileFilter,
-        archived: showArchived,
-        force,
-      });
+      const [res, statsRes] = await Promise.all([
+        loadVendorsPageFromSupabase({
+          page: currentPage,
+          pageSize,
+          search: searchQuery,
+          status: activeTileFilter === "All" ? "all" : activeTileFilter,
+          archived: showArchived,
+          force,
+        }),
+        loadVendorStatsFromSupabase(force).catch(() => null),
+      ]);
       setRawVendors(res.rows);
       setTotalCount(res.totalCount);
+      if (statsRes) setVendorStats(statsRes);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load vendors from database";
       setRawVendors([]);
@@ -473,9 +480,9 @@ export default function App() {
   const activeVendors = vendors.filter(v => !v.archived);
   const archivedVendors = vendors.filter(v => v.archived);
 
-  const totalSpend = activeVendors.reduce((s, v) => s + (Number(v.totalSpend) || 0), 0);
-  const complianceIssues = activeVendors.reduce((s, v) => s + (Number(v.complianceIssues) || 0), 0);
-  const activeCount = activeVendors.filter(v => v.status === "Active").length;
+  const totalSpend = vendorStats ? vendorStats.totalSpend : activeVendors.reduce((s, v) => s + (Number(v.totalSpend) || 0), 0);
+  const complianceIssues = vendorStats ? vendorStats.complianceIssues : activeVendors.reduce((s, v) => s + (Number(v.complianceIssues) || 0), 0);
+  const activeCount = vendorStats ? vendorStats.active : activeVendors.filter(v => v.status === "Active").length;
 
   const filteredVendors = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

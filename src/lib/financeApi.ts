@@ -323,6 +323,82 @@ export async function loadClientInvoicesFromSupabase(force = false): Promise<Sto
   );
 }
 
+export interface InvoicePaymentSummary {
+  totalOutstanding: number;
+  dueToday: number;
+  dueWithin30Days: number;
+  overdueInvoice: number;
+}
+
+export async function loadInvoicePaymentSummaryFromSupabase(options: {
+  clientId?: string | null;
+  documentTab?: 'invoice' | 'proforma';
+  force?: boolean;
+}): Promise<InvoicePaymentSummary> {
+  assertSupabaseFrom();
+  const documentTab = options.documentTab || 'invoice';
+  const cacheKey = `client_invoices:payment_summary:${documentTab}:${options.clientId || 'all'}`;
+  return getCachedOrFetch(
+    cacheKey,
+    CACHE_STALE_TIMES.INVOICE_SUMMARIES_MS,
+    async () => {
+      let query = supabase
+        .from('client_invoices')
+        .select('status,due_date,grand_total,amount_received,outstanding_amount')
+        .eq('archived', false)
+        .not('status', 'in', '("Paid","Cancelled")');
+
+      if (documentTab === 'proforma') {
+        query = query.eq('status', 'Proforma Invoice');
+      } else {
+        query = query.neq('status', 'Proforma Invoice');
+      }
+      if (options.clientId && isSupabaseUuid(options.clientId)) {
+        query = query.eq('client_id', options.clientId);
+      }
+
+      const { data, error } = await query;
+      if (error) throw new Error(error.message || 'Unable to load invoice summary.');
+      const rows = Array.isArray(data) ? data : [];
+
+      const now = new Date();
+      const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const dayMs = 24 * 60 * 60 * 1000;
+
+      let totalOutstanding = 0;
+      let dueToday = 0;
+      let dueWithin30Days = 0;
+      let overdueInvoice = 0;
+
+      for (const inv of rows as Array<Record<string, unknown>>) {
+        const grandTotal = Number(inv.grand_total) || 0;
+        const received = Number(inv.amount_received) || 0;
+        const balance = inv.outstanding_amount != null
+          ? Math.max(0, Number(inv.outstanding_amount) || 0)
+          : Math.max(0, Number((grandTotal - received).toFixed(2)));
+        if (balance <= 0) continue;
+
+        totalOutstanding += balance;
+        const dueStr = String(inv.due_date || '');
+        const parsedDue = dueStr ? new Date(`${dueStr}T00:00:00`) : null;
+        const dueMs = parsedDue && !Number.isNaN(parsedDue.getTime()) ? parsedDue.getTime() : NaN;
+        const dayDiff = Number.isNaN(dueMs) ? null : Math.round((dueMs - todayMs) / dayMs);
+
+        if (dayDiff !== null) {
+          if (dayDiff === 0) dueToday += balance;
+          if (dayDiff >= 0 && dayDiff <= 30) dueWithin30Days += balance;
+          if (dayDiff < 0 || inv.status === 'Overdue') overdueInvoice += balance;
+        } else if (inv.status === 'Overdue') {
+          overdueInvoice += balance;
+        }
+      }
+
+      return { totalOutstanding, dueToday, dueWithin30Days, overdueInvoice };
+    },
+    { force: options.force },
+  );
+}
+
 export async function loadClientInvoicesPageFromSupabase(options: {
   page: number;
   pageSize?: number;

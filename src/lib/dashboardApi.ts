@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { CACHE_STALE_TIMES, getCachedOrFetch } from '@/lib/egressCache';
 
 export interface DashboardSummaryMetrics {
   total_orders: number;
@@ -23,19 +24,28 @@ export interface DashboardSummaryMetrics {
 export async function loadDashboardSummaryFromSupabase(
   clientId?: string | null,
   period: 'all' | 'month' | 'quarter' | 'year' = 'all',
+  force = false,
 ): Promise<DashboardSummaryMetrics> {
   if (typeof (supabase as { rpc?: unknown })?.rpc !== 'function') {
     throw new Error('Supabase client is not initialized.');
   }
 
-  const { data, error } = await supabase.rpc('get_dashboard_summary', {
-    p_client_id: clientId && isSupabaseUuid(clientId) ? clientId : null,
-    p_period: period,
-  });
+  const normalizedClientId = clientId && isSupabaseUuid(clientId) ? clientId : null;
+  return getCachedOrFetch(
+    `dashboard:summary:${normalizedClientId || 'all'}:${period}`,
+    CACHE_STALE_TIMES.INVOICE_SUMMARIES_MS,
+    async () => {
+      const { data, error } = await supabase.rpc('get_dashboard_summary', {
+        p_client_id: normalizedClientId,
+        p_period: period,
+      });
 
-  if (error) {
-    throw new Error(error.message || 'Unable to load dashboard summary.');
-  }
+      if (error) {
+        throw new Error(error.message || 'Unable to load dashboard summary.');
+      }
 
-  return data as DashboardSummaryMetrics;
+      return data as DashboardSummaryMetrics;
+    },
+    { force },
+  );
 }

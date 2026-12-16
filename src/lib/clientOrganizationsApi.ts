@@ -102,6 +102,43 @@ export async function loadClientOrganizationsFromSupabase(force = false): Promis
   );
 }
 
+export interface ClientOrganizationStats {
+  total: number;
+  active: number;
+  pending: number;
+  inactive: number;
+  premium: number;
+}
+
+export async function loadClientOrganizationStatsFromSupabase(force = false): Promise<ClientOrganizationStats> {
+  const fromFn = (supabase as unknown as { from?: (table: string) => unknown }).from;
+  if (typeof fromFn !== 'function') {
+    throw new Error('Supabase database client is unavailable.');
+  }
+
+  return getCachedOrFetch(
+    'client_organizations:stats',
+    CACHE_STALE_TIMES.CLIENT_SUMMARIES_MS,
+    async () => {
+      const [totalRes, activeRes, pendingRes, inactiveRes, premiumRes] = await Promise.all([
+        supabase.from('client_organizations').select('id', { count: 'exact', head: true }).is('archived_at', null),
+        supabase.from('client_organizations').select('id', { count: 'exact', head: true }).is('archived_at', null).ilike('status', 'active'),
+        supabase.from('client_organizations').select('id', { count: 'exact', head: true }).is('archived_at', null).ilike('status', 'pending'),
+        supabase.from('client_organizations').select('id', { count: 'exact', head: true }).is('archived_at', null).ilike('status', 'inactive'),
+        supabase.from('client_organizations').select('id', { count: 'exact', head: true }).is('archived_at', null).ilike('tier', 'premium%'),
+      ]);
+      return {
+        total: totalRes.count ?? 0,
+        active: activeRes.count ?? 0,
+        pending: pendingRes.count ?? 0,
+        inactive: inactiveRes.count ?? 0,
+        premium: premiumRes.count ?? 0,
+      };
+    },
+    { force },
+  );
+}
+
 export async function loadClientOrganizationsPageFromSupabase(options: {
   page: number;
   pageSize?: number;

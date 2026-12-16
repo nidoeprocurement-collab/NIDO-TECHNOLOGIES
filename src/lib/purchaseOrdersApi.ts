@@ -259,6 +259,34 @@ export async function loadPurchaseOrdersFromSupabase(force = false): Promise<Hyd
   );
 }
 
+export async function loadPurchaseOrderStatusCountsFromSupabase(
+  vendorId?: string,
+  force = false,
+): Promise<{ total: number; byStatus: Record<string, number> }> {
+  assertSupabaseFrom();
+  const key = `purchase_orders:counts:${vendorId || 'all'}`;
+  return getCachedOrFetch(
+    key,
+    CACHE_STALE_TIMES.PURCHASE_ORDER_SUMMARIES_MS,
+    async () => {
+      let query = supabase.from('purchase_orders').select('status');
+      if (vendorId && isSupabaseUuid(vendorId)) {
+        query = query.eq('vendor_id', vendorId);
+      }
+      const { data, error } = await query;
+      if (error) throw new Error(error.message || 'Unable to load PO status counts.');
+      const rows = Array.isArray(data) ? data : [];
+      const byStatus: Record<string, number> = {};
+      for (const row of rows as Array<{ status?: string }>) {
+        const st = String(row.status || '');
+        if (st) byStatus[st] = (byStatus[st] || 0) + 1;
+      }
+      return { total: rows.length, byStatus };
+    },
+    { force },
+  );
+}
+
 export async function loadPurchaseOrdersPageFromSupabase(options: {
   page: number;
   pageSize?: number;

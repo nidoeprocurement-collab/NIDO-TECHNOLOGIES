@@ -31,7 +31,9 @@ import {
   createClientOrganizationWithAdminInSupabase,
   getClientDisplayCode,
   loadClientOrganizationsPageFromSupabase,
+  loadClientOrganizationStatsFromSupabase,
   updateClientOrganizationInSupabase,
+  type ClientOrganizationStats,
 } from "@/lib/clientOrganizationsApi"
 import { ServerPaginationBar } from "@/components/shared/ServerPaginationBar"
 import { isSupabaseUuid } from "@/lib/nidoRolesApi"
@@ -508,6 +510,7 @@ export default function ClientsPageUI() {
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [totalCount, setTotalCount] = useState(0)
+  const [serverStats, setServerStats] = useState<ClientOrganizationStats | null>(null)
 
   const persistClients = (list: StoredClient[]) => { setClientsState(list); saveStoredClients(list) }
   const persistArchived = (list: ArchivedClient[]) => { setArchivedClientsState(list); saveArchivedClients(list) }
@@ -516,17 +519,21 @@ export default function ClientsPageUI() {
     setIsLoadingClients(true)
     setLoadClientsError(null)
     try {
-      const res = await loadClientOrganizationsPageFromSupabase({
-        page: currentPage,
-        pageSize,
-        status: activeFilter === "All" || activeFilter === "Premium" ? "all" : activeFilter,
-        tier: activeFilter === "Premium" ? "Premium" : "all",
-        archived: false,
-        force,
-      })
+      const [res, statsRes] = await Promise.all([
+        loadClientOrganizationsPageFromSupabase({
+          page: currentPage,
+          pageSize,
+          status: activeFilter === "All" || activeFilter === "Premium" ? "all" : activeFilter,
+          tier: activeFilter === "Premium" ? "Premium" : "all",
+          archived: false,
+          force,
+        }),
+        loadClientOrganizationStatsFromSupabase(force).catch(() => null),
+      ])
       if (isMounted && !isMounted()) return
       setClientsState(res.rows)
       setTotalCount(res.totalCount)
+      if (statsRes) setServerStats(statsRes)
       setArchivedClientsState(getArchivedClients())
     } catch (err) {
       if (isMounted && !isMounted()) return
@@ -559,14 +566,14 @@ export default function ClientsPageUI() {
     }
   }, [userScope])
 
-  // Stats computed from real data — each tile is a filter key
+  // Stats computed from complete server dataset (head:true counts) with page fallback
   const stats = useMemo(() => [
-    { label: "Total Clients", filterKey: "All", value: clients.length, color: "text-gray-900", icon: <Building2 className="text-gray-400" /> },
-    { label: "Active Clients", filterKey: "Active", value: clients.filter(c => (c.status || "").toLowerCase() === "active").length, color: "text-green-600", icon: <Users className="text-green-400" /> },
-    { label: "Pending", filterKey: "Pending", value: clients.filter(c => (c.status || "").toLowerCase() === "pending").length, color: "text-blue-600", icon: <Clock className="text-blue-400" /> },
-    { label: "Inactive", filterKey: "Inactive", value: clients.filter(c => (c.status || "").toLowerCase() === "inactive").length, color: "text-gray-500", icon: <XCircle className="text-gray-400" /> },
-    { label: "Premium Clients", filterKey: "Premium", value: clients.filter(c => (c.tier || "").toLowerCase().startsWith("premium")).length, color: "text-amber-600", icon: <Star className="text-amber-400" /> },
-  ], [clients])
+    { label: "Total Clients", filterKey: "All", value: serverStats ? serverStats.total : clients.length, color: "text-gray-900", icon: <Building2 className="text-gray-400" /> },
+    { label: "Active Clients", filterKey: "Active", value: serverStats ? serverStats.active : clients.filter(c => (c.status || "").toLowerCase() === "active").length, color: "text-green-600", icon: <Users className="text-green-400" /> },
+    { label: "Pending", filterKey: "Pending", value: serverStats ? serverStats.pending : clients.filter(c => (c.status || "").toLowerCase() === "pending").length, color: "text-blue-600", icon: <Clock className="text-blue-400" /> },
+    { label: "Inactive", filterKey: "Inactive", value: serverStats ? serverStats.inactive : clients.filter(c => (c.status || "").toLowerCase() === "inactive").length, color: "text-gray-500", icon: <XCircle className="text-gray-400" /> },
+    { label: "Premium Clients", filterKey: "Premium", value: serverStats ? serverStats.premium : clients.filter(c => (c.tier || "").toLowerCase().startsWith("premium")).length, color: "text-amber-600", icon: <Star className="text-amber-400" /> },
+  ], [clients, serverStats])
 
   // Filtering + pagination
   const filtered = useMemo(() => {

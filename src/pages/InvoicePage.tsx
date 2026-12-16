@@ -23,6 +23,8 @@ import {
   hasAuthenticatedSupabaseSession,
   loadClientInvoiceByIdFromSupabase,
   loadClientInvoicesPageFromSupabase,
+  loadInvoicePaymentSummaryFromSupabase,
+  type InvoicePaymentSummary,
 } from '@/lib/financeApi';
 import { ServerPaginationBar } from '@/components/shared/ServerPaginationBar';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
@@ -327,6 +329,7 @@ export default function InvoicePage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [totalCount, setTotalCount] = useState(0);
+  const [serverPaymentSummary, setServerPaymentSummary] = useState<InvoicePaymentSummary | null>(null);
   const rowMenuRef = useRef<HTMLDivElement>(null);
 
   const refresh = () => {
@@ -345,18 +348,27 @@ export default function InvoicePage() {
         setReceipts(getActiveReceipts());
         return;
       }
-      const res = await loadClientInvoicesPageFromSupabase({
-        page,
-        pageSize,
-        search,
-        status: statusFilter,
-        documentTab,
-        archived: false,
-        clientId: isClientPortalUser ? user?.clientId ?? null : null,
-        force,
-      });
+      const clientFilter = isClientPortalUser ? user?.clientId ?? null : null;
+      const [res, summaryRes] = await Promise.all([
+        loadClientInvoicesPageFromSupabase({
+          page,
+          pageSize,
+          search,
+          status: statusFilter,
+          documentTab,
+          archived: false,
+          clientId: clientFilter,
+          force,
+        }),
+        loadInvoicePaymentSummaryFromSupabase({
+          clientId: clientFilter,
+          documentTab,
+          force,
+        }).catch(() => null),
+      ]);
       setInvoices(res.rows);
       setTotalCount(res.totalCount);
+      if (summaryRes) setServerPaymentSummary(summaryRes);
       setReceipts(getActiveReceipts());
     } catch (err) {
       setLoadInvoicesError(err instanceof Error ? err.message : 'Unable to load invoices from database.');
@@ -456,6 +468,7 @@ export default function InvoicePage() {
   };
 
   const paymentSummary = useMemo(() => {
+    if (serverPaymentSummary) return serverPaymentSummary;
     const now = new Date();
     const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const dayMs = 24 * 60 * 60 * 1000;

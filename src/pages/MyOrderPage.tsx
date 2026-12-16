@@ -14,7 +14,7 @@ import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import { normalizeOrdersForList } from "@/lib/orderListData";
 import { getDocumentProductType, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import { getPaginationItems } from "@/lib/pagination";
-import { loadOrdersPageFromSupabase } from "@/lib/ordersApi";
+import { loadOrdersPageFromSupabase, loadOrderStatusCountsFromSupabase } from "@/lib/ordersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 
 const ORDERS_PER_PAGE = 10;
@@ -469,23 +469,29 @@ export default function MyOrderPage() {
   const [pageSize, setPageSize] = useState(20);
   const [remoteOrders, setRemoteOrders] = useState<Order[] | null>(null);
   const [totalCount, setTotalCount] = useState(0);
+  const [serverOrderCounts, setServerOrderCounts] = useState<{ total: number; byStatus: Record<string, number> } | null>(null);
 
   useEffect(() => {
     let active = true;
     const fetchPage = async (force = false) => {
       try {
         if (!(await hasAuthenticatedSupabaseSession())) return;
-        const res = await loadOrdersPageFromSupabase({
-          clientId: isClientPortalUser ? user?.clientId : undefined,
-          page: currentPage,
-          pageSize,
-          search,
-          status: activeTab === "All Orders" ? "all" : activeTab,
-          force,
-        });
+        const clientScope = isClientPortalUser ? user?.clientId : undefined;
+        const [res, countsRes] = await Promise.all([
+          loadOrdersPageFromSupabase({
+            clientId: clientScope,
+            page: currentPage,
+            pageSize,
+            search,
+            status: activeTab === "All Orders" ? "all" : activeTab,
+            force,
+          }),
+          loadOrderStatusCountsFromSupabase(clientScope, force).catch(() => null),
+        ]);
         if (!active) return;
         setRemoteOrders(res.rows);
         setTotalCount(res.totalCount);
+        if (countsRes) setServerOrderCounts(countsRes);
       } catch {
         // Fallback to local context orders
       }
@@ -543,10 +549,10 @@ export default function MyOrderPage() {
       "Pending Shipping", "Partially Shipped", "Shipped", "Partially Delivered", "Delivered", "Cancelled",
     ];
     return [
-      { key: "All Orders", label: "All Orders", count: visibleOrders.length },
-      ...statuses.map(s => ({ key: s, label: s, count: visibleOrders.filter(o => o.status === s).length })),
+      { key: "All Orders", label: "All Orders", count: serverOrderCounts ? serverOrderCounts.total : visibleOrders.length },
+      ...statuses.map(s => ({ key: s, label: s, count: serverOrderCounts ? (serverOrderCounts.byStatus[s] || 0) : visibleOrders.filter(o => o.status === s).length })),
     ];
-  }, [visibleOrders]);
+  }, [visibleOrders, serverOrderCounts]);
 
   const filteredOrders = useMemo(() => {
     return visibleOrders.filter(o => {

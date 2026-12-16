@@ -3,7 +3,10 @@ import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS } from "@/li
 import { useNavigate } from "react-router-dom";
 import { POLink, OrderLink } from "@/components/shared/IdLinks";
 import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePOAndPersist, type StoredPO } from "@/lib/purchaseOrderStore";
-import { loadPurchaseOrdersPageFromSupabase } from "@/lib/purchaseOrdersApi";
+import {
+  loadPurchaseOrdersPageFromSupabase,
+  loadPurchaseOrderStatusCountsFromSupabase,
+} from "@/lib/purchaseOrdersApi";
 import { derivePOFulfillmentStatus } from "@/lib/orderFulfillmentStatus";
 import { getProcurementSLA, hydrateSlaEngineFromSupabase } from "@/lib/slaEngine";
 import { computeSLAStatus } from "@/lib/slaUtils";
@@ -220,6 +223,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   const [totalCount, setTotalCount] = useState(0);
   const [pageSize, setPageSize] = useState(20);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [serverPoCounts, setServerPoCounts] = useState<{ total: number; byStatus: Record<string, number> } | null>(null);
   const poStatusOptions = Array.from(new Set([
     ...orderStatusConfig.statuses
       .filter(status => status.category === "Purchase Orders" && status.visible)
@@ -238,17 +242,22 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   const syncOrdersFromSupabase = async (force = false) => {
     setLoadError(null);
     try {
-      const res = await loadPurchaseOrdersPageFromSupabase({
-        page,
-        pageSize,
-        search,
-        status: activeTab === "All" ? "all" : activeTab,
-        vendorId: hasVendorScope(scope) ? scope.vendorId : undefined,
-        vendorName: vendorFilter !== "All Vendors" ? vendorFilter : undefined,
-        force,
-      });
+      const scopedVendorId = hasVendorScope(scope) ? scope.vendorId : undefined;
+      const [res, countsRes] = await Promise.all([
+        loadPurchaseOrdersPageFromSupabase({
+          page,
+          pageSize,
+          search,
+          status: activeTab === "All" ? "all" : activeTab,
+          vendorId: scopedVendorId,
+          vendorName: vendorFilter !== "All Vendors" ? vendorFilter : undefined,
+          force,
+        }),
+        loadPurchaseOrderStatusCountsFromSupabase(scopedVendorId, force).catch(() => null),
+      ]);
       setOrders(mapPOsToOrders(res.rows));
       setTotalCount(res.totalCount);
+      if (countsRes) setServerPoCounts(countsRes);
     } catch (err) {
       setOrders([]);
       setTotalCount(0);
@@ -366,7 +375,9 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   const vendorOptions = ["All Vendors", ...Array.from(new Set(displayedOrders.map(order => order.vendor))).sort()];
 
   const tabCount = (t: OrderStatus | "All") =>
-    t === "All" ? displayedOrders.length : displayedOrders.filter(r => r.status === t).length;
+    serverPoCounts
+      ? (t === "All" ? serverPoCounts.total : (serverPoCounts.byStatus[t] || 0))
+      : (t === "All" ? displayedOrders.length : displayedOrders.filter(r => r.status === t).length);
 
   const handleSort = (col: keyof Order) => {
     setPage(1);

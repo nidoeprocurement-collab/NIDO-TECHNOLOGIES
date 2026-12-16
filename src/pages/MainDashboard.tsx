@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
-import { loadDashboardSummaryFromSupabase } from '@/lib/dashboardApi';
+import { loadDashboardSummaryFromSupabase, type DashboardSummaryMetrics } from '@/lib/dashboardApi';
 import { loadVendorsPageFromSupabase } from '@/lib/vendorsApi';
 import { loadPurchaseOrdersPageFromSupabase } from '@/lib/purchaseOrdersApi';
 import { ArrowUp, ArrowDown, TrendingUp, Package, DollarSign, ShoppingCart, AlertCircle, CheckCircle, Clock, Eye, Wrench } from 'lucide-react';
@@ -268,6 +268,7 @@ export default function MainDashboard() {
   const formatRupees = (v: number) => fmt(v, true);
   const { orders } = useMyOrders();
   const [syncTick, setSyncTick] = useState(0);
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummaryMetrics | null>(null);
   const [recentVendors, setRecentVendors] = useState<ReturnType<typeof getVendors>>([]);
   const [recentPOs, setRecentPOs] = useState<StoredPO[]>([]);
   useEffect(() => {
@@ -277,10 +278,11 @@ export default function MainDashboard() {
       loadVendorsPageFromSupabase({ page: 1, pageSize: 20, archived: false }).catch(() => ({ rows: [], totalCount: 0 })),
       loadPurchaseOrdersPageFromSupabase({ page: 1, pageSize: 20 }).catch(() => ({ rows: [], totalCount: 0 })),
       loadDashboardSummaryFromSupabase(null, 'all').catch(() => null),
-    ]).then(([vendorsRes, posRes]) => {
+    ]).then(([vendorsRes, posRes, summaryRes]) => {
       if (cancelled) return;
       if (vendorsRes.rows.length > 0) setRecentVendors(vendorsRes.rows);
       if (posRes.rows.length > 0) setRecentPOs(posRes.rows);
+      if (summaryRes) setDashboardSummary(summaryRes);
       setSyncTick((t) => t + 1);
     });
     return () => {
@@ -304,7 +306,10 @@ export default function MainDashboard() {
     return map;
   }, [pos]);
 
-  const totalExpenses = useMemo(() => pos.reduce((sum, po) => sum + (po.grandTotal || 0), 0), [pos]);
+  const totalExpenses = useMemo(
+    () => (dashboardSummary ? Number(dashboardSummary.total_po_value) || 0 : pos.reduce((sum, po) => sum + (po.grandTotal || 0), 0)),
+    [dashboardSummary, pos],
+  );
   const avgOrderValue = useMemo(() => {
     const withAmount = orders.filter(o => typeof o.totalAmountNum === 'number');
     if (withAmount.length === 0) return 0;
@@ -399,10 +404,16 @@ export default function MainDashboard() {
       .map((a) => ({ ...a, time: timeAgo(a.timestamp) }));
   }, [orders, pos]);
 
-  const pendingApprovals = orders.filter(o => o.status === 'Draft' || o.status === 'Processing').length;
-  const activeContracts = vendors.filter(v => v.status === 'Active').length;
-  const openPOs = pos.filter(po => po.status !== 'Closed' && po.status !== 'Cancelled').length;
+  const pendingApprovals = dashboardSummary
+    ? dashboardSummary.pending_orders
+    : orders.filter(o => o.status === 'Draft' || o.status === 'Processing').length;
+  const activeContracts = dashboardSummary
+    ? dashboardSummary.active_vendors
+    : vendors.filter(v => v.status === 'Active').length;
   const cancelledPOs = pos.filter(po => po.status === 'Cancelled').length;
+  const openPOs = dashboardSummary
+    ? Math.max(0, dashboardSummary.total_purchase_orders - cancelledPOs)
+    : pos.filter(po => po.status !== 'Closed' && po.status !== 'Cancelled').length;
   const selectedCategoryPeriodLabel =
     PERIOD_OPTIONS.find((option) => option.value === categoryPeriod)?.label || 'All time';
   const selectedOrderStatusPeriodLabel =
@@ -420,22 +431,22 @@ export default function MainDashboard() {
         </div>
       </div>
 
-       {/* KPI Cards — client activity stays above internal vendor/procurement activity.
+      {/* KPI Cards — client activity stays above internal vendor/procurement activity.
            This admin dashboard is not rendered inside the client portal routes. */}
-       <section className="space-y-2 mb-3">
-         <div className="flex items-center justify-between gap-3">
-           <div>
-             <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-700">Client Overview</h2>
-             <p className="text-xs text-gray-500">Client activity and services opted</p>
-           </div>
-         </div>
-         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-           <KPICard title="Total Clients" value={String(clients.length)} icon={Eye} bgColor="bg-blue-600" href="/clients" />
-           <KPICard title="Total Orders" value={String(orders.length)} icon={ShoppingCart} bgColor="bg-purple-600" href="/orders" />
-           <KPICard title="Services Opted" value={String(serviceRequests.length)} icon={Wrench} bgColor="bg-orange-500" href="/my-services" />
-            <KPICard title="Pending Approvals" value={String(pendingApprovals)} icon={AlertCircle} bgColor="bg-yellow-500" href="/reports/approvals" />
-         </div>
-       </section>
+      <section className="space-y-2 mb-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-700">Client Overview</h2>
+            <p className="text-xs text-gray-500">Client activity and services opted</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <KPICard title="Total Clients" value={String(clients.length)} icon={Eye} bgColor="bg-blue-600" href="/clients" />
+          <KPICard title="Total Orders" value={String(orders.length)} icon={ShoppingCart} bgColor="bg-purple-600" href="/orders" />
+          <KPICard title="Services Opted" value={String(serviceRequests.length)} icon={Wrench} bgColor="bg-orange-500" href="/my-services" />
+          <KPICard title="Pending Approvals" value={String(pendingApprovals)} icon={AlertCircle} bgColor="bg-yellow-500" href="/reports/approvals" />
+        </div>
+      </section>
 
       {/* Charts Section */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 md:gap-6 mt-6 md:mt-8">
@@ -461,21 +472,21 @@ export default function MainDashboard() {
           </div>
         </div>
 
-         {/* Expenses by Category */}
-         <div className="lg:col-span-1 bg-white rounded-lg border border-gray-200 p-6">
-           <div className="flex justify-between items-start gap-3 mb-4">
-             <div>
-               <h3 className="text-lg font-semibold text-gray-900">Expenses by Category</h3>
-                <p className="text-xs text-gray-600 mt-1">{selectedCategoryPeriodLabel}</p>
-             </div>
-              <PeriodSelector
-                value={categoryPeriod}
-                onChange={setCategoryPeriod}
-                label="Select expenses by category period"
-              />
-           </div>
+        {/* Expenses by Category */}
+        <div className="lg:col-span-1 bg-white rounded-lg border border-gray-200 p-6">
+          <div className="flex justify-between items-start gap-3 mb-4">
+            <div>
+              <h3 className="text-lg font-semibold text-gray-900">Expenses by Category</h3>
+              <p className="text-xs text-gray-600 mt-1">{selectedCategoryPeriodLabel}</p>
+            </div>
+            <PeriodSelector
+              value={categoryPeriod}
+              onChange={setCategoryPeriod}
+              label="Select expenses by category period"
+            />
+          </div>
           {categoryData.length === 0 ? (
-             <EmptyState label="No purchase order line items in this period." />
+            <EmptyState label="No purchase order line items in this period." />
           ) : (
             <>
               <div className="flex justify-center mb-4">
@@ -506,19 +517,19 @@ export default function MainDashboard() {
 
         {/* Order Status */}
         <div className="lg:col-span-1 bg-white rounded-lg border border-gray-200 p-6">
-           <div className="flex justify-between items-start gap-3 mb-4">
+          <div className="flex justify-between items-start gap-3 mb-4">
             <div>
               <h3 className="text-lg font-semibold text-gray-900">Order Status</h3>
-                <p className="text-xs text-gray-600 mt-1">{selectedOrderStatusPeriodLabel}</p>
+              <p className="text-xs text-gray-600 mt-1">{selectedOrderStatusPeriodLabel}</p>
             </div>
-              <PeriodSelector
-                value={orderStatusPeriod}
-                onChange={setOrderStatusPeriod}
-                label="Select order status period"
-              />
+            <PeriodSelector
+              value={orderStatusPeriod}
+              onChange={setOrderStatusPeriod}
+              label="Select order status period"
+            />
           </div>
           {orderStatusData.length === 0 ? (
-             <EmptyState label="No orders placed in this period." />
+            <EmptyState label="No orders placed in this period." />
           ) : (
             <>
               <div className="flex justify-center mb-4">

@@ -130,6 +130,8 @@ export function RealtimeSyncManager(): null {
         case 'client_invoices':
           scheduleRefresh('invoices', () => {
             invalidateEgressCache('client_invoices');
+            invalidateEgressCache('dashboard');
+            invalidateEgressCache('reports');
             return hydrateInvoicesFromSupabase(true);
           });
           break;
@@ -137,6 +139,8 @@ export function RealtimeSyncManager(): null {
         case 'procurement_order_items':
           scheduleRefresh('orders', () => {
             invalidateEgressCache('procurement_orders');
+            invalidateEgressCache('dashboard');
+            invalidateEgressCache('reports');
             dispatchWindowEvent('nidoOrdersRefreshRequested');
           });
           break;
@@ -155,6 +159,8 @@ export function RealtimeSyncManager(): null {
         case 'delivery_tracking':
           scheduleRefresh('purchase_orders', async () => {
             invalidateEgressCache('purchase_orders');
+            invalidateEgressCache('dashboard');
+            invalidateEgressCache('reports');
             const rows = await loadPurchaseOrdersFromSupabase();
             replacePOsFromSupabase(rows);
             dispatchWindowEvent('nidoOrdersRefreshRequested');

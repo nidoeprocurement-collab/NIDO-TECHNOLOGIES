@@ -91,7 +91,7 @@ export default function ClientPortalDashboard() {
     },
     {
       label: 'Outstanding Invoices',
-      value: outstandingInvoices,
+      value: summary ? summary.outstanding_invoices_count : outstandingInvoices,
       icon: <FileText size={22} className="text-red-600" />,
       bg: 'bg-red-50',
     },
