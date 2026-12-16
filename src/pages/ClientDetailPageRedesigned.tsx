@@ -278,16 +278,162 @@ function Panel({
     <section
       className={
         portalMode
-          ? `rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-sm shadow-slate-200/40 transition-shadow hover:shadow-md ${className}`
+          ? `flex flex-col rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-sm shadow-slate-200/40 transition-shadow hover:shadow-md ${className}`
           : `rounded-xl border border-gray-200 bg-white p-3.5 ${className}`
       }
     >
-      <div className={`mb-3 flex items-center justify-between gap-3 ${portalMode ? "border-b border-slate-100 pb-2.5" : ""}`}>
+      <div className={`mb-3 flex shrink-0 items-center justify-between gap-3 ${portalMode ? "border-b border-slate-100 pb-2.5" : ""}`}>
         <h2 className={`text-xs font-bold ${portalMode ? "tracking-tight text-slate-900" : "text-gray-900"}`}>{title}</h2>
         {action}
       </div>
       {children}
     </section>
+  );
+}
+
+const DONUT_COLORS = [
+  { stroke: "#10b981", dot: "bg-emerald-500", bar: "bg-emerald-500", text: "text-emerald-600" },
+  { stroke: "#4f46e5", dot: "bg-indigo-600", bar: "bg-indigo-600", text: "text-indigo-600" },
+  { stroke: "#f59e0b", dot: "bg-amber-500", bar: "bg-amber-500", text: "text-amber-600" },
+  { stroke: "#7c3aed", dot: "bg-violet-600", bar: "bg-violet-600", text: "text-violet-600" },
+] as const;
+
+function OrdersDonutChart({
+  statusCounts,
+  totalOrders,
+  totalStatusCount,
+  onSelect,
+}: {
+  statusCounts: Array<{ status: string; count: number }>;
+  totalOrders: number;
+  totalStatusCount: number;
+  onSelect: () => void;
+}) {
+  const [hoveredStatus, setHoveredStatus] = useState<string | null>(null);
+  const radius = 56;
+  const circumference = 2 * Math.PI * radius;
+
+  let cumulativePercent = 0;
+  const segments = statusCounts.map((item, index) => {
+    const percent = totalOrders > 0 ? (item.count / totalStatusCount) * 100 : 0;
+    const dashLength = (percent / 100) * circumference;
+    const dashOffset = -(cumulativePercent / 100) * circumference;
+    cumulativePercent += percent;
+    return {
+      ...item,
+      index,
+      percent,
+      roundedPercent: Math.round(percent),
+      dashLength,
+      dashOffset,
+      color: DONUT_COLORS[index % DONUT_COLORS.length],
+    };
+  });
+
+  const activeSegment = segments.find((seg) => seg.status === hoveredStatus) || null;
+
+  return (
+    <div className="flex flex-1 flex-col justify-between gap-3">
+      <div className="flex items-center justify-center py-1">
+        <div className="relative flex h-36 w-36 items-center justify-center">
+          <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90 overflow-visible">
+            <circle
+              cx="80"
+              cy="80"
+              r={radius}
+              fill="none"
+              stroke="#eef2ff"
+              strokeWidth="16"
+            />
+            {totalOrders > 0 &&
+              segments.map((seg) => {
+                if (seg.count <= 0) return null;
+                const isHovered = hoveredStatus === seg.status;
+                const isDimmed = hoveredStatus !== null && !isHovered;
+                return (
+                  <circle
+                    key={seg.status}
+                    cx="80"
+                    cy="80"
+                    r={radius}
+                    fill="none"
+                    stroke={seg.color.stroke}
+                    strokeWidth={isHovered ? 21 : 16}
+                    strokeDasharray={`${seg.dashLength} ${circumference}`}
+                    strokeDashoffset={seg.dashOffset}
+                    strokeLinecap="butt"
+                    onMouseEnter={() => setHoveredStatus(seg.status)}
+                    onMouseLeave={() => setHoveredStatus(null)}
+                    onClick={onSelect}
+                    className="cursor-pointer transition-all duration-200"
+                    style={{
+                      opacity: isDimmed ? 0.35 : 1,
+                      filter: isHovered ? "drop-shadow(0 2px 6px rgba(79, 70, 229, 0.28))" : "none",
+                    }}
+                  />
+                );
+              })}
+          </svg>
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+            {activeSegment ? (
+              <>
+                <span className={`text-2xl font-bold leading-none ${activeSegment.color.text}`}>
+                  {activeSegment.count}
+                </span>
+                <span className="mt-1 text-[10px] font-semibold text-slate-800">
+                  {activeSegment.status}
+                </span>
+                <span className="text-[9px] font-semibold text-slate-400">
+                  {activeSegment.roundedPercent}% of orders
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-2xl font-bold leading-none text-slate-900">{totalOrders}</span>
+                <span className="mt-1 text-[10px] font-medium text-slate-500">Total Orders</span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-1 flex-col justify-end gap-1.5">
+        {segments.map((item) => {
+          const isHovered = hoveredStatus === item.status;
+          return (
+            <button
+              key={item.status}
+              type="button"
+              onMouseEnter={() => setHoveredStatus(item.status)}
+              onMouseLeave={() => setHoveredStatus(null)}
+              onClick={onSelect}
+              className={`w-full rounded-xl border px-3 py-2 text-left transition-all ${
+                isHovered
+                  ? "border-indigo-300 bg-indigo-50/70 shadow-sm"
+                  : "border-slate-100 bg-slate-50/70 hover:border-indigo-200 hover:bg-indigo-50/40"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="flex items-center gap-2 font-medium text-slate-700">
+                  <span className={`h-2.5 w-2.5 rounded-full ${item.color.dot}`} />
+                  {item.status}
+                </span>
+                <span className="font-bold text-slate-900">
+                  {item.count}{" "}
+                  <span className="font-medium text-slate-400">({item.roundedPercent}%)</span>
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${item.color.bar}`}
+                  style={{ width: `${item.percent}%` }}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -1048,8 +1194,8 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
                     <DetailRow label="Contract Start Date" value={formatDate(startDate)} />
                     <DetailRow label="Contract End Date" value={formatDate(endDate)} />
                   </div>
-                  <div className="mt-3 flex gap-2">
-                    <button type="button" onClick={() => goTo("Contracts")} className={portalMode ? "flex-1 rounded-lg bg-indigo-600 py-2 text-[11px] font-semibold text-white shadow-sm transition hover:bg-indigo-700" : "flex-1 rounded border border-violet-200 bg-violet-50 py-1.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"}>
+                  <div className={`${portalMode ? "mt-auto pt-3" : "mt-3"} flex gap-2`}>
+                    <button type="button" onClick={() => goTo("Contracts")} className={portalMode ? "flex-1 rounded-xl bg-indigo-600 py-2.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-indigo-700" : "flex-1 rounded border border-violet-200 bg-violet-50 py-1.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"}>
                       View Contracts
                     </button>
                     {!portalMode && (
@@ -1063,29 +1209,63 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
 
               {canViewOverviewModule("Orders Overview") && (
                 <Panel portalMode={portalMode} title="Orders Overview" action={<button type="button" onClick={() => goTo("Orders")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>View All Orders</button>}>
-                  <div className="flex min-h-[138px] items-center gap-4">
-                    <div className="relative flex h-32 w-32 shrink-0 items-center justify-center rounded-full" style={{ background: `conic-gradient(#10b981 0 ${((statusCounts[0].count / totalStatusCount) * 100)}%, #2563eb ${((statusCounts[0].count / totalStatusCount) * 100)}% ${((statusCounts[0].count + statusCounts[1].count) / totalStatusCount) * 100}%, #f59e0b ${((statusCounts[0].count + statusCounts[1].count) / totalStatusCount) * 100}% ${((statusCounts[0].count + statusCounts[1].count + statusCounts[2].count) / totalStatusCount) * 100}%, #7c3aed ${((statusCounts[0].count + statusCounts[1].count + statusCounts[2].count) / totalStatusCount) * 100}% 100%)` }}>
-                      <div className="flex h-20 w-20 flex-col items-center justify-center rounded-full bg-white"><span className="text-xl font-bold">{periodOrders.length}</span><span className="text-[9px] text-gray-500">Total Orders</span></div>
+                  {portalMode ? (
+                    <OrdersDonutChart
+                      statusCounts={statusCounts}
+                      totalOrders={periodOrders.length}
+                      totalStatusCount={totalStatusCount}
+                      onSelect={() => goTo("Orders")}
+                    />
+                  ) : (
+                    <div className="flex min-h-[138px] items-center gap-4">
+                      <div className="relative flex h-32 w-32 shrink-0 items-center justify-center rounded-full" style={{ background: `conic-gradient(#10b981 0 ${((statusCounts[0].count / totalStatusCount) * 100)}%, #2563eb ${((statusCounts[0].count / totalStatusCount) * 100)}% ${((statusCounts[0].count + statusCounts[1].count) / totalStatusCount) * 100}%, #f59e0b ${((statusCounts[0].count + statusCounts[1].count) / totalStatusCount) * 100}% ${((statusCounts[0].count + statusCounts[1].count + statusCounts[2].count) / totalStatusCount) * 100}%, #7c3aed ${((statusCounts[0].count + statusCounts[1].count + statusCounts[2].count) / totalStatusCount) * 100}% 100%)` }}>
+                        <div className="flex h-20 w-20 flex-col items-center justify-center rounded-full bg-white"><span className="text-xl font-bold">{periodOrders.length}</span><span className="text-[9px] text-gray-500">Total Orders</span></div>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-2 text-[10px]">
+                        {statusCounts.map((item, index) => {
+                          const colors = ["bg-emerald-500", "bg-blue-600", "bg-orange-500", "bg-violet-600"];
+                          return <div key={item.status} className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-gray-600"><i className={`h-2 w-2 rounded-full ${colors[index]}`} />{item.status}</span><strong>{item.count} <span className="font-normal text-gray-400">({Math.round((item.count / totalStatusCount) * 100)}%)</span></strong></div>;
+                        })}
+                      </div>
                     </div>
-                    <div className="min-w-0 flex-1 space-y-2 text-[10px]">
-                      {statusCounts.map((item, index) => {
-                        const colors = ["bg-emerald-500", "bg-blue-600", "bg-orange-500", "bg-violet-600"];
-                        return <div key={item.status} className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-gray-600"><i className={`h-2 w-2 rounded-full ${colors[index]}`} />{item.status}</span><strong>{item.count} <span className="font-normal text-gray-400">({Math.round((item.count / totalStatusCount) * 100)}%)</span></strong></div>;
-                      })}
-                    </div>
-                  </div>
+                  )}
                 </Panel>
               )}
 
               {canViewOverviewModule("Account Summary") && (
                 <Panel portalMode={portalMode} title="Account Summary" action={<button type="button" onClick={() => goTo("Documents")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>View All Invoices</button>}>
-                  <div className="space-y-2.5 text-[10px]">
-                    <button type="button" onClick={() => goTo("Contracts")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><BriefcaseBusiness size={14} className="text-violet-600" />Contracts</span><strong>{contracts.length}</strong></button>
-                    <button type="button" onClick={() => goTo("Services")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><Wrench size={14} className="text-violet-600" />Active Services</span><strong>{activeServices.length}</strong></button>
-                    <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><FileText size={14} className="text-blue-500" />Uploaded Documents</span><strong>{documents.length}</strong></button>
-                    <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><FileText size={14} className="text-orange-500" />Pending Invoices</span><strong>{pendingInvoices.length}</strong></button>
-                    <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between text-left hover:text-blue-600"><span className="flex items-center gap-2"><CircleDollarSign size={14} className="text-red-500" />Unpaid Amount</span><strong className="text-red-500">{formatMoney(unpaidAmount, currency)}</strong></button>
-                  </div>
+                  {portalMode ? (
+                    <div className="flex flex-1 flex-col justify-between gap-2 text-[11px]">
+                      <button type="button" onClick={() => goTo("Contracts")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100/80 text-violet-600"><BriefcaseBusiness size={15} /></span>Contracts</span>
+                        <strong className="text-sm font-bold text-slate-900">{contracts.length}</strong>
+                      </button>
+                      <button type="button" onClick={() => goTo("Services")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100/80 text-indigo-600"><Wrench size={15} /></span>Active Services</span>
+                        <strong className="text-sm font-bold text-slate-900">{activeServices.length}</strong>
+                      </button>
+                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100/80 text-blue-600"><FileText size={15} /></span>Uploaded Documents</span>
+                        <strong className="text-sm font-bold text-slate-900">{documents.length}</strong>
+                      </button>
+                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100/80 text-amber-600"><FileText size={15} /></span>Pending Invoices</span>
+                        <strong className="text-sm font-bold text-slate-900">{pendingInvoices.length}</strong>
+                      </button>
+                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-red-100 bg-red-50/50 px-3.5 py-2.5 text-left transition hover:border-red-200 hover:bg-red-50">
+                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-100 text-red-600"><CircleDollarSign size={15} /></span>Unpaid Amount</span>
+                        <strong className="text-sm font-bold text-red-600">{formatMoney(unpaidAmount, currency)}</strong>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 text-[10px]">
+                      <button type="button" onClick={() => goTo("Contracts")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><BriefcaseBusiness size={14} className="text-violet-600" />Contracts</span><strong>{contracts.length}</strong></button>
+                      <button type="button" onClick={() => goTo("Services")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><Wrench size={14} className="text-violet-600" />Active Services</span><strong>{activeServices.length}</strong></button>
+                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><FileText size={14} className="text-blue-500" />Uploaded Documents</span><strong>{documents.length}</strong></button>
+                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><FileText size={14} className="text-orange-500" />Pending Invoices</span><strong>{pendingInvoices.length}</strong></button>
+                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between text-left hover:text-blue-600"><span className="flex items-center gap-2"><CircleDollarSign size={14} className="text-red-500" />Unpaid Amount</span><strong className="text-red-500">{formatMoney(unpaidAmount, currency)}</strong></button>
+                    </div>
+                  )}
                 </Panel>
               )}
             </div>
