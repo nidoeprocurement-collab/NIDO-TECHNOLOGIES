@@ -288,7 +288,16 @@ function syncPOIdentifiersToClientOrder(po: StoredPO): void {
 let authoritativePOs: StoredPO[] = [];
 
 export function replacePOsFromSupabase(pos: StoredPO[]): void {
-  authoritativePOs = [...pos];
+  const prevByNumber = new Map(authoritativePOs.map((p) => [p.poNumber, p]));
+  authoritativePOs = pos.map((po) => {
+    const prev = prevByNumber.get(po.poNumber);
+    if (!prev) return po;
+    return {
+      ...po,
+      documents: po.documents && po.documents.length > 0 ? po.documents : (prev.documents || []),
+      notes: po.notes && po.notes.length > 0 ? po.notes : (prev.notes || []),
+    };
+  });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("poCreated", { detail: { synced: true } }));
   }

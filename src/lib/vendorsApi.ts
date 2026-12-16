@@ -378,19 +378,24 @@ export async function loadVendorsPageFromSupabase(options: {
 export async function loadVendorByIdFromSupabase(
   vendorId: string,
 ): Promise<StoredVendor | null> {
-  if (!isSupabaseUuid(vendorId)) return null;
+  const key = String(vendorId || '').trim();
+  if (!key) return null;
   assertSupabaseFrom();
+  const column = isSupabaseUuid(key) ? 'id' : 'vendor_code';
   const { data, error } = await supabase
     .from('vendors')
     .select(SELECT_COLUMNS)
-    .eq('id', vendorId)
+    .eq(column, key)
     .maybeSingle();
 
   if (error) {
     throw new Error(error.message || 'Unable to load vendor from Supabase.');
   }
 
-  return data ? mapDbVendorRowToStoredVendor(data as DbVendorRow) : null;
+  if (!data) return null;
+  const mapped = mapDbVendorRowToStoredVendor(data as DbVendorRow);
+  addVendor(mapped);
+  return mapped;
 }
 
 export async function createVendorInSupabase(

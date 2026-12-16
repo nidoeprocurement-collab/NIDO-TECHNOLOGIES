@@ -12,6 +12,7 @@ import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import {
   appendOrderNoteInSupabase,
+  loadOrderByNumberFromSupabase,
   loadOrderNotesFromSupabase,
   updateOrderAssignmentInSupabase,
 } from "@/lib/ordersApi";
@@ -3968,6 +3969,31 @@ export default function MyOrderPage() {
 
   // Find the real order from context
   const order = useMemo(() => orders.find(o => o.id === orderId), [orders, orderId]);
+
+  useEffect(() => {
+    if (!orderId) return;
+    let active = true;
+    void hasAuthenticatedSupabaseSession()
+      .then((authed) => {
+        if (!authed || !active) return null;
+        return loadOrderByNumberFromSupabase(orderId);
+      })
+      .then((detailed) => {
+        if (!active || !detailed) return;
+        setOrders((prev) => {
+          const exists = prev.some((o) => o.id === detailed.id);
+          return exists
+            ? prev.map((o) => (o.id === detailed.id ? { ...o, ...detailed } : o))
+            : [detailed, ...prev];
+        });
+      })
+      .catch(() => {
+        // Keep context order if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [orderId, setOrders]);
 
   const orderClientId = order?.clientId || order?.cartItems?.find(item => item.clientId)?.clientId || "";
 

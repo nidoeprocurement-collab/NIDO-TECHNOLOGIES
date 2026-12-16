@@ -4,7 +4,11 @@ import { useParams, useNavigate } from "react-router-dom";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, deletePONote, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
-import { loadPurchaseOrderByNumberFromSupabase } from "@/lib/purchaseOrdersApi";
+import {
+  loadPurchaseOrderByNumberFromSupabase,
+  loadPurchaseOrderDocumentsFromSupabase,
+  loadPurchaseOrderHistoryFromSupabase,
+} from "@/lib/purchaseOrdersApi";
 import { generateBillPdf } from "@/lib/billPdf";
 import { downloadPaymentMadePdf } from "@/lib/paymentMadePdf";
 import { getAvailabilityLabel } from "@/lib/productCommercialTerms";
@@ -1881,6 +1885,26 @@ export default function VendorOrderDetailPage() {
     };
   }, [poKey, poReloadNonce]);
 
+  useEffect(() => {
+    const po = getPOByNumber(poKey) as (StoredPO & { dbPoId?: string }) | undefined;
+    const dbPoId = po?.dbPoId;
+    if (!dbPoId) return;
+    if (docsDropdownOpen && documents.length === 0) {
+      void loadPurchaseOrderDocumentsFromSupabase(dbPoId)
+        .then((docs) => {
+          if (docs.length > 0) setDocuments(docs);
+        })
+        .catch(() => undefined);
+    }
+    if (notesDropdownOpen && notes.length === 0) {
+      void loadPurchaseOrderHistoryFromSupabase(dbPoId)
+        .then((history) => {
+          if (history.length > 0) setNotes(history);
+        })
+        .catch(() => undefined);
+    }
+  }, [poKey, docsDropdownOpen, notesDropdownOpen, documents.length, notes.length]);
+
   // Keep an already-open PO detail page in sync when the master-order page
   // updates a line's tracking or cancellation reason in the shared store.
   useEffect(() => {
@@ -1890,8 +1914,8 @@ export default function VendorOrderDetailPage() {
       const data = storedPOToDetail(latest);
       setOrderStatus(data.status);
       setItems(data.items);
-      setDocuments(data.documents);
-      setNotes(data.notes);
+      if (data.documents.length > 0) setDocuments(data.documents);
+      if (data.notes.length > 0) setNotes(data.notes);
       setCancelled(latest.status === "Cancelled");
       setPoCancelReason(latest.cancelReason || "");
       setPoLoadState("loaded");
@@ -2780,8 +2804,8 @@ export default function VendorOrderDetailPage() {
                     ? "Confirm this Purchase Order before performing any actions"
                     : isCancelPODisabled
                       ? (isDigitalOrder
-                          ? "Cannot cancel PO once digital items are provisioned"
-                          : "Cannot cancel PO once physical items are shipped")
+                        ? "Cannot cancel PO once digital items are provisioned"
+                        : "Cannot cancel PO once physical items are shipped")
                       : undefined
                 }
                 onClick={() => { if (!isCancelPODisabled) setShowCancelPO(true); }}
@@ -2815,57 +2839,57 @@ export default function VendorOrderDetailPage() {
 
         {/* Cancellation Reason Banner */}
         {!isDigitalOrder && (
-        <GrnInspectionModal
-          open={grnModalOpen}
-          onOpenChange={setGrnModalOpen}
-          poNumber={initialData.poNumber}
-          vendorName={initialData.vendorName}
-          receivedBy="Warehouse Team"
-          isDigital={false}
-          lines={items
-            .filter((it) => String(it.status || "").toLowerCase() !== "cancelled")
-            .map((it) => ({
-              subOrderId: it.subOrderId || it.id,
-              itemName: it.name,
-              orderedQty: Math.max(1, Number(it.qty) || 1),
-            }))}
-          onSuccess={(grn, recordedSubOrderIds) => {
-            const grnLabel = (grn as { grn_number?: string })?.grn_number || "GRN";
-            recordPOActivity(
-              makePOActivity(
-                `Recorded Goods Receipt / Inspection (${grnLabel}) for ${(recordedSubOrderIds?.length || 1)} item(s).`,
-                "activity",
-                `activity_grn_${poKey}_${Date.now()}`,
-              ),
-            );
-            setGrnRecordedSubOrderIds((prev) => {
-              const next = new Set(prev);
-              for (const subId of recordedSubOrderIds ?? []) {
-                if (subId) next.add(subId);
-              }
-              for (const gi of grn.goods_receipt_items ?? []) {
-                if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
-                  next.add(gi.sub_order_id);
+          <GrnInspectionModal
+            open={grnModalOpen}
+            onOpenChange={setGrnModalOpen}
+            poNumber={initialData.poNumber}
+            vendorName={initialData.vendorName}
+            receivedBy="Warehouse Team"
+            isDigital={false}
+            lines={items
+              .filter((it) => String(it.status || "").toLowerCase() !== "cancelled")
+              .map((it) => ({
+                subOrderId: it.subOrderId || it.id,
+                itemName: it.name,
+                orderedQty: Math.max(1, Number(it.qty) || 1),
+              }))}
+            onSuccess={(grn, recordedSubOrderIds) => {
+              const grnLabel = (grn as { grn_number?: string })?.grn_number || "GRN";
+              recordPOActivity(
+                makePOActivity(
+                  `Recorded Goods Receipt / Inspection (${grnLabel}) for ${(recordedSubOrderIds?.length || 1)} item(s).`,
+                  "activity",
+                  `activity_grn_${poKey}_${Date.now()}`,
+                ),
+              );
+              setGrnRecordedSubOrderIds((prev) => {
+                const next = new Set(prev);
+                for (const subId of recordedSubOrderIds ?? []) {
+                  if (subId) next.add(subId);
                 }
-              }
-              return next;
-            });
-            void loadGoodsReceiptsFromSupabase(initialData.poNumber)
-              .then((grns) => {
-                const recorded = new Set<string>(recordedSubOrderIds ?? []);
-                for (const row of grns) {
-                  if (row.status === "Cancelled") continue;
-                  for (const gi of row.goods_receipt_items ?? []) {
-                    if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
-                      recorded.add(gi.sub_order_id);
-                    }
+                for (const gi of grn.goods_receipt_items ?? []) {
+                  if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
+                    next.add(gi.sub_order_id);
                   }
                 }
-                setGrnRecordedSubOrderIds(recorded);
-              })
-              .catch(() => undefined);
-          }}
-        />
+                return next;
+              });
+              void loadGoodsReceiptsFromSupabase(initialData.poNumber)
+                .then((grns) => {
+                  const recorded = new Set<string>(recordedSubOrderIds ?? []);
+                  for (const row of grns) {
+                    if (row.status === "Cancelled") continue;
+                    for (const gi of row.goods_receipt_items ?? []) {
+                      if ((Number(gi.accepted_qty) || 0) + (Number(gi.rejected_qty) || 0) > 0) {
+                        recorded.add(gi.sub_order_id);
+                      }
+                    }
+                  }
+                  setGrnRecordedSubOrderIds(recorded);
+                })
+                .catch(() => undefined);
+            }}
+          />
         )}
         {isMasterOrderCancelled && (
           <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 9, padding: "12px 18px", marginTop: 14, marginBottom: 4, display: "flex", alignItems: "flex-start", gap: 10 }}>

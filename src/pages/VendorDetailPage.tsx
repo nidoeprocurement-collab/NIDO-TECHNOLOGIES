@@ -594,9 +594,10 @@ export default function VendorDetailPage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("overview");
   const [dataVersion, setDataVersion] = useState(0);
-  const [isLoadingVendor, setIsLoadingVendor] = useState(false);
+  const [isLoadingVendor, setIsLoadingVendor] = useState(Boolean(vendorId && !getVendorById(vendorId)));
+  const [fetchedVendor, setFetchedVendor] = useState<ReturnType<typeof getVendorById>>(undefined);
 
-  const vendor = vendorId ? getVendorById(vendorId) : undefined;
+  const vendor = (vendorId ? getVendorById(vendorId) : undefined) || fetchedVendor;
 
   useEffect(() => {
     if (!vendorId) return;
@@ -606,8 +607,10 @@ export default function VendorDetailPage() {
       loadVendorByIdFromSupabase(vendorId),
       loadVendorProductsFromSupabase(vendorId),
     ])
-      .then(() => {
-        if (!cancelled) setDataVersion(version => version + 1);
+      .then(([loaded]) => {
+        if (cancelled) return;
+        if (loaded) setFetchedVendor(loaded);
+        setDataVersion(version => version + 1);
       })
       .catch(() => {
         // Keep cached vendor if offline/unavailable
@@ -810,8 +813,8 @@ export default function VendorDetailPage() {
                 key={tab.key}
                 onClick={() => setActiveTab(tab.key)}
                 className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors flex-shrink-0 ${activeTab === tab.key
-                    ? "border-blue-600 text-blue-600"
-                    : "border-transparent text-gray-500 hover:text-gray-800 hover:border-gray-200"
+                  ? "border-blue-600 text-blue-600"
+                  : "border-transparent text-gray-500 hover:text-gray-800 hover:border-gray-200"
                   }`}
               >
                 <span className={activeTab === tab.key ? "text-blue-600" : "text-gray-400"}>{tab.icon}</span>

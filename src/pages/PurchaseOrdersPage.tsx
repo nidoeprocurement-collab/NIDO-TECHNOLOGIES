@@ -27,6 +27,7 @@ import { getPODisplayStatus, type StoredPO, type POStatus } from "@/lib/purchase
 import {
   cancelPOInSupabase,
   deleteDraftPOInSupabase,
+  loadPurchaseOrderByNumberFromSupabase,
   loadPurchaseOrdersPageFromSupabase,
   savePOToSupabase,
   type HydratedStoredPO,
@@ -1530,8 +1531,15 @@ export default function PurchaseOrdersPage() {
       deliveryDate: o.requestedDelivery ? fmtDate(o.requestedDelivery) : "—",
       overdueDays: 0,
       onClick: () => navigate(`/orders/${o.orderId}`),
-      onDownload: o.documents?.some((d) => d.ext === "pdf" && d.dataUrl)
-        ? async () => { try { await handleDownloadSystemPdf(o); } catch { toast({ title: "PDF failed" }); } }
+      onDownload: o.status !== "Draft"
+        ? async () => {
+          try {
+            const full = await loadPurchaseOrderByNumberFromSupabase(o.poNumber);
+            await handleDownloadSystemPdf(full ?? o);
+          } catch {
+            toast({ title: "PDF failed" });
+          }
+        }
         : undefined,
     })),
   ];

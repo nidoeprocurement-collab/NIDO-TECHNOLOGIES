@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Edit3, Eye, Loader2, Plus, RefreshCw, Trash2, UsersRound, X } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { getClients, type StoredClient } from "@/lib/clientStore";
+import { getClients, hydrateClientsFromSupabase, type StoredClient } from "@/lib/clientStore";
 import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import {
   ApprovalWorkflowBuilder,
@@ -30,7 +30,18 @@ function statusClass(status: string) {
 
 export default function ClientApprovalWorkflowsPage() {
   const { user } = useAuth();
-  const clients = useMemo(() => getClients(), []);
+  const [clients, setClients] = useState<StoredClient[]>(() => getClients());
+  useEffect(() => {
+    let active = true;
+    void hydrateClientsFromSupabase()
+      .then((list) => {
+        if (active && list.length > 0) setClients(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const [selectedClientId, setSelectedClientId] = useState("");
   const [workflows, setWorkflows] = useState<ApprovalWorkflow[]>([]);
   const [requests, setRequests] = useState<ApprovalRequest[]>([]);
