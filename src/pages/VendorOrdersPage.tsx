@@ -220,6 +220,20 @@ export default function VendorOrderList(scope: VendorScope = {}) {
   const [totalCount, setTotalCount] = useState(0);
   const [pageSize, setPageSize] = useState(20);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const poStatusOptions = Array.from(new Set([
+    ...orderStatusConfig.statuses
+      .filter(status => status.category === "Purchase Orders" && status.visible)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map(status => getPODisplayStatus(status.name)),
+    ...LEGACY_PO_STATUSES,
+    ...orders.map(order => getPODisplayStatus(order.status)),
+  ]));
+  const poTabs: (OrderStatus | "All")[] = ["All", ...poStatusOptions];
+  const [activeTab, setActiveTab] = useState<OrderStatus | "All">("All");
+  const [vendorFilter, setVendorFilter] = useState("All Vendors");
+  const [dateRange, setDateRange] = useState("All Dates");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
 
   const syncOrdersFromSupabase = async (force = false) => {
     setLoadError(null);
@@ -253,20 +267,6 @@ export default function VendorOrderList(scope: VendorScope = {}) {
       window.removeEventListener("poActivityUpdated", refreshFromStore);
     };
   }, [page, pageSize, search, activeTab, vendorFilter, scope.vendorId, scope.vendorName]);
-  const poStatusOptions = Array.from(new Set([
-    ...orderStatusConfig.statuses
-      .filter(status => status.category === "Purchase Orders" && status.visible)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map(status => getPODisplayStatus(status.name)),
-    ...LEGACY_PO_STATUSES,
-    ...orders.map(order => getPODisplayStatus(order.status)),
-  ]));
-  const poTabs: (OrderStatus | "All")[] = ["All", ...poStatusOptions];
-  const [activeTab, setActiveTab] = useState<OrderStatus | "All">("All");
-  const [vendorFilter, setVendorFilter] = useState("All Vendors");
-  const [dateRange, setDateRange] = useState("All Dates");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
   const [sortCol, setSortCol] = useState<keyof Order | "">("");
   const [sortDir, setSortDir] = useState<1 | -1>(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -283,7 +283,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
 
   // Hydrate SLA engine from Supabase and refresh on SLA updates
   useEffect(() => {
-    void hydrateSlaEngineFromSupabase().catch(() => {});
+    void hydrateSlaEngineFromSupabase().catch(() => { });
     const onSlaUpdated = () => setSlaVersion(v => v + 1);
     window.addEventListener("slaEngineUpdated", onSlaUpdated);
     return () => window.removeEventListener("slaEngineUpdated", onSlaUpdated);
