@@ -1667,44 +1667,10 @@ export default function VendorOrderDetailPage() {
   const normalizedCurrentRole = String(user?.role || "").trim().toLowerCase();
   const canEditPOAssignment = Boolean(
     normalizedCurrentRole === "platform admin" ||
-      normalizedCurrentRole === "system owner" ||
-      normalizedCurrentRole === "super admin" ||
-      user?.userType === "system_owner",
+    normalizedCurrentRole === "system owner" ||
+    normalizedCurrentRole === "super admin" ||
+    user?.userType === "system_owner",
   );
-  const currentAssignedName = String(assignment.assignedTo || "").trim();
-  const isPoAssignedNamePresent = Boolean(
-    currentAssignedName &&
-      currentAssignedName !== "Unassigned" &&
-      currentAssignedName !== "Assignment pending" &&
-      currentAssignedName !== "—",
-  );
-  const currentUserNameLower = String(user?.name || "").trim().toLowerCase();
-  const currentUserEmailLower = String(user?.email || "").trim().toLowerCase();
-  const currentAssignedLower = currentAssignedName.toLowerCase();
-  const isPoAssignedToCurrentUser = Boolean(
-    isPoAssignedNamePresent &&
-      ((currentUserNameLower && currentAssignedLower === currentUserNameLower) ||
-        (currentUserEmailLower && currentAssignedLower === currentUserEmailLower)),
-  );
-  const isPoProcessingLockedForCurrentUser = Boolean(
-    !isCancelled &&
-      !isDraft &&
-      !isAssignmentPending &&
-      !isPoAssignedToCurrentUser,
-  );
-  const poProcessingLockMessage = isPoAssignedNamePresent
-    ? `Only ${currentAssignedName} (the assigned user) can operate or process this purchase order.`
-    : "Assign this purchase order to a user before processing it.";
-  const canEditVendorOrders = canEditVendorOrdersRaw && !isPoProcessingLockedForCurrentUser;
-  const canPerformRtv =
-    canEditVendorOrders &&
-    (!authContext ||
-      Boolean(
-        authContext.role?.is_system_owner ||
-        authContext.effective_admin_scope ||
-        authContext.permissions?.purchase_orders?.edit ||
-        authContext.permissions?.platform_vendors_orders?.edit,
-      ));
 
   const refreshEligibleRtvItems = async (targetOrderId?: string) => {
     const resolvedOrderId = targetOrderId || realPO?.orderId;
@@ -1781,6 +1747,40 @@ export default function VendorOrderDetailPage() {
     linkedMasterOrder.status !== "Cancelled" &&
     !isOrderAssignmentCompleted(linkedMasterOrder),
   );
+  const currentAssignedName = String(assignment.assignedTo || "").trim();
+  const isPoAssignedNamePresent = Boolean(
+    currentAssignedName &&
+    currentAssignedName !== "Unassigned" &&
+    currentAssignedName !== "Assignment pending" &&
+    currentAssignedName !== "—",
+  );
+  const currentUserNameLower = String(user?.name || "").trim().toLowerCase();
+  const currentUserEmailLower = String(user?.email || "").trim().toLowerCase();
+  const currentAssignedLower = currentAssignedName.toLowerCase();
+  const isPoAssignedToCurrentUser = Boolean(
+    isPoAssignedNamePresent &&
+    ((currentUserNameLower && currentAssignedLower === currentUserNameLower) ||
+      (currentUserEmailLower && currentAssignedLower === currentUserEmailLower)),
+  );
+  const isPoProcessingLockedForCurrentUser = Boolean(
+    !isCancelled &&
+    !isDraft &&
+    !isAssignmentPending &&
+    !isPoAssignedToCurrentUser,
+  );
+  const poProcessingLockMessage = isPoAssignedNamePresent
+    ? `Only ${currentAssignedName} (the assigned user) can operate or process this purchase order.`
+    : "Assign this purchase order to a user before processing it.";
+  const canEditVendorOrders = canEditVendorOrdersRaw && !isPoProcessingLockedForCurrentUser;
+  const canPerformRtv =
+    canEditVendorOrders &&
+    (!authContext ||
+      Boolean(
+        authContext.role?.is_system_owner ||
+        authContext.effective_admin_scope ||
+        authContext.permissions?.purchase_orders?.edit ||
+        authContext.permissions?.platform_vendors_orders?.edit,
+      ));
   const linkedOrderId = realPO?.orderId || initialData.orderId;
   const syncActivityToOrderNotes = (note: {
     id?: string;
