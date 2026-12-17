@@ -60,7 +60,9 @@ export async function fetchMyClientProfile(): Promise<ClientProfileRecord> {
       joining_date:
         typeof meta.joiningDate === 'string' && meta.joiningDate.trim()
           ? meta.joiningDate.trim()
-          : null,
+          : typeof meta.joining_date === 'string' && meta.joining_date.trim()
+            ? meta.joining_date.trim()
+            : null,
     };
   } catch {
     return profile;

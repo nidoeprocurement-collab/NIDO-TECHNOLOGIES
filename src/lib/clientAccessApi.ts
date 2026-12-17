@@ -312,23 +312,25 @@ export async function updateClientUserInSupabase(
   if (values.designation !== undefined) extraMeta.jobTitle = values.designation;
 
   if (values.client_employee_code !== undefined || Object.keys(extraMeta).length > 0) {
-    try {
-      const { data: row } = await supabase
-        .from('client_users')
-        .select('metadata')
-        .eq('id', clientUserId)
-        .maybeSingle();
-      const existingMeta =
-        row?.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : {};
-      const patch: Record<string, unknown> = {
-        metadata: { ...existingMeta, ...extraMeta },
-      };
-      if (values.client_employee_code !== undefined) {
-        patch.client_employee_code = values.client_employee_code || null;
-      }
-      await supabase.from('client_users').update(patch).eq('id', clientUserId);
-    } catch {
-      // Non-fatal metadata enrichment
+    const { data: row, error: readErr } = await supabase
+      .from('client_users')
+      .select('metadata')
+      .eq('id', clientUserId)
+      .maybeSingle();
+    if (readErr) {
+      throw new Error(readErr.message || 'Unable to read client user metadata.');
+    }
+    const existingMeta =
+      row?.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : {};
+    const patch: Record<string, unknown> = {
+      metadata: { ...existingMeta, ...extraMeta },
+    };
+    if (values.client_employee_code !== undefined) {
+      patch.client_employee_code = values.client_employee_code || null;
+    }
+    const { error: metaErr } = await supabase.from('client_users').update(patch).eq('id', clientUserId);
+    if (metaErr) {
+      throw new Error(metaErr.message || 'Unable to save client user profile details.');
     }
   }
 }
