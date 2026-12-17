@@ -36,6 +36,7 @@ interface Order {
   client: string;
   clientId: string;
   delivery: string;
+  assignedTo: string;
   items: string;
 }
 
@@ -96,6 +97,11 @@ function storedPOToOrder(po: StoredPO): Order {
   const hasValidDate = !Number.isNaN(createdDate.getTime());
   const fmtINR = (n: number) =>
     "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const assignmentMeta =
+    po.metadata && typeof po.metadata === "object" && typeof (po.metadata as { assignment?: unknown }).assignment === "object"
+      ? (po.metadata as { assignment?: { assignedTo?: string } }).assignment
+      : undefined;
+  const assignedTo = String(assignmentMeta?.assignedTo || "").trim() || "Unassigned";
   return {
     id: po.poNumber,
     orderId: po.orderId,
@@ -109,6 +115,7 @@ function storedPOToOrder(po: StoredPO): Order {
     client: "",
     clientId: "",
     delivery: po.requestedDelivery || "Within 30 days",
+    assignedTo,
     items: (po.items?.length ? po.items.map(item => item.item).filter(Boolean) : [po.item]).filter(Boolean).join(", ") || "—",
   };
 }
@@ -774,7 +781,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
             <thead>
               <tr>
                 <th style={{ ...s.th, width: 48, paddingLeft: 16 }}></th>
-                {([["id", "PO Number"], ["vendor", "Vendor"], ["date", "PO Date"], ["items", "Items"], ["orderId", "Order ID"], ["status", "Status"], ["amount", "Total Amount"], ["delivery", "Requested Delivery"]] as [keyof Order, string][]).map(([col, label]) => (
+                {([["id", "PO Number"], ["vendor", "Vendor"], ["date", "PO Date"], ["items", "Items"], ["orderId", "Order ID"], ["status", "Status"], ["amount", "Total Amount"], ["assignedTo", "Assigned To"]] as [keyof Order, string][]).map(([col, label]) => (
                   <th key={col} style={s.th}>
                     <span onClick={() => handleSort(col)} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", userSelect: "none" }}>
                       {label} <SortIcon col={col} />
@@ -805,7 +812,11 @@ export default function VendorOrderList(scope: VendorScope = {}) {
                   </td>
                   <td style={s.td}><Badge status={row.status} /></td>
                   <td style={s.td}>{row.amountStr}</td>
-                  <td style={s.td}>{row.delivery}</td>
+                  <td style={s.td}>
+                    <span style={{ color: row.assignedTo === "Unassigned" ? muted : "inherit", fontWeight: row.assignedTo === "Unassigned" ? 400 : 500 }}>
+                      {row.assignedTo}
+                    </span>
+                  </td>
                   <td style={s.td} onClick={e => e.stopPropagation()}>
                     {(() => {
                       if (row.status === "Cancelled" || !row.createdAtIso) {
