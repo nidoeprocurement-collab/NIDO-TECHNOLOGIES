@@ -2438,6 +2438,7 @@ export default function VendorOrderDetailPage() {
       ? (po.status === "Draft" ? "Draft" : "Processing")
       : trackedCount === activeLines.length ? "Shipped" : "Partially Shipped";
     updatePO(poKey, { items: updatedLines, status: shipmentStatus as StoredPO["status"] });
+    void updatePOAndPersist(poKey, { items: updatedLines, status: shipmentStatus as StoredPO["status"] }).catch(() => undefined);
     const subOrderId = updatedLines[itemIndex]?.subOrderId || po.subOrderIds?.[itemIndex] || po.subOrderId;
     if (isSupabaseUuid(po.vendorId)) {
       if (subOrderId && normalizedTracking) {

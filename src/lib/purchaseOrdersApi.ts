@@ -142,7 +142,12 @@ export function mapDbPurchaseOrderRow(row: DbPurchaseOrderRow): HydratedStoredPO
     hsnCode: li.hsn_code || '',
     specs: Array.isArray(li.specs) ? li.specs : [],
     referenceNumber: li.reference_number || '',
-    serialNumber: li.serial_number || undefined,
+    serialNumber:
+      li.serial_number ||
+      (Array.isArray((li as { serial_numbers?: string[] | null }).serial_numbers) &&
+      (li as { serial_numbers?: string[] | null }).serial_numbers!.length > 0
+        ? (li as { serial_numbers?: string[] | null }).serial_numbers!.join(', ')
+        : undefined),
     qty: li.qty,
     unitPrice: Number(li.unit_price) || 0,
     lineSubtotal: Number(li.line_subtotal) || 0,
