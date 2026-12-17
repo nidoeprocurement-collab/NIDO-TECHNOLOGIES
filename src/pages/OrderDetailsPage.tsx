@@ -5813,8 +5813,8 @@ export default function MyOrderPage() {
       appendOrderActivity(
         orderId,
         wasPreviouslyAssigned
-          ? `Order ${orderId} was reassigned from ${previousAssignee} to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""}.`
-          : `Order ${orderId} was assigned to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""}.`,
+          ? `Order ${orderId} was reassigned from ${previousAssignee} to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""} by ${actor}.`
+          : `Order ${orderId} was assigned to ${normalizedAssignedTo}${normalizedRole && normalizedRole !== "—" ? ` (${normalizedRole})` : ""} by ${actor}.`,
         { actor, eventType: "activity" },
       );
     }

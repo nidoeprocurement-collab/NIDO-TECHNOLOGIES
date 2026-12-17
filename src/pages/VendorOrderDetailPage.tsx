@@ -1800,8 +1800,15 @@ export default function VendorOrderDetailPage() {
     }).catch(() => undefined);
   };
   const recordPOActivity = (activity: PONote) => {
+    const isAssignmentEvent =
+      String(activity.id || "").startsWith("activity_assignment_") ||
+      String(activity.id || "").startsWith("activity_po_auto_assign_");
     const resolvedAuthor =
-      activity.author && activity.author !== "Auto Assignment" && activity.author !== "System" && isPoAssignedNamePresent
+      !isAssignmentEvent &&
+      activity.author &&
+      activity.author !== "Auto Assignment" &&
+      activity.author !== "System" &&
+      isPoAssignedNamePresent
         ? currentAssignedName
         : activity.author;
     const resolvedInitials =
@@ -3626,7 +3633,12 @@ export default function VendorOrderDetailPage() {
                   ) : null}
                   {/* Note list */}
                   {notes.map((note, i) => {
+                    const isAssignmentEvent =
+                      String(note.id || "").startsWith("activity_assignment_") ||
+                      String(note.id || "").startsWith("activity_po_auto_assign_") ||
+                      /reassigned\b|assigned to\b/i.test(String(note.text || ""));
                     const displayAuthor =
+                      !isAssignmentEvent &&
                       isPoAssignedNamePresent &&
                       note.author !== "Auto Assignment" &&
                       note.author !== "System" &&
@@ -3938,16 +3950,26 @@ export default function VendorOrderDetailPage() {
               },
             }).catch(() => undefined);
             if (d.assignedTo !== prevAssigned || d.role !== assignment.role || d.notes !== assignment.notes) {
-              const verb = prevAssigned && prevAssigned !== "Unassigned" && prevAssigned !== "Assignment pending" && prevAssigned !== "—"
-                ? "reassigned to"
-                : "assigned to";
-              recordPOActivity(
-                makePOActivity(
-                  `Purchase Order ${poKey} ${verb} ${d.assignedTo || "Unassigned"}${d.role && d.role !== "—" ? ` (${d.role})` : ""}.`,
-                  "activity",
-                  `activity_assignment_${poKey}_${Date.now()}`,
-                ),
+              const actor = user?.name || user?.email || getActivityActor("System Owner");
+              const wasPreviouslyAssigned = Boolean(
+                prevAssigned &&
+                  prevAssigned !== "Unassigned" &&
+                  prevAssigned !== "Assignment pending" &&
+                  prevAssigned !== "—",
               );
+              const msg = wasPreviouslyAssigned
+                ? `Purchase Order ${poKey} reassigned from ${prevAssigned} to ${d.assignedTo || "Unassigned"}${d.role && d.role !== "—" ? ` (${d.role})` : ""} by ${actor}.`
+                : `Purchase Order ${poKey} assigned to ${d.assignedTo || "Unassigned"}${d.role && d.role !== "—" ? ` (${d.role})` : ""} by ${actor}.`;
+              const actNote = createActivityNote(msg, {
+                actor,
+                eventType: "activity",
+                id: `activity_assignment_${poKey}_${Date.now()}`,
+              });
+              recordPOActivity({
+                ...actNote,
+                initials: actNote.initials || actor.split(/\s+/).filter(Boolean).map(p => p[0]).join("").slice(0, 2).toUpperCase() || "SO",
+                color: actNote.color || "#6b7280",
+              });
             }
           }}
           onClose={() => setShowEditAssignment(false)}
