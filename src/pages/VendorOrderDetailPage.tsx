@@ -1800,9 +1800,20 @@ export default function VendorOrderDetailPage() {
     }).catch(() => undefined);
   };
   const recordPOActivity = (activity: PONote) => {
-    setNotes(prev => (prev.some(n => n.id === activity.id) ? prev : [activity, ...prev]));
-    appendPOActivity(poKey, activity);
-    syncActivityToOrderNotes(activity);
+    const resolvedAuthor =
+      activity.author && activity.author !== "Auto Assignment" && activity.author !== "System" && isPoAssignedNamePresent
+        ? currentAssignedName
+        : activity.author;
+    const resolvedInitials =
+      resolvedAuthor && resolvedAuthor !== activity.author
+        ? resolvedAuthor.split(/\s+/).filter(Boolean).map(p => p[0]).join("").slice(0, 2).toUpperCase() || activity.initials
+        : activity.initials;
+    const normalizedActivity = resolvedAuthor !== activity.author
+      ? { ...activity, author: resolvedAuthor, initials: resolvedInitials }
+      : activity;
+    setNotes(prev => (prev.some(n => n.id === normalizedActivity.id) ? prev : [normalizedActivity, ...prev]));
+    appendPOActivity(poKey, normalizedActivity);
+    syncActivityToOrderNotes(normalizedActivity);
   };
 
   useEffect(() => {
@@ -3168,18 +3179,18 @@ export default function VendorOrderDetailPage() {
             </div>
 
             <div style={card}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, gap: 8 }}>
+                <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ fontWeight: 700, fontSize: 13.5 }}>Assignment</span>
                   {poAutoAssignmentEnabled && (
                     <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
                   )}
+                  {!isCancelled && !isDraft && canEditPOAssignment && (
+                    <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>
+                      ✎ {isPoAssignedNamePresent ? "Reassign" : "Assign"}
+                    </button>
+                  )}
                 </div>
-                {!isCancelled && !isDraft && canEditPOAssignment && (
-                  <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>
-                    ✎ {isPoAssignedNamePresent ? "Reassign" : "Assign"}
-                  </button>
-                )}
               </div>
               <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 6 }}>Assigned To</div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
