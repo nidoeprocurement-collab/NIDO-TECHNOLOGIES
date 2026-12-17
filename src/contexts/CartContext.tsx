@@ -4,6 +4,7 @@ import { formatConfigurationLabel } from '@/lib/productConfiguration';
 import { useAuth } from './AuthContext';
 import { toast } from 'sonner';
 import { isSupabaseUuid } from '@/lib/nidoRolesApi';
+import { supabase } from '@/lib/supabase';
 import { getCatalogProducts } from '@/lib/catalogStore';
 import {
   clearCartInSupabase,
@@ -239,22 +240,42 @@ export function CartProvider({ children }: { children: ReactNode }) {
           isSupabaseUuid(c.id) &&
           (c.id.toLowerCase() === code || c.masterProductCode.trim().toLowerCase() === code),
       );
-      if (masterMatch) {
-        void reserveAndAddToCartInSupabase(targetClientId, masterMatch.id, product, quantity)
-          .then((saved) => {
-            setItems((prev) =>
-              prev.map((i) =>
-                i.id === product.id && i.selectedVendorId === product.selectedVendorId
-                  ? { ...i, dbCartItemId: saved.dbCartItemId, masterCatalogueItemId: saved.masterCatalogueItemId }
-                  : i,
-              ),
-            );
-          })
-          .catch((err) => {
-            setItems((prev) => prev.filter((i) => !(i.id === product.id && i.selectedVendorId === product.selectedVendorId)));
-            toast.error(err instanceof Error ? err.message : 'Unable to reserve stock for this item.');
-          });
-      }
+      const directMasterId =
+        product.masterCatalogueItemId && isSupabaseUuid(product.masterCatalogueItemId)
+          ? product.masterCatalogueItemId
+          : masterMatch?.id || '';
+
+      const resolveMasterId = async (): Promise<string> => {
+        if (isSupabaseUuid(directMasterId)) return directMasterId;
+        if (!product.productCode) return '';
+        const { data } = await supabase
+          .from('master_catalogue_items')
+          .select('id')
+          .eq('master_product_code', product.productCode)
+          .maybeSingle();
+        return (data as { id?: string } | null)?.id || '';
+      };
+
+      void resolveMasterId()
+        .then((masterId) => {
+          if (!isSupabaseUuid(masterId)) {
+            throw new Error('Could not resolve product in Supabase catalogue.');
+          }
+          return reserveAndAddToCartInSupabase(targetClientId, masterId, product, quantity);
+        })
+        .then((saved) => {
+          setItems((prev) =>
+            prev.map((i) =>
+              i.id === product.id && i.selectedVendorId === product.selectedVendorId
+                ? { ...i, dbCartItemId: saved.dbCartItemId, masterCatalogueItemId: saved.masterCatalogueItemId }
+                : i,
+            ),
+          );
+        })
+        .catch((err) => {
+          setItems((prev) => prev.filter((i) => !(i.id === product.id && i.selectedVendorId === product.selectedVendorId)));
+          toast.error(err instanceof Error ? err.message : 'Unable to reserve stock for this item.');
+        });
     }
   };
 
@@ -303,7 +324,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     const targetClientId = items.find((i) => i.clientId)?.clientId || activeClientId;
     setItems([]);
     if (targetClientId && isSupabaseUuid(targetClientId)) {
-      void clearCartInSupabase(targetClientId, false).catch(() => {});
+      void clearCartInSupabase(targetClientId, false).catch(() => { });
     }
   };
 
@@ -312,7 +333,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     const targetClientId = items.find((i) => i.clientId)?.clientId || activeClientId;
     setItems([]);
     if (targetClientId && isSupabaseUuid(targetClientId)) {
-      void clearCartInSupabase(targetClientId, true).catch(() => {});
+      void clearCartInSupabase(targetClientId, true).catch(() => { });
     }
   };
 

@@ -413,6 +413,7 @@ export default function ProductDetailPage() {
         landedCost: selectedVendor.landedCostPerUnit,
         gstSnapshot: gstRate,
         hsnSnapshot,
+        masterCatalogueItemId: (product as { masterCatalogueItemId?: string }).masterCatalogueItemId,
       },
       Math.max(1, orderQty)
     );
@@ -696,7 +697,7 @@ export default function ProductDetailPage() {
                 onClick={handleAdd}
                 disabled={!selectedVendor}
                 className={`w-full mt-4 h-11 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all ${!selectedVendor ? "bg-gray-100 text-gray-400 cursor-not-allowed border border-dashed border-gray-300" :
-                    added ? "bg-green-600 text-white" : "bg-blue-600 hover:bg-blue-700 text-white"
+                  added ? "bg-green-600 text-white" : "bg-blue-600 hover:bg-blue-700 text-white"
                   }`}
               >
                 {added ? <Check size={16} /> : <ShoppingCart size={16} />}

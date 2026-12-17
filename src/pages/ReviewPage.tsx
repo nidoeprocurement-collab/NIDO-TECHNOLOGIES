@@ -3,6 +3,9 @@ import { getPrefix } from "@/lib/configService";
 import { toast } from "sonner";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { checkoutCartToOrderInSupabase, updateOrderAssignmentInSupabase } from "@/lib/ordersApi";
+import { reserveAndAddToCartInSupabase } from "@/lib/cartAndStockApi";
+import { supabase } from "@/lib/supabase";
+import { getCatalogProducts } from "@/lib/catalogStore";
 import { resolveAndAssignOrderLive } from "@/lib/liveAssignmentStore";
 import { appendOrderActivityOnce } from "@/lib/orderActivityStore";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
@@ -293,14 +296,42 @@ export default function ReviewPage() {
 
     const useSupabaseCheckout =
       isSupabaseUuid(selectedClientId) &&
-      Boolean(user?.id && isSupabaseUuid(user.id)) &&
-      cart.some((i) => Boolean(i.dbCartItemId));
+      Boolean(user?.id && isSupabaseUuid(user.id));
 
     let orderNumber: string;
     if (useSupabaseCheckout) {
       if (isPlacingOrder) return;
       setIsPlacingOrder(true);
       try {
+        // Ensure every cart item is synced/reserved in Supabase cart_items before checkout
+        const unsyncedItems = cart.filter((i) => !i.dbCartItemId);
+        if (unsyncedItems.length > 0) {
+          const catalog = getCatalogProducts();
+          for (const item of unsyncedItems) {
+            let masterId = item.masterCatalogueItemId && isSupabaseUuid(item.masterCatalogueItemId)
+              ? item.masterCatalogueItemId
+              : "";
+            if (!masterId && item.productCode) {
+              const code = String(item.productCode).trim().toLowerCase();
+              const match = catalog.find(
+                (c) => isSupabaseUuid(c.id) && (c.id.toLowerCase() === code || c.masterProductCode.trim().toLowerCase() === code)
+              );
+              masterId = match?.id || "";
+            }
+            if (!masterId && item.productCode) {
+              const { data } = await supabase
+                .from("master_catalogue_items")
+                .select("id")
+                .eq("master_product_code", item.productCode)
+                .maybeSingle();
+              masterId = (data as { id?: string } | null)?.id || "";
+            }
+            if (!isSupabaseUuid(masterId) || !item.selectedVendorId || !isSupabaseUuid(item.selectedVendorId)) {
+              throw new Error(`Item "${item.name}" is missing vendor or catalogue sync. Please remove and re-add it from the Shop.`);
+            }
+            await reserveAndAddToCartInSupabase(selectedClientId, masterId, item, item.quantity);
+          }
+        }
         const createdOrder = await checkoutCartToOrderInSupabase({
           idempotencyKey: idempotencyKeyRef.current,
           clientId: selectedClientId,

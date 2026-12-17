@@ -91,6 +91,7 @@ type Product = {
   preferredVendorIds?: string[];
   vendorOptions?: ShopVendorOptionRowInput[];
   variations?: CatalogVariation[];
+  masterCatalogueItemId?: string;
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -449,6 +450,7 @@ function entryToProduct(e: ClientCatalogEntry, vendorMatches: Map<string, Vendor
     roles: e.roles || [],
     preferredVendorIds: e.preferredVendorIds,
     vendorOptions: match?.vendorOptions,
+    masterCatalogueItemId: e.masterCatalogueItemId,
     // Digital variations are configured per vendor. Master-catalog variations
     // are intentionally not copied into Shop.
     variations: [],
@@ -1115,6 +1117,7 @@ function ConfiguredServiceProductCard({
         vendorRating: selectedVendor.rating,
         configuration: storedConfiguration,
         configurationPriceAdjustment,
+        masterCatalogueItemId: product.masterCatalogueItemId,
       },
       Math.max(1, selectedVendor.moq, qty),
     );
@@ -1488,6 +1491,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
         gstSnapshot: cardGstRate,
         hsnSnapshot: hsnForCategory,
         vendorRating: selectedVendor.rating,
+        masterCatalogueItemId: product.masterCatalogueItemId,
       },
       Math.max(1, Math.max(selectedVendor.moq, qty))
     );
