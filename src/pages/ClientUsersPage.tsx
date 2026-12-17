@@ -3385,13 +3385,24 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
         const matchedRoleId = remoteClientRoles.find(
           (r) => r.name.trim().toLowerCase() === user.role.trim().toLowerCase(),
         )?.id;
+        const details = (user.details ?? {}) as {
+          department?: string;
+          designation?: string;
+          jobTitle?: string;
+          employeeId?: string;
+          reportingManager?: string;
+          gender?: string;
+        };
         await provisionClientUserInSupabase({
           client_id: clientId,
           name: user.name,
           email: user.email,
           phone: user.phone || undefined,
-          department: (user.details as { department?: string } | undefined)?.department || undefined,
-          designation: (user.details as { designation?: string } | undefined)?.designation || undefined,
+          department: details.department || undefined,
+          designation: details.jobTitle || details.designation || undefined,
+          client_employee_code: details.employeeId || undefined,
+          reporting_manager: details.reportingManager || undefined,
+          gender: details.gender || undefined,
           client_role_id: matchedRoleId ?? null,
           user_type: user.role === "Client Admin" ? "client_admin" : "client_user",
         });
@@ -3511,11 +3522,22 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
         const matchedRoleId = remoteClientRoles.find(
           (r) => r.name.trim().toLowerCase() === updated.role.trim().toLowerCase(),
         )?.id;
+        const editDetails = (updated.details ?? {}) as {
+          department?: string;
+          designation?: string;
+          jobTitle?: string;
+          employeeId?: string;
+          reportingManager?: string;
+          gender?: string;
+        };
         await updateClientUserInSupabase(clientId, updated.id, {
           name: updated.name,
           phone: updated.phone || undefined,
-          department: (updated.details as { department?: string } | undefined)?.department || undefined,
-          designation: (updated.details as { designation?: string } | undefined)?.designation || undefined,
+          department: editDetails.department || undefined,
+          designation: editDetails.jobTitle || editDetails.designation || undefined,
+          client_employee_code: editDetails.employeeId ?? undefined,
+          reporting_manager: editDetails.reportingManager ?? undefined,
+          gender: editDetails.gender ?? undefined,
           status: updated.status === "Active" ? "Active" : "Inactive",
           client_role_id: matchedRoleId ?? null,
         });

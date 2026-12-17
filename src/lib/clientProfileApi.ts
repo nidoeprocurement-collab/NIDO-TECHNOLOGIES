@@ -9,6 +9,8 @@ export interface ClientProfileRecord {
   designation: string | null;
   department: string | null;
   client_employee_code: string | null;
+  reporting_manager?: string | null;
+  gender?: string | null;
   status: string;
   user_type: string;
   last_login_at: string | null;
@@ -23,7 +25,41 @@ export async function fetchMyClientProfile(): Promise<ClientProfileRecord> {
   if (error) {
     throw new Error(error.message || 'Unable to load client profile');
   }
-  return data as ClientProfileRecord;
+  const profile = data as ClientProfileRecord;
+  try {
+    const { data: userRow } = await supabase
+      .from('client_users')
+      .select('client_employee_code, designation, metadata')
+      .eq('id', profile.id)
+      .maybeSingle();
+    const row = userRow as {
+      client_employee_code?: string | null;
+      designation?: string | null;
+      metadata?: Record<string, unknown> | null;
+    } | null;
+    const meta = (row?.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as Record<string, unknown>;
+    return {
+      ...profile,
+      client_employee_code:
+        profile.client_employee_code ||
+        row?.client_employee_code ||
+        (typeof meta.employeeId === 'string' && meta.employeeId.trim() ? meta.employeeId.trim() : null),
+      designation:
+        profile.designation ||
+        row?.designation ||
+        (typeof meta.jobTitle === 'string' && meta.jobTitle.trim() ? meta.jobTitle.trim() : null),
+      reporting_manager:
+        typeof meta.reportingManager === 'string' && meta.reportingManager.trim()
+          ? meta.reportingManager.trim()
+          : null,
+      gender:
+        typeof meta.gender === 'string' && meta.gender.trim()
+          ? meta.gender.trim()
+          : null,
+    };
+  } catch {
+    return profile;
+  }
 }
 
 export async function updateMyClientProfile(input: {

@@ -157,6 +157,9 @@ export async function provisionClientUserInSupabase(payload: {
   phone?: string;
   department?: string;
   designation?: string;
+  client_employee_code?: string;
+  reporting_manager?: string;
+  gender?: string;
   client_role_id?: string | null;
   user_type?: 'client_admin' | 'client_user';
 }): Promise<void> {
@@ -164,10 +167,48 @@ export async function provisionClientUserInSupabase(payload: {
     'provision-client-access',
     {
       action: 'create_client_user',
-      ...payload,
+      client_id: payload.client_id,
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone,
+      department: payload.department,
+      designation: payload.designation,
+      client_employee_code: payload.client_employee_code,
+      client_role_id: payload.client_role_id,
+      user_type: payload.user_type,
     },
     'Unable to provision client user.',
   );
+
+  const extraMeta: Record<string, string> = {};
+  if (payload.reporting_manager) extraMeta.reportingManager = payload.reporting_manager;
+  if (payload.gender) extraMeta.gender = payload.gender;
+  if (payload.client_employee_code) extraMeta.employeeId = payload.client_employee_code;
+  if (payload.designation) extraMeta.jobTitle = payload.designation;
+
+  if (Object.keys(extraMeta).length > 0) {
+    try {
+      const { data: row } = await supabase
+        .from('client_users')
+        .select('id, metadata')
+        .eq('client_id', payload.client_id)
+        .ilike('email', payload.email.trim())
+        .maybeSingle();
+      if (row?.id) {
+        const existingMeta =
+          row.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : {};
+        await supabase
+          .from('client_users')
+          .update({
+            client_employee_code: payload.client_employee_code || null,
+            metadata: { ...existingMeta, ...extraMeta },
+          })
+          .eq('id', row.id);
+      }
+    } catch {
+      // Non-fatal metadata enrichment
+    }
+  }
 }
 
 export async function createClientRoleInSupabase(
@@ -235,6 +276,9 @@ export async function updateClientUserInSupabase(
     phone?: string;
     department?: string;
     designation?: string;
+    client_employee_code?: string;
+    reporting_manager?: string;
+    gender?: string;
     status: 'Active' | 'Inactive' | 'Suspended';
     client_role_id?: string | null;
   },
@@ -245,9 +289,41 @@ export async function updateClientUserInSupabase(
       action: 'update_client_user',
       client_id: clientId,
       client_user_id: clientUserId,
-      ...values,
+      name: values.name,
+      phone: values.phone,
+      department: values.department,
+      designation: values.designation,
+      status: values.status,
+      client_role_id: values.client_role_id,
     },
     'Unable to update client user.',
   );
+
+  const extraMeta: Record<string, string> = {};
+  if (values.reporting_manager !== undefined) extraMeta.reportingManager = values.reporting_manager;
+  if (values.gender !== undefined) extraMeta.gender = values.gender;
+  if (values.client_employee_code !== undefined) extraMeta.employeeId = values.client_employee_code;
+  if (values.designation !== undefined) extraMeta.jobTitle = values.designation;
+
+  if (values.client_employee_code !== undefined || Object.keys(extraMeta).length > 0) {
+    try {
+      const { data: row } = await supabase
+        .from('client_users')
+        .select('metadata')
+        .eq('id', clientUserId)
+        .maybeSingle();
+      const existingMeta =
+        row?.metadata && typeof row.metadata === 'object' ? (row.metadata as Record<string, unknown>) : {};
+      const patch: Record<string, unknown> = {
+        metadata: { ...existingMeta, ...extraMeta },
+      };
+      if (values.client_employee_code !== undefined) {
+        patch.client_employee_code = values.client_employee_code || null;
+      }
+      await supabase.from('client_users').update(patch).eq('id', clientUserId);
+    } catch {
+      // Non-fatal metadata enrichment
+    }
+  }
 }
 
