@@ -22,12 +22,6 @@ import {
   type ArchivedClient,
 } from "@/lib/clientStore"
 import {
-  activateClientPortal,
-  generatePortalCredentials,
-  isClientProvisioned,
-  type ProvisionResult,
-} from "@/lib/portalUserStore"
-import {
   createClientOrganizationWithAdminInSupabase,
   getClientDisplayCode,
   loadClientOrganizationsPageFromSupabase,
@@ -38,10 +32,10 @@ import {
 import { ServerPaginationBar } from "@/components/shared/ServerPaginationBar"
 import { isSupabaseUuid } from "@/lib/nidoRolesApi"
 import {
-  Users, Building2, ChevronDown, ChevronRight, X, Mail, MapPin, Calendar,
+  Users, Building2, ChevronDown, X,
   Archive, MoreVertical, CheckCircle, Clock, XCircle, Edit,
-  Plus, Download, Upload, FileDown, Zap, Copy, Check,
-  Star, RotateCcw, Eye,
+  Plus, Download, Upload, FileDown,
+  Star, RotateCcw,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -67,13 +61,6 @@ const tierColors: Record<string, string> = {
   "Medium Clients": "bg-gray-100 text-gray-600",
 }
 
-function formatBalance(val: any): string {
-  const num = parseFloat(val)
-  if (!val || isNaN(num) || num === 0) return "—"
-  const lakh = num / 100000
-  return lakh >= 100 ? `₹${(lakh / 100).toFixed(1)} Cr` : `₹${lakh.toFixed(1)} L`
-}
-
 function Badge({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${className}`}>
@@ -83,14 +70,11 @@ function Badge({ children, className }: { children: React.ReactNode; className?:
 }
 
 // ── Row Actions Menu ───────────────────────────────────────────────────────
-function RowActionsMenu({ client, onOverview, onEdit, onArchive, onSetStatus, onProvision, provisioned }: {
+function RowActionsMenu({ client, onEdit, onArchive, onSetStatus }: {
   client: StoredClient
-  onOverview: () => void
   onEdit: () => void
   onArchive: () => void
   onSetStatus: (s: ClientStatus) => void
-  onProvision: () => void
-  provisioned: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [statusOpen, setStatusOpen] = useState(false)
@@ -120,13 +104,6 @@ function RowActionsMenu({ client, onOverview, onEdit, onArchive, onSetStatus, on
       </button>
       {open && (
         <div className="absolute right-0 top-full mt-1 w-52 bg-white rounded-xl shadow-xl border border-gray-100 z-50 py-1">
-          <button
-            onClick={() => { onOverview(); setOpen(false) }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors text-left"
-          >
-            <Eye className="w-3.5 h-3.5 opacity-60" /> Quick Overview
-          </button>
-
           <button
             onClick={() => { onEdit(); setOpen(false) }}
             className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors text-left"
@@ -160,15 +137,6 @@ function RowActionsMenu({ client, onOverview, onEdit, onArchive, onSetStatus, on
             )}
           </div>
 
-          {/* Provision Portal */}
-          <button
-            onClick={() => { onProvision(); setOpen(false) }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-purple-700 hover:bg-purple-50 transition-colors text-left"
-          >
-            <Zap className="w-3.5 h-3.5 opacity-70" />
-            {provisioned ? "Re-provision Portal" : "Provision Portal"}
-          </button>
-
           <div className="border-t border-gray-100 my-0.5" />
           <button
             onClick={() => { onArchive(); setOpen(false) }}
@@ -178,95 +146,6 @@ function RowActionsMenu({ client, onOverview, onEdit, onArchive, onSetStatus, on
           </button>
         </div>
       )}
-    </div>
-  )
-}
-
-// ── Client Overview Popup ──────────────────────────────────────────────────
-function ClientOverviewPopup({
-  client,
-  onClose,
-  onViewFullProfile,
-}: {
-  client: StoredClient
-  onClose: () => void
-  onViewFullProfile?: () => void
-}) {
-  const balanceVal = client.openingBalance ?? client.opening_balance
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-2" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="bg-gradient-to-r from-blue-600 to-blue-700 px-4 py-3 flex items-start justify-between">
-          <div>
-            <p className="text-blue-200 text-xs font-medium mb-1">{getClientDisplayCode(client)}</p>
-            <h2 className="text-white text-xl font-semibold">{client.name}</h2>
-            <p className="text-blue-200 text-sm mt-0.5">{client.category || "—"} · {client.billingCity || "—"}</p>
-          </div>
-          <button onClick={onClose} className="text-white/70 hover:text-white p-1"><X className="w-5 h-5" /></button>
-        </div>
-
-        <div className="grid grid-cols-3 divide-x divide-gray-100 border-b border-gray-100">
-          {[
-            { label: "Tier", value: client.tier || "—", icon: <Star className="w-4 h-4 text-amber-400" /> },
-            { label: "Status", value: client.status || "—", icon: <CheckCircle className="w-4 h-4 text-emerald-500" /> },
-            { label: "Category", value: client.category ? client.category.split(" ")[0] : "—", icon: <Building2 className="w-4 h-4 text-blue-500" /> },
-          ].map(s => (
-            <div key={s.label} className="flex flex-col items-center py-3 gap-1">
-              {s.icon}
-              <p className="text-sm font-bold text-gray-800 capitalize">{s.value}</p>
-              <p className="text-xs text-gray-400">{s.label}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="p-4 grid grid-cols-2 gap-4">
-          <div className="flex flex-col gap-3">
-            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Contact</h3>
-            {[
-              { icon: <Users className="w-3.5 h-3.5 text-blue-400" />, v: client.rep },
-              { icon: <Mail className="w-3.5 h-3.5 text-blue-400" />, v: client.email },
-              { icon: <MapPin className="w-3.5 h-3.5 text-blue-400" />, v: [client.billingCity, client.billingState].filter(Boolean).join(", ") || client.billingAddress },
-            ].map((r, i) => r.v ? (
-              <div key={i} className="flex items-start gap-2">
-                <span className="mt-0.5 flex-shrink-0">{r.icon}</span>
-                <p className="text-sm text-gray-700 break-all">{r.v}</p>
-              </div>
-            ) : null)}
-          </div>
-          <div className="flex flex-col gap-3">
-            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Details</h3>
-            <div className="bg-blue-50 rounded-xl p-3">
-              <p className="text-xs text-gray-500 mb-0.5">Opening Balance</p>
-              <p className="text-base font-bold text-gray-800">{formatBalance(balanceVal)}</p>
-            </div>
-            {(client.contractStartDate || client.contractEndDate) && (
-              <div className="flex items-center gap-2 mt-1">
-                <Calendar className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />
-                <div>
-                  <p className="text-xs text-gray-400">Contract</p>
-                  <p className="text-sm font-medium text-gray-700">
-                    {client.contractStartDate || "—"} → {client.contractEndDate || "—"}
-                  </p>
-                </div>
-              </div>
-            )}
-            <Badge className={statusColors[(client.status || "").toLowerCase()] || "bg-gray-100 text-gray-500"}>
-              {client.status || "unknown"}
-            </Badge>
-          </div>
-        </div>
-        {onViewFullProfile && (
-          <div className="px-4 py-3 border-t border-gray-100">
-            <button
-              type="button"
-              onClick={onViewFullProfile}
-              className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
-            >
-              View Full Profile <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-      </div>
     </div>
   )
 }
@@ -344,137 +223,6 @@ function ArchivedModal({ clients, onClose, onClientClick, onRestore }: {
   )
 }
 
-type ProvisionFlow = ProvisionResult & {
-  clientId: string
-  clientName: string
-  isReprovision: boolean
-}
-
-// ── Provision Credentials Dialog ───────────────────────────────────────────
-function ProvisionDialog({
-  result,
-  onClose,
-  onDone,
-}: {
-  result: ProvisionFlow
-  onClose: () => void
-  onDone: () => void
-}) {
-  const [copiedField, setCopiedField] = useState<"email" | "password" | null>(null)
-  const copy = (text: string, field: "email" | "password") => {
-    navigator.clipboard.writeText(text).catch(() => { })
-    setCopiedField(field)
-    setTimeout(() => setCopiedField(null), 2000)
-  }
-  return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md p-6">
-        <div className="flex justify-between items-start mb-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-purple-100 rounded-xl flex items-center justify-center">
-              <Zap size={20} className="text-purple-600" />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold">
-                {result.isReprovision ? "Portal Credentials Re-generated" : "Portal Credentials Generated"}
-              </h2>
-              <p className="text-xs text-gray-500">{result.clientName}</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
-        </div>
-        <div className="bg-green-50 border border-green-200 rounded-xl p-3 mb-5">
-          <p className="text-sm text-purple-800 font-medium">Credentials are ready for review.</p>
-          <p className="text-xs text-purple-700 mt-1">Portal access will remain inactive until you confirm access in the next step.</p>
-        </div>
-        <div className="space-y-3 mb-6">
-          {([["Login Email", result.email, "email"], ["Temporary Password", result.password, "password"]] as const).map(([label, val, field]) => (
-            <div key={field} className="border border-gray-200 rounded-xl p-4">
-              <p className="text-xs text-gray-500 mb-1">{label}</p>
-              <div className="flex items-center justify-between gap-3">
-                <code className="text-sm font-mono text-gray-900 break-all">{val}</code>
-                <button onClick={() => copy(val, field)} className="shrink-0 p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors">
-                  {copiedField === field ? <Check size={15} className="text-green-600" /> : <Copy size={15} />}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-5">
-          <p className="text-xs text-amber-800"><strong>Important:</strong> Save these credentials now — the password cannot be recovered later.</p>
-        </div>
-        <Button className="w-full" onClick={onDone}>Done</Button>
-      </div>
-    </div>
-  )
-}
-
-function ConfirmPortalAccessDialog({
-  result,
-  onCancel,
-  onConfirm,
-}: {
-  result: ProvisionFlow
-  onCancel: () => void
-  onConfirm: (reason: string) => void
-}) {
-  const [reason, setReason] = useState("")
-  const requiresReason = result.isReprovision
-
-  return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md p-6">
-        <div className="flex justify-between items-start mb-5">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900">
-              {requiresReason ? "Confirm Portal Re-provisioning" : "Confirm Client Portal Access"}
-            </h2>
-            <p className="text-xs text-gray-500 mt-1">{result.clientName}</p>
-          </div>
-          <button onClick={onCancel} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
-        </div>
-
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4">
-          <p className="text-sm text-amber-900 font-medium">
-            {requiresReason
-              ? "The existing portal credentials will be replaced only after confirmation."
-              : "This will give the client admin access to the client portal."}
-          </p>
-          <p className="text-xs text-amber-800 mt-1">
-            Username: <span className="font-mono">{result.email}</span>
-          </p>
-        </div>
-
-        {requiresReason && (
-          <div className="mb-5">
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">
-              Reason for re-provisioning <span className="text-red-500">*</span>
-            </label>
-            <textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              rows={3}
-              placeholder="Enter why the portal credentials are being re-provisioned"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-400"
-            />
-          </div>
-        )}
-
-        <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={onCancel}>Cancel</Button>
-          <Button
-            className="flex-1"
-            disabled={requiresReason && !reason.trim()}
-            onClick={() => onConfirm(reason)}
-          >
-            Confirm &amp; Give Access
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 // ── Main Page ──────────────────────────────────────────────────────────────
 export default function ClientsPageUI() {
   const navigate = useNavigate()
@@ -485,14 +233,10 @@ export default function ClientsPageUI() {
   const [archivedClients, setArchivedClientsState] = useState<ArchivedClient[]>(() => getArchivedClients())
   const [isLoadingClients, setIsLoadingClients] = useState(false)
   const [loadClientsError, setLoadClientsError] = useState<string | null>(null)
-  const [overviewClient, setOverviewClient] = useState<StoredClient | null>(null)
-  const [archivedOverview, setArchivedOverview] = useState<ArchivedClient | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [showBulkImport, setShowBulkImport] = useState(false)
   const [isBulkImporting, setIsBulkImporting] = useState(false)
   const [bulkImportSummary, setBulkImportSummary] = useState<ClientBulkImportResult | null>(null)
-  const [provisionResult, setProvisionResult] = useState<ProvisionFlow | null>(null)
-  const [provisionConfirmation, setProvisionConfirmation] = useState<ProvisionFlow | null>(null)
 
   // Tile filter
   const [activeFilter, setActiveFilter] = useState("All")
@@ -629,21 +373,6 @@ export default function ClientsPageUI() {
     } catch (err) {
       toast.error("Status update failed", { description: err instanceof Error ? err.message : "Unable to update status." })
     }
-  }
-
-  const handleProvision = (c: StoredClient) => {
-    setProvisionResult({
-      ...generatePortalCredentials(c.id, c.name),
-      clientId: c.id,
-      clientName: c.name,
-      isReprovision: isClientProvisioned(c.id),
-    })
-  }
-
-  const confirmProvision = (flow: ProvisionFlow, reason: string) => {
-    activateClientPortal(flow.clientId, flow.clientName, flow, reason)
-    setProvisionConfirmation(null)
-    toast.success(`Portal access activated for ${flow.clientName}`)
   }
 
   const handleExport = () => {
@@ -983,12 +712,9 @@ export default function ClientsPageUI() {
                     <td className="px-3 py-3 text-center">
                       <RowActionsMenu
                         client={c}
-                        onOverview={() => setOverviewClient(c)}
                         onEdit={() => navigate(`/clients/${c.id}/edit`)}
                         onArchive={() => archiveClient(c)}
                         onSetStatus={s => setClientStatus(c.id, s)}
-                        onProvision={() => handleProvision(c)}
-                        provisioned={isClientProvisioned(c.id)}
                       />
                     </td>
                   </tr>
@@ -1013,48 +739,13 @@ export default function ClientsPageUI() {
         </Card>
       </div>
 
-      {/* Client Overview Popup */}
-      {overviewClient && (
-        <ClientOverviewPopup
-          client={overviewClient}
-          onClose={() => setOverviewClient(null)}
-          onViewFullProfile={() => {
-            const targetId = overviewClient.id
-            setOverviewClient(null)
-            navigate(`/clients/${targetId}`)
-          }}
-        />
-      )}
-
       {/* Archived Modal */}
       {showArchived && (
         <ArchivedModal
           clients={archivedClients}
           onClose={() => setShowArchived(false)}
-          onClientClick={c => { setArchivedOverview(c); setShowArchived(false) }}
+          onClientClick={c => { setShowArchived(false); navigate(`/clients/${c.id}`) }}
           onRestore={handleRestoreArchived}
-        />
-      )}
-
-      {/* Archived client overview */}
-      {archivedOverview && <ClientOverviewPopup client={archivedOverview} onClose={() => setArchivedOverview(null)} />}
-
-      {/* Provision Dialog */}
-      {provisionResult && (
-        <ProvisionDialog
-          result={provisionResult}
-          onClose={() => setProvisionResult(null)}
-          onDone={() => {
-            setProvisionConfirmation(provisionResult)
-            setProvisionResult(null)
-          }}
-        />
-      )}
-      {provisionConfirmation && (
-        <ConfirmPortalAccessDialog
-          result={provisionConfirmation}
-          onCancel={() => setProvisionConfirmation(null)}
-          onConfirm={(reason) => confirmProvision(provisionConfirmation, reason)}
         />
       )}
 
