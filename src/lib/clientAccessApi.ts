@@ -162,6 +162,7 @@ export async function provisionClientUserInSupabase(payload: {
   client_employee_code?: string;
   reporting_manager?: string;
   gender?: string;
+  joining_date?: string;
   client_role_id?: string | null;
   user_type?: 'client_admin' | 'client_user';
 }): Promise<void> {
@@ -185,6 +186,7 @@ export async function provisionClientUserInSupabase(payload: {
   const extraMeta: Record<string, string> = {};
   if (payload.reporting_manager) extraMeta.reportingManager = payload.reporting_manager;
   if (payload.gender) extraMeta.gender = payload.gender;
+  if (payload.joining_date) extraMeta.joiningDate = payload.joining_date;
   if (payload.client_employee_code) extraMeta.employeeId = payload.client_employee_code;
   if (payload.designation) extraMeta.jobTitle = payload.designation;
 
@@ -281,6 +283,7 @@ export async function updateClientUserInSupabase(
     client_employee_code?: string;
     reporting_manager?: string;
     gender?: string;
+    joining_date?: string;
     status: 'Active' | 'Inactive' | 'Suspended';
     client_role_id?: string | null;
   },
@@ -304,6 +307,7 @@ export async function updateClientUserInSupabase(
   const extraMeta: Record<string, string> = {};
   if (values.reporting_manager !== undefined) extraMeta.reportingManager = values.reporting_manager;
   if (values.gender !== undefined) extraMeta.gender = values.gender;
+  if (values.joining_date !== undefined) extraMeta.joiningDate = values.joining_date;
   if (values.client_employee_code !== undefined) extraMeta.employeeId = values.client_employee_code;
   if (values.designation !== undefined) extraMeta.jobTitle = values.designation;
 

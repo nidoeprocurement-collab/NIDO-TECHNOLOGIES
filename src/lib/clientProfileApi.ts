@@ -11,6 +11,7 @@ export interface ClientProfileRecord {
   client_employee_code: string | null;
   reporting_manager?: string | null;
   gender?: string | null;
+  joining_date?: string | null;
   status: string;
   user_type: string;
   last_login_at: string | null;
@@ -55,6 +56,10 @@ export async function fetchMyClientProfile(): Promise<ClientProfileRecord> {
       gender:
         typeof meta.gender === 'string' && meta.gender.trim()
           ? meta.gender.trim()
+          : null,
+      joining_date:
+        typeof meta.joiningDate === 'string' && meta.joiningDate.trim()
+          ? meta.joiningDate.trim()
           : null,
     };
   } catch {

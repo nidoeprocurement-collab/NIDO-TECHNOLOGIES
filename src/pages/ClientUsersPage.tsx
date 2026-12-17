@@ -3399,6 +3399,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
           employeeId?: string;
           reportingManager?: string;
           gender?: string;
+          joiningDate?: string;
         };
         await provisionClientUserInSupabase({
           client_id: clientId,
@@ -3410,6 +3411,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
           client_employee_code: details.employeeId || undefined,
           reporting_manager: details.reportingManager || undefined,
           gender: details.gender || undefined,
+          joining_date: details.joiningDate || undefined,
           client_role_id: matchedRoleId ?? null,
           user_type: user.role === "Client Admin" ? "client_admin" : "client_user",
         });
@@ -3536,6 +3538,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
           employeeId?: string;
           reportingManager?: string;
           gender?: string;
+          joiningDate?: string;
         };
         await updateClientUserInSupabase(clientId, updated.id, {
           name: updated.name,
@@ -3545,6 +3548,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
           client_employee_code: editDetails.employeeId ?? undefined,
           reporting_manager: editDetails.reportingManager ?? undefined,
           gender: editDetails.gender ?? undefined,
+          joining_date: editDetails.joiningDate ?? undefined,
           status: updated.status === "Active" ? "Active" : "Inactive",
           client_role_id: matchedRoleId ?? null,
         });

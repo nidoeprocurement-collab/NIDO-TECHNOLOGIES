@@ -113,6 +113,7 @@ export default function UserProfilePage() {
             { label: 'Gender', value: profile?.gender || '—' },
             { label: 'Role', value: profile?.role_name || user?.role || '—' },
             { label: 'Status', value: formatStatus(profile?.status) },
+            { label: 'Joining Date', value: profile?.joining_date || '—' },
           ].map(({ label, value }) => (
             <div key={label}>
               <p className="text-gray-500 dark:text-gray-400 text-xs uppercase tracking-wider mb-1">
