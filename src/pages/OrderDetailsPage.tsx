@@ -27,7 +27,9 @@ import {
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { sendOrderShippedEmail } from "@/lib/orderConfirmationEmail";
-import { getVendorById } from "@/lib/vendorDataStore";
+import { getVendorById, replaceVendorsFromSupabase } from "@/lib/vendorDataStore";
+import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
+import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import {
   canCancelOrderByPurchaseOrders,
   isWithinClientCancellationWindow,
@@ -269,12 +271,32 @@ function VendorSelectionModal({ sub, clientId = "", selectedVendorId, excludedVe
     [sub.configuration],
   );
 
+  const [vendorHydrationTick, setVendorHydrationTick] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      loadVendorsFromSupabase().then((rows) => {
+        if (Array.isArray(rows)) replaceVendorsFromSupabase(rows);
+      }),
+      loadVendorProductsFromSupabase(),
+    ])
+      .then(() => {
+        if (active) setVendorHydrationTick((t) => t + 1);
+      })
+      .catch(() => {
+        // Keep cached vendor list if offline/unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const comparisons: VendorComparisonRow[] = useMemo(() => {
     if (!sub.productCode) return [];
     return computeVendorComparisons(sub.productCode, sub.category, true)
       .filter(vendor => !excludedVendorIds.includes(vendor.vendorId))
       .slice(0, 4);
-  }, [sub.productCode, sub.category, excludedVendorIds]);
+  }, [sub.productCode, sub.category, excludedVendorIds, vendorHydrationTick]);
 
   const getVendorConfigAdjustment = (c: VendorComparisonRow): number => {
     if (!isDigital || clientConfigEntries.length === 0) return 0;
