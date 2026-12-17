@@ -18,6 +18,8 @@ import { getVendors } from "@/lib/vendorDataStore";
 import type { MyOrder } from "@/contexts/MyOrdersContext";
 import OrderExportDialog, { type OrderExportOption } from "@/components/shared/OrderExportDialog";
 import { filterOrdersForExport, type OrderExportFilters } from "@/lib/orderExportFilters";
+import { useAuth } from "@/contexts/AuthContext";
+import { usePermissions } from "@/contexts/PermissionsContext";
 
 type OrderStatus = string;
 
@@ -204,6 +206,16 @@ function BulkNotesModal({ selectedCount, onApply, onClose }: {
 export default function VendorOrderList(scope: VendorScope = {}) {
   const navigate = useNavigate();
   const orderStatusConfig = useOrderStatusConfig();
+  const { authContext } = useAuth();
+  const { hasPermission, getModulePermissions, isSuperAdmin } = usePermissions();
+  const hasExplicitVendorOrdersPerm =
+    Object.keys(getModulePermissions("platform_vendors_orders")).length > 0;
+  const canViewVendorOrders =
+    !authContext ||
+    isSuperAdmin ||
+    (hasExplicitVendorOrdersPerm
+      ? hasPermission("platform_vendors_orders", "view")
+      : hasPermission("purchase_orders", "view") || hasPermission("vendors", "view"));
 
   const mapPOsToOrders = (pos: StoredPO[]) => {
     const ordersById = new Map(getSavedMasterOrders().map(order => [order.id, order]));
@@ -591,6 +603,26 @@ export default function VendorOrderList(scope: VendorScope = {}) {
       return next.size === current.size ? current : next;
     });
   }, [listedOrders.map(order => order.id).join("|")]);
+
+  if (!canViewVendorOrders && !hasVendorScope(scope)) {
+    return (
+      <div style={{ fontFamily: "'Inter','Segoe UI',sans-serif", background: "#ffffff", minHeight: "100vh", color: "#111827", padding: "48px 24px" }}>
+        <div style={{ maxWidth: 680, margin: "0 auto", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 10, padding: "36px 24px", textAlign: "center" }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#991b1b", marginBottom: 8 }}>Access Restricted</div>
+          <div style={{ fontSize: 13.5, color: "#6b7280", marginBottom: 18 }}>
+            You do not have permission to view Vendor Orders / Purchase Orders.
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            style={{ padding: "8px 16px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}
+          >
+            Go Back
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={s.page}>

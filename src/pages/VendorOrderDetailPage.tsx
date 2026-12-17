@@ -1634,14 +1634,19 @@ export default function VendorOrderDetailPage() {
   const { hasPermission, getModulePermissions, isSuperAdmin } = usePermissions();
   const hasExplicitVendorOrdersPerm =
     Object.keys(getModulePermissions("platform_vendors_orders")).length > 0;
+  const canViewVendorOrders =
+    !authContext ||
+    isSuperAdmin ||
+    (hasExplicitVendorOrdersPerm
+      ? hasPermission("platform_vendors_orders", "view")
+      : hasPermission("purchase_orders", "view") || hasPermission("vendors", "view"));
   const canEditVendorOrders =
     !authContext ||
     isSuperAdmin ||
     (hasExplicitVendorOrdersPerm
       ? hasPermission("platform_vendors_orders", "edit")
       : hasPermission("purchase_orders", "edit") ||
-      hasPermission("vendors", "edit") ||
-      hasPermission("orders", "edit"));
+      hasPermission("vendors", "edit"));
   const canPerformRtv =
     canEditVendorOrders &&
     (!authContext ||
@@ -1649,7 +1654,6 @@ export default function VendorOrderDetailPage() {
         authContext.role?.is_system_owner ||
         authContext.effective_admin_scope ||
         authContext.permissions?.purchase_orders?.edit ||
-        authContext.permissions?.orders?.edit ||
         authContext.permissions?.platform_vendors_orders?.edit,
       ));
 
@@ -2705,6 +2709,33 @@ export default function VendorOrderDetailPage() {
       );
     }
   };
+
+  if (!canViewVendorOrders) {
+    return (
+      <div style={{ fontFamily: "'Inter','Segoe UI',sans-serif", background: "#ffffff", minHeight: "100vh", color: "#111827" }}>
+        <div style={{ maxWidth: 1360, margin: "0 auto", padding: "48px 24px" }}>
+          <button onClick={() => navigate(-1)} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "none", border: "none", color: "#4b5563", cursor: "pointer", fontSize: 13.5, fontWeight: 500, padding: 0, marginBottom: 18, fontFamily: "inherit" }}>
+            ← Back
+          </button>
+          <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 10, padding: "40px 24px", textAlign: "center" }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "#991b1b", marginBottom: 8 }}>
+              Access Restricted
+            </div>
+            <div style={{ fontSize: 13.5, color: "#6b7280", marginBottom: 18 }}>
+              You do not have permission to view Purchase Order / Vendor Order details.
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              style={{ padding: "8px 16px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}
+            >
+              Go Back
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!realPO && poLoadState === "loading") {
     return (

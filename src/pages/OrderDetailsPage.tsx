@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Building2, Mail, Phone, Truck, UserRound } from "lucide-react";
 import { useMyOrders, isOrderAssignmentCompleted } from "@/contexts/MyOrdersContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { getClientForPortal, getClients } from "@/lib/clientStore";
 import { getPortalUsersByClient } from "@/lib/portalUserStore";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
@@ -1992,7 +1993,16 @@ function DocumentsNotesTab({
   onDocumentActivity?: (text: string) => void;
   licenseUploadRequest?: { id: number; itemName: string } | null;
 }) {
-  const { user, isClientPortalUser } = useAuth();
+  const { user, isClientPortalUser, authContext } = useAuth();
+  const { hasPermission: hasModulePermission, getModulePermissions, isSuperAdmin } = usePermissions();
+  const hasExplicitVendorOrdersPerm =
+    Object.keys(getModulePermissions("platform_vendors_orders")).length > 0;
+  const canViewVendorOrders =
+    !authContext ||
+    isSuperAdmin ||
+    (hasExplicitVendorOrdersPerm
+      ? hasModulePermission("platform_vendors_orders", "view")
+      : hasModulePermission("purchase_orders", "view") || hasModulePermission("vendors", "view"));
   const { orders } = useMyOrders();
   const notesKey = `nido_notes_${orderId}`;
   const docsKey = `nido_docs_${orderId}`;
@@ -3988,7 +3998,16 @@ export default function MyOrderPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { orders, updateOrderStatus, setOrders } = useMyOrders();
-  const { user, isClientPortalUser } = useAuth();
+  const { user, isClientPortalUser, authContext } = useAuth();
+  const { hasPermission: hasModulePermission, getModulePermissions, isSuperAdmin } = usePermissions();
+  const hasExplicitVendorOrdersPerm =
+    Object.keys(getModulePermissions("platform_vendors_orders")).length > 0;
+  const canViewVendorOrders =
+    !authContext ||
+    isSuperAdmin ||
+    (hasExplicitVendorOrdersPerm
+      ? hasModulePermission("platform_vendors_orders", "view")
+      : hasModulePermission("purchase_orders", "view") || hasModulePermission("vendors", "view"));
   const orderId = id || "";
 
   // Find the real order from context
@@ -7012,9 +7031,13 @@ export default function MyOrderPage() {
                               <div>
                                 {previousVendorName && <div style={{ fontSize: 12, fontWeight: 600, color: "#6b7280", overflowWrap: "break-word" }}>{previousVendorName}</div>}
                                 {displayPO?.poNumber ? (
-                                  <button onClick={() => navigate(`/vendor-orders/${displayPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
-                                    PO {displayPO.poNumber} ↗
-                                  </button>
+                                  canViewVendorOrders ? (
+                                    <button onClick={() => navigate(`/vendor-orders/${displayPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
+                                      PO {displayPO.poNumber} ↗
+                                    </button>
+                                  ) : (
+                                    <span style={{ color: "#b91c1c", fontSize: 11 }}>PO {displayPO.poNumber}</span>
+                                  )
                                 ) : <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>}
                                 {cancelledPO && <div style={{ fontSize: 10, color: "#991b1b", marginTop: 3 }}>{String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "PO Cancelled" : "PO Item Cancelled"}</div>}
                                 <div style={{ marginTop: 6, fontSize: 10.5, color: "#991b1b" }}>This item is inactive and cannot be changed.</div>
@@ -7022,9 +7045,15 @@ export default function MyOrderPage() {
                             ) : cancelledPONeedsResolution ? (
                               <div>
                                 {previousVendorName && <div style={{ fontSize: 12, fontWeight: 600, color: "#6b7280", overflowWrap: "break-word" }}>{previousVendorName}</div>}
-                                <button onClick={() => navigate(`/vendor-orders/${cancelledPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
-                                  PO {cancelledPO.poNumber} · {String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "Cancelled" : "Item Cancelled"} ↗
-                                </button>
+                                {canViewVendorOrders ? (
+                                  <button onClick={() => navigate(`/vendor-orders/${cancelledPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
+                                    PO {cancelledPO.poNumber} · {String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "Cancelled" : "Item Cancelled"} ↗
+                                  </button>
+                                ) : (
+                                  <span style={{ color: "#b91c1c", fontSize: 11 }}>
+                                    PO {cancelledPO.poNumber} · {String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "Cancelled" : "Item Cancelled"}
+                                  </span>
+                                )}
                                 <div style={{ marginTop: 6, fontSize: 10.5, color: "#6b7280" }}>Select a different vendor or cancel this item from Order Details.</div>
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
                                   {!isProcessingLockedForCurrentUser && (
@@ -7040,9 +7069,13 @@ export default function MyOrderPage() {
                                 {subPOs.map((po: any) => (
                                   <div key={po.poNumber} style={{ marginBottom: 5, minWidth: 0 }}>
                                     <div style={{ fontSize: 12, fontWeight: 600, color: "#111827", overflowWrap: "break-word" }}>{po.vendorName || "Vendor"}</div>
-                                    <button onClick={() => navigate(`/vendor-orders/${po.poNumber}`)} style={{ color: "#2563eb", background: "none", border: "none", cursor: "pointer", fontSize: 10.5, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
-                                      PO {po.poNumber} ↗
-                                    </button>
+                                    {canViewVendorOrders ? (
+                                      <button onClick={() => navigate(`/vendor-orders/${po.poNumber}`)} style={{ color: "#2563eb", background: "none", border: "none", cursor: "pointer", fontSize: 10.5, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
+                                        PO {po.poNumber} ↗
+                                      </button>
+                                    ) : (
+                                      <span style={{ color: "#374151", fontSize: 10.5 }}>PO {po.poNumber}</span>
+                                    )}
                                     <div style={{ fontSize: 10, color: "#9ca3af" }}>{isConfirmedPO(po) ? "PO Issued" : "PO Pending"}</div>
                                   </div>
                                 ))}
@@ -7062,18 +7095,28 @@ export default function MyOrderPage() {
                           ) : itemCancelled ? (
                             <div>
                               {displayPO?.poNumber ? (
-                                <button onClick={() => navigate(`/vendor-orders/${displayPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11.5, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
-                                  {displayPO.poNumber} ↗
-                                </button>
+                                canViewVendorOrders ? (
+                                  <button onClick={() => navigate(`/vendor-orders/${displayPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11.5, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
+                                    {displayPO.poNumber} ↗
+                                  </button>
+                                ) : (
+                                  <span style={{ color: "#b91c1c", fontSize: 11.5 }}>{displayPO.poNumber}</span>
+                                )
                               ) : <span style={{ fontSize: 12, color: "#9ca3af" }}>—</span>}
                               {cancelledPO && <div style={{ fontSize: 10, color: "#991b1b", marginTop: 3 }}>{String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "PO Cancelled" : "PO Item Cancelled"}</div>}
                               <div style={{ marginTop: 6, fontSize: 10.5, color: "#991b1b" }}>This item is inactive and cannot be changed.</div>
                             </div>
                           ) : cancelledPONeedsResolution ? (
                             <div>
-                              <button onClick={() => navigate(`/vendor-orders/${cancelledPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11.5, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
-                                {cancelledPO.poNumber} · {String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "Cancelled" : "Item Cancelled"} ↗
-                              </button>
+                              {canViewVendorOrders ? (
+                                <button onClick={() => navigate(`/vendor-orders/${cancelledPO.poNumber}`)} style={{ color: "#b91c1c", background: "none", border: "none", cursor: "pointer", fontSize: 11.5, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
+                                  {cancelledPO.poNumber} · {String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "Cancelled" : "Item Cancelled"} ↗
+                                </button>
+                              ) : (
+                                <span style={{ color: "#b91c1c", fontSize: 11.5 }}>
+                                  {cancelledPO.poNumber} · {String(cancelledPO.status || "").toLowerCase() === "cancelled" ? "Cancelled" : "Item Cancelled"}
+                                </span>
+                              )}
                               <div style={{ marginTop: 6, fontSize: 10.5, color: "#6b7280" }}>Select a different vendor or cancel this item from Order Details.</div>
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
                                 {!isProcessingLockedForCurrentUser && (
@@ -7087,9 +7130,13 @@ export default function MyOrderPage() {
                           ) : hasPO ? (
                             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                               {subPOs.map((po: any) => (
-                                <button key={po.poNumber} onClick={() => navigate(`/vendor-orders/${po.poNumber}`)} style={{ color: "#2563eb", background: "none", border: "none", cursor: "pointer", fontSize: 12, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
-                                  {po.poNumber} ↗
-                                </button>
+                                canViewVendorOrders ? (
+                                  <button key={po.poNumber} onClick={() => navigate(`/vendor-orders/${po.poNumber}`)} style={{ color: "#2563eb", background: "none", border: "none", cursor: "pointer", fontSize: 12, padding: 0, fontFamily: "inherit", textAlign: "left", overflowWrap: "break-word" }}>
+                                    {po.poNumber} ↗
+                                  </button>
+                                ) : (
+                                  <span key={po.poNumber} style={{ color: "#374151", fontSize: 12 }}>{po.poNumber}</span>
+                                )
                               ))}
                             </div>
                           ) : <span style={{ fontSize: 12, color: "#d1d5db" }}>—</span>}
