@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS, resolveTrackingLink } from "@/lib/utils";
 import { useParams, useNavigate } from "react-router-dom";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
+import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, deletePONote, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
 import {
@@ -906,14 +907,28 @@ function StatusDropdown({ status, onChange, disabled, allowCancel = true, digita
   );
 }
 
-// ── Edit Assignment Modal ─────────────────────────────────────────────────────
-function EditAssignmentModal({ data, onSave, onClose }: { data: any; onSave: (d: any) => void; onClose: () => void }) {
+// ── Assign / Reassign Purchase Order Modal ───────────────────────────────────
+function ReassignPOModal({ data, onSave, onClose }: { data: any; onSave: (d: any) => void; onClose: () => void }) {
   const [nidoUsers, setNidoUsers] = useState<NidoUser[]>(() => getUsers());
   useEffect(() => {
+    let mounted = true;
     const syncUsers = () => setNidoUsers(getUsers());
     window.addEventListener(NIDO_USERS_EVENT, syncUsers);
     window.addEventListener("storage", syncUsers);
+    void (async () => {
+      try {
+        const hasSession = await hasAuthenticatedSupabaseSession();
+        if (!hasSession) return;
+        const remoteUsers = await loadNidoUsersFromSupabase();
+        if (mounted) {
+          setNidoUsers(remoteUsers);
+        }
+      } catch {
+        // Fallback to local users store when offline
+      }
+    })();
     return () => {
+      mounted = false;
       window.removeEventListener(NIDO_USERS_EVENT, syncUsers);
       window.removeEventListener("storage", syncUsers);
     };
@@ -921,6 +936,7 @@ function EditAssignmentModal({ data, onSave, onClose }: { data: any; onSave: (d:
 
   const isPlaceholderAssignee = (val?: string) =>
     !val || val === "Unassigned" || val === "Assignment pending" || val === "—";
+  const wasAssigned = !isPlaceholderAssignee(data?.assignedTo);
 
   const [form, setForm] = useState(() => {
     const initialAssignedTo = isPlaceholderAssignee(data?.assignedTo) ? "" : String(data.assignedTo);
@@ -937,6 +953,7 @@ function EditAssignmentModal({ data, onSave, onClose }: { data: any; onSave: (d:
 
   const userOptions = useMemo(() => {
     const list = nidoUsers
+      .filter(u => u.status === "Active")
       .map(u => {
         const name = (u.name || u.email || u.employeeId || "").trim();
         const role = (u.role || "").trim();
@@ -1011,7 +1028,7 @@ function EditAssignmentModal({ data, onSave, onClose }: { data: any; onSave: (d:
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.35)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center" }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()} style={{ background: "#fff", borderRadius: 12, width: 440, boxShadow: "0 8px 40px rgba(0,0,0,0.18)", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "18px 22px", borderBottom: "1px solid #f3f4f6" }}>
-          <span style={{ fontSize: 15, fontWeight: 700 }}>Edit Assignment</span>
+          <span style={{ fontSize: 15, fontWeight: 700 }}>{wasAssigned ? "Reassign Purchase Order" : "Assign Purchase Order"}</span>
           <button onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: "#9ca3af" }}>×</button>
         </div>
         <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 14 }}>
@@ -1053,7 +1070,7 @@ function EditAssignmentModal({ data, onSave, onClose }: { data: any; onSave: (d:
         </div>
         <div style={{ display: "flex", gap: 10, padding: "12px 22px 20px" }}>
           <button onClick={onClose} style={{ flex: 1, padding: "9px 0", border: "1px solid #d1d5db", borderRadius: 7, background: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>Cancel</button>
-          <button onClick={handleSave} data-confirmation-skip="" style={{ flex: 1, padding: "9px 0", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>Save</button>
+          <button onClick={handleSave} data-confirmation-skip="" style={{ flex: 1, padding: "9px 0", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 13, fontFamily: "inherit" }}>{wasAssigned ? "Save Reassignment" : "Assign PO"}</button>
         </div>
       </div>
     </div>
@@ -1630,7 +1647,7 @@ export default function VendorOrderDetailPage() {
   const [pendingRtvTarget, setPendingRtvTarget] = useState<{ subOrderId: string; itemName: string; options: EligibleRtvOption[] } | null>(null);
   const [isSubmittingRtv, setIsSubmittingRtv] = useState(false);
 
-  const { authContext } = useAuth();
+  const { authContext, user } = useAuth();
   const { hasPermission, getModulePermissions, isSuperAdmin } = usePermissions();
   const hasExplicitVendorOrdersPerm =
     Object.keys(getModulePermissions("platform_vendors_orders")).length > 0;
@@ -1640,13 +1657,45 @@ export default function VendorOrderDetailPage() {
     (hasExplicitVendorOrdersPerm
       ? hasPermission("platform_vendors_orders", "view")
       : hasPermission("purchase_orders", "view") || hasPermission("vendors", "view"));
-  const canEditVendorOrders =
+  const canEditVendorOrdersRaw =
     !authContext ||
     isSuperAdmin ||
     (hasExplicitVendorOrdersPerm
       ? hasPermission("platform_vendors_orders", "edit")
       : hasPermission("purchase_orders", "edit") ||
       hasPermission("vendors", "edit"));
+  const normalizedCurrentRole = String(user?.role || "").trim().toLowerCase();
+  const canEditPOAssignment = Boolean(
+    normalizedCurrentRole === "platform admin" ||
+      normalizedCurrentRole === "system owner" ||
+      normalizedCurrentRole === "super admin" ||
+      user?.userType === "system_owner",
+  );
+  const currentAssignedName = String(assignment.assignedTo || "").trim();
+  const isPoAssignedNamePresent = Boolean(
+    currentAssignedName &&
+      currentAssignedName !== "Unassigned" &&
+      currentAssignedName !== "Assignment pending" &&
+      currentAssignedName !== "—",
+  );
+  const currentUserNameLower = String(user?.name || "").trim().toLowerCase();
+  const currentUserEmailLower = String(user?.email || "").trim().toLowerCase();
+  const currentAssignedLower = currentAssignedName.toLowerCase();
+  const isPoAssignedToCurrentUser = Boolean(
+    isPoAssignedNamePresent &&
+      ((currentUserNameLower && currentAssignedLower === currentUserNameLower) ||
+        (currentUserEmailLower && currentAssignedLower === currentUserEmailLower)),
+  );
+  const isPoProcessingLockedForCurrentUser = Boolean(
+    !isCancelled &&
+      !isDraft &&
+      !isAssignmentPending &&
+      !isPoAssignedToCurrentUser,
+  );
+  const poProcessingLockMessage = isPoAssignedNamePresent
+    ? `Only ${currentAssignedName} (the assigned user) can operate or process this purchase order.`
+    : "Assign this purchase order to a user before processing it.";
+  const canEditVendorOrders = canEditVendorOrdersRaw && !isPoProcessingLockedForCurrentUser;
   const canPerformRtv =
     canEditVendorOrders &&
     (!authContext ||
@@ -2962,6 +3011,29 @@ export default function VendorOrderDetailPage() {
           </div>
         )}
 
+        {isPoProcessingLockedForCurrentUser && (
+          <div
+            role="status"
+            style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 9, padding: "12px 18px", marginTop: 14, marginBottom: 4, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", color: "#334155", fontSize: 13 }}
+          >
+            <div>
+              <b>Read-Only Access:</b> {poProcessingLockMessage}
+              {canEditPOAssignment && isPoAssignedNamePresent && (
+                <span> If {currentAssignedName} is unavailable, you can reassign this purchase order to an available user.</span>
+              )}
+            </div>
+            {canEditPOAssignment && (
+              <button
+                type="button"
+                onClick={() => setShowEditAssignment(true)}
+                style={{ padding: "7px 14px", border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", cursor: "pointer", fontWeight: 600, fontSize: 12.5, fontFamily: "inherit", whiteSpace: "nowrap" }}
+              >
+                {isPoAssignedNamePresent ? "Reassign PO" : "Assign PO"}
+              </button>
+            )}
+          </div>
+        )}
+
         <div
           aria-disabled={isAssignmentPending || undefined}
           style={isAssignmentPending ? { opacity: 0.55, pointerEvents: "none", userSelect: "none" } : undefined}
@@ -3103,8 +3175,10 @@ export default function VendorOrderDetailPage() {
                     <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
                   )}
                 </div>
-                {!isCancelled && !isDraft && canEditVendorOrders && (
-                  <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>Edit</button>
+                {!isCancelled && !isDraft && canEditPOAssignment && (
+                  <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>
+                    ✎ {isPoAssignedNamePresent ? "Reassign" : "Assign"}
+                  </button>
                 )}
               </div>
               <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 6 }}>Assigned To</div>
@@ -3822,10 +3896,15 @@ export default function VendorOrderDetailPage() {
           </div>
         </div>
       )}
-      {showEditAssignment && (
-        <EditAssignmentModal
+      {showEditAssignment && canEditPOAssignment && (
+        <ReassignPOModal
           data={assignment}
           onSave={d => {
+            if (!canEditPOAssignment) {
+              toast.error("Only Platform Admin or System Owner can assign or reassign purchase orders.");
+              return;
+            }
+            const prevAssigned = assignment.assignedTo;
             setAssignment(d);
             const existingPO = getPOByNumber(poKey);
             void updatePOAndPersist(poKey, {
@@ -3834,10 +3913,13 @@ export default function VendorOrderDetailPage() {
                 assignment: d,
               },
             }).catch(() => undefined);
-            if (d.assignedTo !== assignment.assignedTo || d.team !== assignment.team || d.notes !== assignment.notes) {
+            if (d.assignedTo !== prevAssigned || d.role !== assignment.role || d.notes !== assignment.notes) {
+              const verb = prevAssigned && prevAssigned !== "Unassigned" && prevAssigned !== "Assignment pending" && prevAssigned !== "—"
+                ? "reassigned to"
+                : "assigned to";
               recordPOActivity(
                 makePOActivity(
-                  `Assignment updated: ${d.assignedTo || "Unassigned"} (${d.team || "—"}).`,
+                  `Purchase Order ${poKey} ${verb} ${d.assignedTo || "Unassigned"}${d.role && d.role !== "—" ? ` (${d.role})` : ""}.`,
                   "activity",
                   `activity_assignment_${poKey}_${Date.now()}`,
                 ),
