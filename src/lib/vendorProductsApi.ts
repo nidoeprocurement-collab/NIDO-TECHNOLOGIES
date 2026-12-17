@@ -43,12 +43,23 @@ interface DbVendorProductRow {
   last_stock_update: string | null;
   added_at: string;
   master_catalogue_items?: JoinedMasterItem | JoinedMasterItem[] | null;
+  vendors?: {
+    name?: string | null;
+    rating?: number | string | null;
+    payment_terms?: string | null;
+    primary_contact?: string | null;
+  } | Array<{
+    name?: string | null;
+    rating?: number | string | null;
+    payment_terms?: string | null;
+    primary_contact?: string | null;
+  }> | null;
 }
 
 const LOCAL_VP_MIGRATED_KEY = 'nido_vendor_products_supabase_migrated_v1';
 
 const SELECT_COLUMNS =
-  'id,vendor_id,master_catalogue_item_id,vendor_product_code,vendor_sku,price,currency,moq,lead_time,physical_stock,reserved_stock,incoming_stock,handling_charge,delivery_charge,other_charge,tax_percentage,terms,variations,digital_availability,status,last_stock_update,added_at,master_catalogue_items(id,master_product_code,sku_code,product_name,category,brand,physical_type,images)';
+  'id,vendor_id,master_catalogue_item_id,vendor_product_code,vendor_sku,price,currency,moq,lead_time,physical_stock,reserved_stock,incoming_stock,handling_charge,delivery_charge,other_charge,tax_percentage,terms,variations,digital_availability,status,last_stock_update,added_at,master_catalogue_items(id,master_product_code,sku_code,product_name,category,brand,physical_type,images),vendors(name,rating,payment_terms,primary_contact)';
 
 export function mapDbVendorProductRowToVendorProduct(
   row: DbVendorProductRow,
@@ -61,9 +72,15 @@ export function mapDbVendorProductRowToVendorProduct(
   taxPercentage?: number;
   vendorSku?: string;
   terms?: string;
+  vendorName?: string;
+  vendorRating?: number;
+  vendorPaymentTerms?: string;
+  vendorPrimaryContact?: string;
 } {
   const joinedRaw = row.master_catalogue_items;
   const master = Array.isArray(joinedRaw) ? joinedRaw[0] : joinedRaw;
+  const joinedVendorRaw = row.vendors;
+  const joinedVendor = Array.isArray(joinedVendorRaw) ? joinedVendorRaw[0] : joinedVendorRaw;
   const physicalType = master?.physical_type ?? 'Physical Product';
   const digitalOnly = isDigitalOnlyType(physicalType);
   const physStock = Number(row.physical_stock) || 0;
@@ -99,6 +116,10 @@ export function mapDbVendorProductRowToVendorProduct(
     vendorProductCode: String(row.vendor_product_code ?? ''),
     addedAt: row.added_at ? String(row.added_at).split('T')[0] : new Date().toISOString().split('T')[0],
     status: row.status === 'Inactive' ? 'Inactive' : 'Active',
+    vendorName: joinedVendor?.name ? String(joinedVendor.name) : undefined,
+    vendorRating: joinedVendor?.rating != null ? Number(joinedVendor.rating) || 0 : undefined,
+    vendorPaymentTerms: joinedVendor?.payment_terms ? String(joinedVendor.payment_terms) : undefined,
+    vendorPrimaryContact: joinedVendor?.primary_contact ? String(joinedVendor.primary_contact) : undefined,
   };
 }
 

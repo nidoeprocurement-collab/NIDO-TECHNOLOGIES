@@ -274,20 +274,21 @@ function VendorSelectionModal({ sub, clientId = "", selectedVendorId, excludedVe
   const [vendorHydrationTick, setVendorHydrationTick] = useState(0);
   useEffect(() => {
     let active = true;
-    void Promise.all([
+    const bump = () => {
+      if (active) setVendorHydrationTick((t) => t + 1);
+    };
+    window.addEventListener("nidoVendorsUpdated", bump);
+    window.addEventListener("vendorProductsUpdated", bump);
+    void Promise.allSettled([
       loadVendorsFromSupabase().then((rows) => {
         if (Array.isArray(rows)) replaceVendorsFromSupabase(rows);
       }),
-      loadVendorProductsFromSupabase(),
-    ])
-      .then(() => {
-        if (active) setVendorHydrationTick((t) => t + 1);
-      })
-      .catch(() => {
-        // Keep cached vendor list if offline/unavailable
-      });
+      loadVendorProductsFromSupabase(true),
+    ]).then(bump);
     return () => {
       active = false;
+      window.removeEventListener("nidoVendorsUpdated", bump);
+      window.removeEventListener("vendorProductsUpdated", bump);
     };
   }, []);
 

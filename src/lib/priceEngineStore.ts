@@ -572,9 +572,15 @@ export function computeVendorComparisons(
       v => v.id.toLowerCase() === vendorId.toLowerCase()
         || (v.vendorCode && v.vendorCode.toLowerCase() === vendorId.toLowerCase()),
     );
+    const vpMeta = match as typeof match & {
+      vendorName?: string;
+      vendorRating?: number;
+      vendorPaymentTerms?: string;
+      vendorPrimaryContact?: string;
+    };
     const isUuidVendorKey = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorId);
-    const resolvedVendorName = info?.name || (isUuidVendorKey ? 'Vendor' : vendorId);
-    const rawTerms = info?.paymentTerms || '';
+    const resolvedVendorName = info?.name || vpMeta.vendorName || (isUuidVendorKey ? 'Vendor' : vendorId);
+    const rawTerms = info?.paymentTerms || vpMeta.vendorPaymentTerms || '';
     const basePrice = parseFloat(match.price) || 0;
     const vendorSettings = getVendorCommonSettings(vendorId);
     const currentStock = parseInt(match.stock || '0') || 0;
@@ -586,7 +592,7 @@ export function computeVendorComparisons(
     rows.push({
       vendorId,
       vendorName: resolvedVendorName,
-      primaryContact: info?.primaryContact || resolvedVendorName,
+      primaryContact: info?.primaryContact || vpMeta.vendorPrimaryContact || resolvedVendorName,
       vendorProductCode: match.vendorProductCode || '—',
       variations: Array.isArray(match.variations) ? match.variations : [],
       digitalAvailability: match.digitalAvailability,
