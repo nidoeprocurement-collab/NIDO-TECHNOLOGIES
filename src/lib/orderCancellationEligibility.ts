@@ -11,15 +11,17 @@ type OrderTimestampFields = {
 export const CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 /**
- * An order can be cancelled from Order Details before procurement starts, or
- * after every generated PO has been cancelled. Any active PO blocks it.
+ * An order can be cancelled from Order Details before any PO is confirmed
+ * (no POs yet, or all POs are still Draft / Cancelled / Rejected).
+ * Once any PO for the order is confirmed/active, order-level cancellation is locked.
  */
 export function canCancelOrderByPurchaseOrders(
   purchaseOrders: readonly PurchaseOrderStatus[],
 ): boolean {
-  return purchaseOrders.length === 0 || purchaseOrders.every(
-    po => String(po.status || "").trim().toLowerCase() === "cancelled",
-  );
+  return purchaseOrders.length === 0 || purchaseOrders.every((po) => {
+    const status = String(po.status || "").trim().toLowerCase();
+    return status === "" || status === "draft" || status === "cancelled" || status === "rejected";
+  });
 }
 
 /**

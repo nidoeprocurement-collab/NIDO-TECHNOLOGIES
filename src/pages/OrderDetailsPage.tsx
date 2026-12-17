@@ -4459,7 +4459,7 @@ export default function MyOrderPage() {
       : !canCancelOrderByPO && hasCancellationCutoffItem
       ? "Active purchase orders and shipment or digital provisioning progress both block cancellation."
       : !canCancelOrderByPO
-        ? "Cancel all active purchase orders before cancelling this order."
+        ? "This order cannot be cancelled after a purchase order has been confirmed."
         : hasCancellationCutoffItem
           ? "This order cannot be cancelled after an item has shipped or a digital license has been provisioned."
           : "";
@@ -4481,7 +4481,17 @@ export default function MyOrderPage() {
       // Cancellation remains safe because PO release also checks the stored
       // order status before creating any procurement records.
     }
+    orderPOs.forEach((po: any) => {
+      const poStatus = String(po?.status || "").trim().toLowerCase();
+      if (poStatus === "draft") {
+        updatePOStatus(po.poNumber, "Cancelled", {
+          reason: reason || "Order cancelled",
+          actor: user?.name || "System",
+        });
+      }
+    });
     updateOrderStatus(orderId, "Cancelled" as any, reason);
+    setPoRefreshKey((k) => k + 1);
   };
   const [subSearch, setSubSearch] = useState("");
   const filtered = subSearch
