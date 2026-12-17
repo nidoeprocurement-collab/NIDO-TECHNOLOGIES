@@ -375,7 +375,7 @@ export interface VendorTaxSettings {
 }
 
 const DEFAULT_VENDOR_TAX_SETTINGS: VendorTaxSettings = {
-  enableVendorTax: true,
+  enableVendorTax: false,
   defaultTaxRule: 'Standard GST 18%',
   taxInclusive: false,
   defaultCurrency: 'INR',
