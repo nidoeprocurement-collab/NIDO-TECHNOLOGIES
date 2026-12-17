@@ -1123,12 +1123,9 @@ function ConfiguredServiceProductCard({
   return (
     <div
       className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white shadow-sm transition-shadow ${isDigitalNoStock
-        ? "border-red-200 opacity-75 cursor-not-allowed"
-        : "border-blue-100 hover:shadow-md cursor-pointer"
+        ? "border-red-200 opacity-75"
+        : "border-blue-100 hover:shadow-md"
         } ${isGrid ? "min-h-[520px]" : "h-full"}`}
-      onClick={() => {
-        if (!isDigitalNoStock) onPreview(product);
-      }}
     >
       <div className="flex items-start justify-between gap-3 px-3 pt-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -1152,7 +1149,12 @@ function ConfiguredServiceProductCard({
         </div>
       </div>
 
-      <div className="mx-3 mt-3 flex h-[86px] items-center justify-center overflow-hidden rounded-xl border border-blue-50 bg-gradient-to-br from-blue-50 via-white to-indigo-50">
+      <div
+        onClick={() => {
+          if (!isDigitalNoStock) onPreview(product);
+        }}
+        className={`mx-3 mt-3 flex h-[86px] items-center justify-center overflow-hidden rounded-xl border border-blue-50 bg-gradient-to-br from-blue-50 via-white to-indigo-50 ${isDigitalNoStock ? "cursor-not-allowed" : "cursor-pointer"}`}
+      >
         {product.image ? (
           <img src={product.image} alt={product.name} loading="lazy" decoding="async" className="max-h-full max-w-full object-contain" />
         ) : (
@@ -1529,8 +1531,7 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
 
   return (
     <div
-      className={`group relative flex flex-col bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow cursor-pointer ${isGrid ? "" : "h-full"} ${vendorPanelOpen ? "z-20" : ""}`}
-      onClick={() => onPreview(product)}
+      className={`group relative flex flex-col bg-white rounded-2xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow ${isGrid ? "" : "h-full"} ${vendorPanelOpen ? "z-20" : ""}`}
     >
       {/* Top row: product type badge + Heart */}
       <div className="flex items-center justify-between px-3 pt-3 pb-1">
@@ -1547,7 +1548,10 @@ function ProductCard({ product, onPreview, clientId, isGrid }: { product: Produc
       </div>
 
       {/* Product image */}
-      <div className="flex items-center justify-center px-3 py-2 h-[118px]">
+      <div
+        onClick={() => onPreview(product)}
+        className="flex items-center justify-center px-3 py-2 h-[118px] cursor-pointer"
+      >
         {product.image ? (
           <img
             src={product.image}
@@ -1936,7 +1940,6 @@ function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product:
   return (
     <div
       className={`group relative flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md ${isGrid ? "min-h-[520px]" : "h-full"}`}
-      onClick={() => onPreview(product)}
     >
       <div className="flex items-center justify-between px-3 pt-3">
         <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-1 text-[10px] font-semibold text-violet-700">
@@ -1953,7 +1956,10 @@ function DigitalProductCard({ product, onPreview, clientId, isGrid }: { product:
         </button>
       </div>
 
-      <div className="flex h-[110px] items-center justify-center px-5 py-2">
+      <div
+        onClick={() => onPreview(product)}
+        className="flex h-[110px] items-center justify-center px-5 py-2 cursor-pointer"
+      >
         {product.image ? (
           <img src={product.image} alt={product.name} loading="lazy" decoding="async" className="max-h-full max-w-full object-contain" />
         ) : (
