@@ -163,9 +163,10 @@ export function formatLeadTimeByType(
   leadTime: string | number | undefined,
   type: string,
 ): { primary: string; secondary?: string } {
+  const rawLead = typeof leadTime === "string" ? leadTime.trim() : "";
   const value = typeof leadTime === "number"
     ? leadTime
-    : parseInt(leadTime || "", 10) || 0;
+    : parseInt(rawLead, 10) || 0;
 
   if (isDigitalOnlyType(type)) {
     return {
@@ -175,7 +176,7 @@ export function formatLeadTimeByType(
   }
 
   return {
-    primary: value > 0 ? `${value} Days` : "—",
+    primary: value > 0 ? `${value} Days` : rawLead || "—",
     secondary: isHybridType(type) ? "Instant" : undefined,
   };
 }

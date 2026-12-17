@@ -488,7 +488,7 @@ function getCatalogVendorSummary(
   productCode: string,
   productName?: string,
   sku?: string,
-): { names: string[]; price: string; stock: number } {
+): { names: string[]; price: string; stock: number; moq: number; leadTime: string } {
   const targetCode = normalizeMasterProductCode(productCode || "");
   const targetSku = normalizeMasterProductCode(sku || "");
   const targetName = (productName || "").trim().toLowerCase();
@@ -526,10 +526,19 @@ function getCatalogVendorSummary(
     : variationPrices.length > 0
       ? Math.min(...variationPrices)
       : 0;
+  const moqs = matches
+    .map((product) => Number.parseInt(String(product.moq || ""), 10))
+    .filter((moq) => Number.isFinite(moq) && moq > 0);
+  const lowestMoq = moqs.length > 0 ? Math.min(...moqs) : 0;
+  const leadTime = matches
+    .map((product) => String(product.leadTime || "").trim())
+    .find(Boolean) || "";
   return {
     names,
     price: lowestPrice > 0 ? `₹${lowestPrice.toLocaleString("en-IN")}` : "—",
     stock,
+    moq: lowestMoq,
+    leadTime,
   };
 }
 
@@ -676,17 +685,17 @@ function ProductViewScreen({ product, onClose }: { product: CatalogEntry; onClos
                 <div className="border-t border-gray-100 pt-4 space-y-3">
                   <div className="flex items-center gap-2 text-sm text-gray-600">
                     <Package size={14} className="text-gray-400 shrink-0" />
-                    <span>MOQ: {product.moq ? `${product.moq} Units` : "—"}</span>
+                    <span>MOQ: {(() => { const m = product.moq && product.moq > 0 ? product.moq : getCatalogVendorSummary(product.productCode, product.name, product.sku).moq; return m > 0 ? `${m} Units` : "—"; })()}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm text-gray-600">
                     <Clock size={14} className="text-gray-400 shrink-0" />
-                    <span>Lead Time: {product.leadTime || "—"}</span>
+                    <span>Lead Time: {product.leadTime?.trim() || getCatalogVendorSummary(product.productCode, product.name, product.sku).leadTime || "—"}</span>
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Shield size={14} className="text-gray-400 shrink-0" />
                     <span className={`font-medium ${product.availability === "In Stock" ? "text-green-600"
-                        : product.availability === "Low Stock" ? "text-orange-500"
-                          : "text-red-500"
+                      : product.availability === "Low Stock" ? "text-orange-500"
+                        : "text-red-500"
                       }`}>{product.availability || "—"}</span>
                   </div>
                   {product.cpc && (
@@ -855,22 +864,28 @@ function EditProductScreen({
                   <div className="flex justify-between">
                     <span className="text-gray-400">Availability</span>
                     <span className={`font-medium ${product.availability === "In Stock" ? "text-green-600"
-                        : product.availability === "Low Stock" ? "text-orange-500"
-                          : "text-red-500"
+                      : product.availability === "Low Stock" ? "text-orange-500"
+                        : "text-red-500"
                       }`}>{product.availability}</span>
                   </div>
-                  {product.moq ? (
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">MOQ</span>
-                      <span>{product.moq} Units</span>
-                    </div>
-                  ) : null}
-                  {product.leadTime ? (
-                    <div className="flex justify-between">
-                      <span className="text-gray-400">Lead Time</span>
-                      <span>{product.leadTime}</span>
-                    </div>
-                  ) : null}
+                  {(() => {
+                    const effectiveMoq = product.moq && product.moq > 0 ? product.moq : getCatalogVendorSummary(product.productCode, product.name, product.sku).moq;
+                    return effectiveMoq > 0 ? (
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">MOQ</span>
+                        <span>{effectiveMoq} Units</span>
+                      </div>
+                    ) : null;
+                  })()}
+                  {(() => {
+                    const effectiveLead = product.leadTime?.trim() || getCatalogVendorSummary(product.productCode, product.name, product.sku).leadTime;
+                    return effectiveLead ? (
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">Lead Time</span>
+                        <span>{effectiveLead}</span>
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
               </div>
             </div>
@@ -1121,13 +1136,25 @@ function AddNewProductModal({
       }
       const published = allCatalogProducts.filter((p) => p.publishStatus === "published");
       const seen = new Set<string>();
-      const deduped = published.filter((p) => {
-        const code = normalizeMasterProductCode(p.masterProductCode);
-        if (!activeMasterCodes.has(code)) return false;
-        if (seen.has(code)) return false;
-        seen.add(code);
-        return true;
-      });
+      const deduped = published
+        .filter((p) => {
+          const code = normalizeMasterProductCode(p.masterProductCode);
+          if (!activeMasterCodes.has(code)) return false;
+          if (seen.has(code)) return false;
+          seen.add(code);
+          return true;
+        })
+        .map((p) => {
+          const code = normalizeMasterProductCode(p.masterProductCode);
+          const vpMatch = vendorPhysicalProducts.find(
+            (vp) => normalizeMasterProductCode(vp.masterProductCode || "") === code
+          );
+          return {
+            ...p,
+            moq: p.moq && p.moq > 0 ? p.moq : Number(vpMatch?.moq) || 0,
+            leadTime: p.leadTime?.trim() ? p.leadTime : vpMatch?.leadTime || "",
+          };
+        });
       setCatalog(deduped);
       loadAssignedProductCodes();
     };
@@ -2041,8 +2068,10 @@ export default function ClientCatalogPage({ clientId = "CLI-DEFAULT" }: { client
                         const type = getProductType(product.physicalType || product.productType);
                         const terms = getTenureBilling(type);
                         const quantityLabel = getQuantityLabel(type);
-                        const leadTime = formatLeadTimeByType(product.leadTime, type);
                         const vendorSummary = getCatalogVendorSummary(product.productCode, product.name, product.sku);
+                        const effectiveMoq = product.moq && product.moq > 0 ? product.moq : vendorSummary.moq;
+                        const effectiveLeadTime = product.leadTime?.trim() ? product.leadTime : vendorSummary.leadTime;
+                        const leadTime = formatLeadTimeByType(effectiveLeadTime, type);
                         return (
                           <>
                             <td className="px-4 py-2">
@@ -2053,7 +2082,7 @@ export default function ClientCatalogPage({ clientId = "CLI-DEFAULT" }: { client
                                   : "No active vendor mapping"}
                               </div>
                             </td>
-                            <td className="px-4 py-2 text-gray-700">{product.moq || "—"} <span className="text-[10px] text-gray-500">{quantityLabel}</span></td>
+                            <td className="px-4 py-2 text-gray-700">{effectiveMoq > 0 ? effectiveMoq : "—"} <span className="text-[10px] text-gray-500">{quantityLabel}</span></td>
                             <td className="px-4 py-3">
                               {digital ? (
                                 <div className="text-[10px] text-gray-700">
@@ -2064,8 +2093,8 @@ export default function ClientCatalogPage({ clientId = "CLI-DEFAULT" }: { client
                                 <div>
                                   <div className="font-semibold text-gray-800">{vendorSummary.stock.toLocaleString("en-IN")} Units</div>
                                   <span className={`mt-1 inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full border ${vendorSummary.stock > 10 ? "bg-green-50 text-green-700 border-green-200"
-                                      : vendorSummary.stock > 0 ? "bg-orange-50 text-orange-600 border-orange-200"
-                                        : "bg-red-50 text-red-500 border-red-200"
+                                    : vendorSummary.stock > 0 ? "bg-orange-50 text-orange-600 border-orange-200"
+                                      : "bg-red-50 text-red-500 border-red-200"
                                     }`}>
                                     {vendorSummary.stock > 10 ? "In Stock" : vendorSummary.stock > 0 ? "Low Stock" : "Out of Stock"}
                                   </span>
