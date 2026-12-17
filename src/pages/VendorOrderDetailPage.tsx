@@ -3625,12 +3625,24 @@ export default function VendorOrderDetailPage() {
                     </div>
                   ) : null}
                   {/* Note list */}
-                  {notes.map((note, i) => (
+                  {notes.map((note, i) => {
+                    const displayAuthor =
+                      isPoAssignedNamePresent &&
+                      note.author !== "Auto Assignment" &&
+                      note.author !== "System" &&
+                      note.author !== "Vendor"
+                        ? currentAssignedName
+                        : note.author;
+                    const displayInitials =
+                      displayAuthor !== note.author
+                        ? displayAuthor.split(/\s+/).filter(Boolean).map(p => p[0]).join("").slice(0, 2).toUpperCase() || "PO"
+                        : note.initials || note.author?.charAt(0) || "U";
+                    return (
                     <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
-                      <Avatar initials={(note.initials || note.author?.charAt(0) || "U")} color={note.color || "#2563eb"} size={32} />
+                      <Avatar initials={displayInitials} color={note.color || "#2563eb"} size={32} />
                       <div style={{ flex: 1 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-                          <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{note.author}</span>
+                          <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{displayAuthor}</span>
                           <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
                           <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
                             {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
@@ -3642,7 +3654,8 @@ export default function VendorOrderDetailPage() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
