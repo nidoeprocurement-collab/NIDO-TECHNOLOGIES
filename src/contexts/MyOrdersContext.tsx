@@ -403,8 +403,8 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
       ? formatClientNoteActor(currentTarget?.client, effectiveUser?.name || effectiveUser?.email || getActivityActor("Client"), "Client")
       : getActivityActor();
     const updatedAt = new Date().toISOString();
-    if (effectiveUser?.id && isSupabaseUuid(effectiveUser.id) && currentTarget && currentTarget.status !== "Cancelled" && currentTarget.status !== status) {
-      void updateOrderStatusInSupabase(orderId, status, cancelReason, (currentTarget as { dbOrderId?: string }).dbOrderId, activityId).catch(() => { });
+    if (effectiveUser?.id && isSupabaseUuid(effectiveUser.id) && (!currentTarget || (currentTarget.status !== "Cancelled" && currentTarget.status !== status))) {
+      void updateOrderStatusInSupabase(orderId, status, cancelReason, (currentTarget as { dbOrderId?: string } | undefined)?.dbOrderId, activityId).catch(() => { });
     }
     setOrders((prev) => {
       const target = prev.find((o) => o.id === orderId);

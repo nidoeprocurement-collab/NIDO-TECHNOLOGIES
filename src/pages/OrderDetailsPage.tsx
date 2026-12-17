@@ -15,6 +15,7 @@ import {
   loadOrderByNumberFromSupabase,
   loadOrderNotesFromSupabase,
   updateOrderAssignmentInSupabase,
+  updateOrderStatusInSupabase,
 } from "@/lib/ordersApi";
 import { supabase } from "@/lib/supabase";
 import {
@@ -33,7 +34,7 @@ import {
 } from "@/lib/orderCancellationEligibility";
 import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
-import { savePO, generatePoNumber, updatePO, updatePOAndPersist, getAllPOs, deleteDraftPO, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
+import { savePO, generatePoNumber, updatePO, updatePOAndPersist, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
 import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import {
@@ -4481,6 +4482,22 @@ export default function MyOrderPage() {
       // Cancellation remains safe because PO release also checks the stored
       // order status before creating any procurement records.
     }
+    const activityId = `activity_order_status_${orderId}_Cancelled_${Date.now()}`;
+    if (user?.id && isSupabaseUuid(user.id)) {
+      try {
+        await updateOrderStatusInSupabase(
+          orderId,
+          "Cancelled",
+          reason,
+          (order as { dbOrderId?: string } | undefined)?.dbOrderId,
+          activityId,
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to cancel order.");
+        return;
+      }
+    }
+    cancelDraftPOsForOrder(orderId, reason);
     orderPOs.forEach((po: any) => {
       const poStatus = String(po?.status || "").trim().toLowerCase();
       if (poStatus === "draft") {
@@ -4490,8 +4507,12 @@ export default function MyOrderPage() {
         });
       }
     });
+    setRemoteOrder((prev) => (prev ? { ...prev, status: "Cancelled", cancelReason: reason } : prev));
+    setSubOrders((prev) => prev.map((sub) => ({ ...sub, itemStatus: "Cancelled", cancelReason: reason })));
     updateOrderStatus(orderId, "Cancelled" as any, reason);
+    void loadPurchaseOrdersFromSupabase(true).catch(() => null);
     setPoRefreshKey((k) => k + 1);
+    toast.success("Order and draft purchase orders cancelled.");
   };
   const [subSearch, setSubSearch] = useState("");
   const filtered = subSearch
