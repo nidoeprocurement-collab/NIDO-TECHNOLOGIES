@@ -122,8 +122,7 @@ export default function AddClient() {
     phone: "",
     mobile: "",
     website: "",
-    contract_start_date: "",
-    contract_end_date: "",
+    onboarding_date: "",
     client_logo: null as File | null,
     client_logo_url: "",
 
@@ -208,10 +207,11 @@ export default function AddClient() {
             phone: existing.phone || "",
             mobile: existing.mobile || "",
             website: existing.website || "",
-            contract_start_date:
-              existing.contract_start_date || existing.contractStartDate || "",
-            contract_end_date:
-              existing.contract_end_date || existing.contractEndDate || "",
+            onboarding_date:
+              String((existing as unknown as Record<string, unknown>).onboarding_date || "") ||
+              existing.contract_start_date ||
+              existing.contractStartDate ||
+              "",
             client_logo_url: existing.client_logo_url || "",
             gst_treatment: existing.gst_treatment || "",
             gstin: normalizeGstInput(existing.gstin || ""),
@@ -414,8 +414,7 @@ export default function AddClient() {
         formData.client_tier &&
         formData.contact_person.trim() &&
         formData.email.trim() &&
-        formData.contract_start_date &&
-        formData.contract_end_date
+        formData.onboarding_date
       );
     }
     if (step === 1) {
@@ -468,8 +467,7 @@ export default function AddClient() {
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
       basicFields.push("valid Email");
     }
-    if (!formData.contract_start_date) basicFields.push("Contract Start Date");
-    if (!formData.contract_end_date) basicFields.push("Contract End Date");
+    if (!formData.onboarding_date) basicFields.push("Onboarding Date");
     if (formData.phone && !isValidPhoneNumber(formData.phone)) {
       basicFields.push("valid Phone");
     }
@@ -695,10 +693,11 @@ export default function AddClient() {
         phone: formData.phone,
         mobile: formData.mobile,
         website: formData.website,
-        contract_start_date: formData.contract_start_date,
-        contract_end_date: formData.contract_end_date,
-        contractStartDate: formData.contract_start_date,
-        contractEndDate: formData.contract_end_date,
+        onboarding_date: formData.onboarding_date,
+        contract_start_date: existingClient?.contract_start_date || existingClient?.contractStartDate || "",
+        contract_end_date: existingClient?.contract_end_date || existingClient?.contractEndDate || "",
+        contractStartDate: existingClient?.contractStartDate || existingClient?.contract_start_date || "",
+        contractEndDate: existingClient?.contractEndDate || existingClient?.contract_end_date || "",
         client_logo_url: formData.client_logo_url,
         gst_treatment: formData.gst_treatment,
         gstin: formData.gstin,
@@ -941,20 +940,20 @@ export default function AddClient() {
                   <div key={idx} className="flex items-center flex-1">
                     <div
                       className={`w-12 h-12 rounded-full flex items-center justify-center font-semibold text-sm transition-all ${step === idx
-                          ? "bg-[#4A6CF7] text-white"
-                          : step > idx
-                            ? "bg-green-500 text-white"
-                            : "bg-gray-200 text-gray-600"
+                        ? "bg-[#4A6CF7] text-white"
+                        : step > idx
+                          ? "bg-green-500 text-white"
+                          : "bg-gray-200 text-gray-600"
                         }`}
                     >
                       {step > idx ? <Check className="h-5 w-5" /> : s.icon}
                     </div>
                     <p
                       className={`ml-2 text-sm font-medium ${step === idx
-                          ? "text-[#4A6CF7]"
-                          : step > idx
-                            ? "text-green-500"
-                            : "text-gray-600"
+                        ? "text-[#4A6CF7]"
+                        : step > idx
+                          ? "text-green-500"
+                          : "text-gray-600"
                         }`}
                     >
                       {s.label}
@@ -1269,59 +1268,13 @@ export default function AddClient() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       <div>
                         <label className="block text-sm font-medium mb-2">
-                          Contract Start Date *
+                          Onboarding Date *
                         </label>
                         <Input
                           type="date"
-                          value={formData.contract_start_date}
-                          onChange={(e) => {
-                            const newStart = e.target.value;
-                            setFormData((prev) => ({
-                              ...prev,
-                              contract_start_date: newStart,
-                              contract_end_date:
-                                prev.contract_end_date && newStart && prev.contract_end_date <= newStart
-                                  ? ""
-                                  : prev.contract_end_date,
-                            }));
-                          }}
+                          value={formData.onboarding_date}
+                          onChange={(e) => handleInputChange("onboarding_date", e.target.value)}
                         />
-                      </div>
-                      <div>
-                        <label className="block text-sm font-medium mb-2">
-                          Contract End Date *
-                        </label>
-                        <Input
-                          type="date"
-                          value={formData.contract_end_date}
-                          min={
-                            formData.contract_start_date
-                              ? new Date(
-                                new Date(formData.contract_start_date).getTime() + 86400000
-                              )
-                                .toISOString()
-                                .split("T")[0]
-                              : undefined
-                          }
-                          disabled={!formData.contract_start_date}
-                          onChange={(e) => {
-                            if (
-                              formData.contract_start_date &&
-                              e.target.value <= formData.contract_start_date
-                            ) {
-                              toast.error(
-                                "Contract End Date must be after the Contract Start Date"
-                              );
-                              return;
-                            }
-                            handleInputChange("contract_end_date", e.target.value);
-                          }}
-                        />
-                        {!formData.contract_start_date && (
-                          <p className="text-xs text-gray-500 mt-1">
-                            Select a Contract Start Date first
-                          </p>
-                        )}
                       </div>
                     </div>
                   </div>
