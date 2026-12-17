@@ -4,12 +4,14 @@ import { CATEGORY_LIST } from "@/lib/categories";
 import {
   addClient as addStoredClient,
   getClients,
+  type StoredClient,
   CLIENT_IMPORT_HEADERS,
   clientFromImportRow,
   parseClientCsv,
 } from "@/lib/clientStore";
 import {
   createClientOrganizationWithAdminInSupabase,
+  loadClientOrganizationByIdFromSupabase,
   loadClientOrganizationsFromSupabase,
   updateClientOrganizationInSupabase,
 } from "@/lib/clientOrganizationsApi";
@@ -107,6 +109,7 @@ export default function AddClient() {
   const [step, setStep] = useState(0);
   const [showMagicUpload, setShowMagicUpload] = useState(false);
   const [isLoading, setIsLoading] = useState(!!clientIdToEdit);
+  const [loadedExistingClient, setLoadedExistingClient] = useState<StoredClient | null>(null);
 
   const [formData, setFormData] = useState({
     // Step 1: Basic Info
@@ -188,108 +191,130 @@ export default function AddClient() {
   // Load client data for editing or generate Client ID for new client
   useEffect(() => {
     if (clientIdToEdit) {
-      // Load the real, previously saved client data
-      console.log("[v0] Loading client data for:", clientIdToEdit);
+      let cancelled = false;
+      setIsLoading(true);
 
-      const existing = getClients().find((c) => c.id === clientIdToEdit);
+      const applyExistingClient = (existing: StoredClient | null | undefined) => {
+        if (cancelled) return;
+        if (existing) {
+          setLoadedExistingClient(existing);
+          const loadedClient = {
+            client_id: existing.clientCode || existing.id || clientIdToEdit,
+            company_name: existing.company_name || existing.name || "",
+            category: existing.category || "",
+            client_tier: existing.client_tier || existing.tier || "",
+            contact_person: existing.contact_person || existing.rep || "",
+            email: existing.email || "",
+            phone: existing.phone || "",
+            mobile: existing.mobile || "",
+            website: existing.website || "",
+            contract_start_date:
+              existing.contract_start_date || existing.contractStartDate || "",
+            contract_end_date:
+              existing.contract_end_date || existing.contractEndDate || "",
+            client_logo_url: existing.client_logo_url || "",
+            gst_treatment: existing.gst_treatment || "",
+            gstin: normalizeGstInput(existing.gstin || ""),
+            id_reference_number: existing.id_reference_number || "",
+            source_of_supply: existing.source_of_supply || "",
+            pan_number: normalizePanInput(existing.pan_number || ""),
+            currency: existing.currency || "INR",
+            opening_balance:
+              (existing.opening_balance ?? existing.openingBalance) != null
+                ? String(existing.opening_balance ?? existing.openingBalance)
+                : "",
+            notice_period: String(existing.notice_period ?? existing.noticePeriod ?? ""),
+            payment_terms: existing.payment_terms || existing.paymentTerms || "",
+            tds_rate:
+              (existing.tds_rate ?? existing.tdsRate) != null
+                ? String(existing.tds_rate ?? existing.tdsRate)
+                : "",
+            bank_name: existing.bank_name || existing.bankName || "",
+            account_number: existing.account_number || existing.accountNumber || "",
+            ifsc_code: existing.ifsc_code || existing.ifscCode || "",
+            branch: existing.branch || "",
+            billing_address:
+              existing.billing_address || existing.billingAddress || "",
+            billing_attention: existing.billing_attention || existing.billingAttention || "",
+            billing_country: existing.billing_country || existing.billingCountry || "",
+            billing_address_line2: existing.billing_address_line2 || existing.billingAddressLine2 || "",
+            billing_city: existing.billing_city || existing.billingCity || "",
+            billing_state: existing.billing_state || existing.billingState || "",
+            billing_pincode:
+              existing.billing_pincode || existing.billingPincode || "",
+            shipping_address:
+              existing.shipping_address || existing.shippingAddress || "",
+            shipping_attention: existing.shipping_attention || existing.shippingAttention || "",
+            shipping_country: existing.shipping_country || existing.shippingCountry || "",
+            shipping_address_line2: existing.shipping_address_line2 || existing.shippingAddressLine2 || "",
+            shipping_city:
+              existing.shipping_city || existing.shippingCity || "",
+            shipping_state:
+              existing.shipping_state || existing.shippingState || "",
+            shipping_pincode:
+              existing.shipping_pincode || existing.shippingPincode || "",
+            billing_phone_country_code: existing.billing_phone_country_code || existing.billingPhoneCountryCode || "+91",
+            billing_phone: existing.billing_phone || existing.billingPhone || "",
+            billing_fax_number: existing.billing_fax_number || existing.billingFaxNumber || "",
+            shipping_phone_country_code: existing.shipping_phone_country_code || existing.shippingPhoneCountryCode || "+91",
+            shipping_phone: existing.shipping_phone || existing.shippingPhone || "",
+            shipping_fax_number: existing.shipping_fax_number || existing.shippingFaxNumber || "",
+            same_address: !!existing.same_address,
+          };
 
-      if (existing) {
-        const loadedClient = {
-          client_id: existing.clientCode || existing.id || clientIdToEdit,
-          company_name: existing.company_name || existing.name || "",
-          category: existing.category || "",
-          client_tier: existing.client_tier || existing.tier || "",
-          contact_person: existing.contact_person || existing.rep || "",
-          email: existing.email || "",
-          phone: existing.phone || "",
-          mobile: existing.mobile || "",
-          website: existing.website || "",
-          contract_start_date:
-            existing.contract_start_date || existing.contractStartDate || "",
-          contract_end_date:
-            existing.contract_end_date || existing.contractEndDate || "",
-          client_logo_url: existing.client_logo_url || "",
-          gst_treatment: existing.gst_treatment || "",
-          gstin: normalizeGstInput(existing.gstin || ""),
-          id_reference_number: existing.id_reference_number || "",
-          source_of_supply: existing.source_of_supply || "",
-          pan_number: normalizePanInput(existing.pan_number || ""),
-          currency: existing.currency || "INR",
-          opening_balance:
-            (existing.opening_balance ?? existing.openingBalance) != null
-              ? String(existing.opening_balance ?? existing.openingBalance)
-              : "",
-          notice_period: String(existing.notice_period ?? existing.noticePeriod ?? ""),
-          payment_terms: existing.payment_terms || existing.paymentTerms || "",
-          tds_rate:
-            (existing.tds_rate ?? existing.tdsRate) != null
-              ? String(existing.tds_rate ?? existing.tdsRate)
-              : "",
-          bank_name: existing.bank_name || existing.bankName || "",
-          account_number: existing.account_number || existing.accountNumber || "",
-          ifsc_code: existing.ifsc_code || existing.ifscCode || "",
-          branch: existing.branch || "",
-          billing_address:
-            existing.billing_address || existing.billingAddress || "",
-          billing_attention: existing.billing_attention || existing.billingAttention || "",
-          billing_country: existing.billing_country || existing.billingCountry || "",
-          billing_address_line2: existing.billing_address_line2 || existing.billingAddressLine2 || "",
-          billing_city: existing.billing_city || existing.billingCity || "",
-          billing_state: existing.billing_state || existing.billingState || "",
-          billing_pincode:
-            existing.billing_pincode || existing.billingPincode || "",
-          shipping_address:
-            existing.shipping_address || existing.shippingAddress || "",
-          shipping_attention: existing.shipping_attention || existing.shippingAttention || "",
-          shipping_country: existing.shipping_country || existing.shippingCountry || "",
-          shipping_address_line2: existing.shipping_address_line2 || existing.shippingAddressLine2 || "",
-          shipping_city:
-            existing.shipping_city || existing.shippingCity || "",
-          shipping_state:
-            existing.shipping_state || existing.shippingState || "",
-          shipping_pincode:
-            existing.shipping_pincode || existing.shippingPincode || "",
-          billing_phone_country_code: existing.billing_phone_country_code || existing.billingPhoneCountryCode || "+91",
-          billing_phone: existing.billing_phone || existing.billingPhone || "",
-          billing_fax_number: existing.billing_fax_number || existing.billingFaxNumber || "",
-          shipping_phone_country_code: existing.shipping_phone_country_code || existing.shippingPhoneCountryCode || "+91",
-          shipping_phone: existing.shipping_phone || existing.shippingPhone || "",
-          shipping_fax_number: existing.shipping_fax_number || existing.shippingFaxNumber || "",
-          same_address: !!existing.same_address,
-        };
+          setFormData((prev) => ({
+            ...prev,
+            ...loadedClient,
+          }));
 
-        setFormData((prev) => ({
-          ...prev,
-          ...loadedClient,
-        }));
-
-        // Make sure dropdown lists include the client's saved values
-        if (loadedClient.category) {
-          setCategoriesList((prev) =>
-            prev.includes(loadedClient.category)
-              ? prev
-              : [...prev, loadedClient.category]
-          );
+          // Make sure dropdown lists include the client's saved values
+          if (loadedClient.category) {
+            setCategoriesList((prev) =>
+              prev.includes(loadedClient.category)
+                ? prev
+                : [...prev, loadedClient.category]
+            );
+          }
+          if (loadedClient.client_tier) {
+            setClientTiers((prev) =>
+              prev.includes(loadedClient.client_tier)
+                ? prev
+                : [...prev, loadedClient.client_tier]
+            );
+          }
+          if (loadedClient.currency) {
+            setCurrenciesList((prev) =>
+              prev.includes(loadedClient.currency)
+                ? prev
+                : [...prev, loadedClient.currency]
+            );
+          }
+        } else {
+          toast.error("Client not found");
         }
-        if (loadedClient.client_tier) {
-          setClientTiers((prev) =>
-            prev.includes(loadedClient.client_tier)
-              ? prev
-              : [...prev, loadedClient.client_tier]
-          );
-        }
-        if (loadedClient.currency) {
-          setCurrenciesList((prev) =>
-            prev.includes(loadedClient.currency)
-              ? prev
-              : [...prev, loadedClient.currency]
-          );
-        }
-      } else {
-        toast.error("Client not found");
-      }
+      };
 
-      setIsLoading(false);
+      const loadClientForEdit = async () => {
+        try {
+          let existing = getClients().find((c) => c.id === clientIdToEdit);
+          if (isSupabaseUuid(clientIdToEdit)) {
+            try {
+              const remote = await loadClientOrganizationByIdFromSupabase(clientIdToEdit);
+              if (remote) existing = remote;
+            } catch (err) {
+              console.warn("Unable to load client organization from Supabase for edit:", err);
+            }
+          }
+          applyExistingClient(existing);
+        } finally {
+          if (!cancelled) setIsLoading(false);
+        }
+      };
+
+      void loadClientForEdit();
+      return () => {
+        cancelled = true;
+      };
     } else {
       // Generate new Client ID
       setIsLoading(true);
@@ -647,7 +672,7 @@ export default function AddClient() {
       console.log("[v0] Saving client data:", formData.company_name);
 
       const existingClient = clientIdToEdit
-        ? getClients().find((client) => client.id === clientIdToEdit)
+        ? loadedExistingClient || getClients().find((client) => client.id === clientIdToEdit)
         : undefined;
 
       const openingBal = formData.opening_balance
@@ -814,6 +839,7 @@ export default function AddClient() {
         id: persistedClientId,
         clientCode:
           provisionedClientCode ||
+          existingClient?.clientCode ||
           (clientIdToEdit ? getClients().find((c) => c.id === clientIdToEdit)?.clientCode : undefined),
         name: clientData.company_name || persistedClientId,
         ...clientData,
