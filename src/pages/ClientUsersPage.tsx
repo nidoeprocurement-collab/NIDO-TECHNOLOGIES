@@ -3295,10 +3295,17 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
             clientId: u.client_id,
             clientName: clientName || "",
             createdAt: u.created_at,
-            details: {
-              department: u.department,
-              designation: u.designation,
-            },
+            details: (() => {
+              const meta = (u.metadata && typeof u.metadata === "object" ? u.metadata : {}) as Record<string, unknown>;
+              return {
+                ...meta,
+                employeeId: u.client_employee_code || (typeof meta.employeeId === "string" ? meta.employeeId : ""),
+                jobTitle: u.designation || (typeof meta.jobTitle === "string" ? meta.jobTitle : ""),
+                department: u.department || (typeof meta.department === "string" ? meta.department : ""),
+                reportingManager: typeof meta.reportingManager === "string" ? meta.reportingManager : "",
+                gender: typeof meta.gender === "string" ? meta.gender : "",
+              };
+            })(),
           };
         }),
       );
@@ -3541,6 +3548,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
           status: updated.status === "Active" ? "Active" : "Inactive",
           client_role_id: matchedRoleId ?? null,
         });
+        await loadRemoteClientUsers();
       } catch (error) {
         window.alert(error instanceof Error ? error.message : "Could not update client user in Supabase.");
         return;

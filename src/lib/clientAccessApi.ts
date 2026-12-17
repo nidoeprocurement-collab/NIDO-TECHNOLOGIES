@@ -26,6 +26,7 @@ export interface SupabaseClientUser {
   department: string;
   designation: string;
   status: 'Active' | 'Inactive' | 'Suspended';
+  metadata?: Record<string, unknown>;
   last_login_at?: string | null;
   created_at?: string;
 }
@@ -56,7 +57,7 @@ export async function loadClientAccessDataFromSupabase(clientId?: string): Promi
   let usersQuery = supabase
     .from('client_users')
     .select(
-      'id,auth_user_id,client_id,client_employee_code,user_type,client_role_id,name,email,phone,department,designation,status,last_login_at,created_at',
+      'id,auth_user_id,client_id,client_employee_code,user_type,client_role_id,name,email,phone,department,designation,status,metadata,last_login_at,created_at',
     )
     .order('created_at', { ascending: false });
   if (clientId) usersQuery = usersQuery.eq('client_id', clientId);
@@ -121,6 +122,7 @@ export async function loadClientAccessDataFromSupabase(clientId?: string): Promi
       return 'Active' as const;
     })(),
     last_login_at: u.last_login_at ?? null,
+    metadata: (u.metadata && typeof u.metadata === 'object' ? u.metadata : {}) as Record<string, unknown>,
     created_at: u.created_at,
   }));
 
