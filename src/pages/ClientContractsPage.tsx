@@ -31,9 +31,12 @@ import autoTable from "jspdf-autotable";
 import {
   getClientContract,
   getClientContracts,
+  hydrateContractsFromSupabase,
   saveClientContract,
 } from "@/lib/clientDataStore";
-import { getClients } from "@/lib/clientStore";
+import { getClients, type StoredClient } from "@/lib/clientStore";
+import { loadClientOrganizationByIdFromSupabase } from "@/lib/clientOrganizationsApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { loadConfig, subscribeToConfig, syncConfigFromSupabase } from "@/lib/configService";
 import { formatAddressDetails } from "@/lib/addressTypes";
 import { useAuth } from "@/contexts/AuthContext";
@@ -1871,7 +1874,54 @@ export default function ClientContractsRoute() {
   const navigate = useNavigate();
   const searchParams = new URLSearchParams(location.search);
   const clientId = id || user?.clientId || "";
-  const client = getClients().find((item) => item.id === clientId);
+  const isRemoteClient = isSupabaseUuid(clientId);
+  const [remoteClient, setRemoteClient] = useState<StoredClient | null>(null);
+  const [loadingClient, setLoadingClient] = useState<boolean>(isRemoteClient);
+  const [, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!clientId) {
+      setRemoteClient(null);
+      setLoadingClient(false);
+      return;
+    }
+
+    if (!isRemoteClient) {
+      setRemoteClient(null);
+      setLoadingClient(false);
+      return;
+    }
+
+    setLoadingClient(true);
+    void (async () => {
+      try {
+        const [orgRes] = await Promise.allSettled([
+          loadClientOrganizationByIdFromSupabase(clientId),
+          hydrateContractsFromSupabase(),
+        ]);
+        if (cancelled) return;
+        if (orgRes.status === "fulfilled") {
+          setRemoteClient(orgRes.value);
+        } else {
+          setRemoteClient(getClients().find((item) => item.id === clientId) ?? null);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingClient(false);
+          setRefreshTick((v) => v + 1);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, isRemoteClient]);
+
+  const client = isRemoteClient
+    ? remoteClient || getClients().find((item) => item.id === clientId)
+    : getClients().find((item) => item.id === clientId);
   const contracts = getClientContracts(clientId);
   const contract = selectedContractId
     ? getClientContract(clientId, selectedContractId)
@@ -1883,6 +1933,14 @@ export default function ClientContractsRoute() {
     client.billingState || client.billing_state,
     client.billingPincode || client.billing_pincode,
   ].filter(Boolean).join(", ") : "";
+
+  if (loadingClient) {
+    return (
+      <div className="flex min-h-[260px] items-center justify-center bg-white text-sm text-gray-500">
+        Loading contracts...
+      </div>
+    );
+  }
 
   if (!client) {
     return (

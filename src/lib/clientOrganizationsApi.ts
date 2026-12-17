@@ -70,7 +70,7 @@ export function mapDbClientOrgToStoredClient(row: DbClientOrganizationRow): Stor
 }
 
 const CLIENT_ORG_LIST_COLUMNS =
-  'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,status,archived_at,created_at,updated_at';
+  'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,billing_city,status,archived_at,created_at,updated_at';
 
 const CLIENT_ORG_DETAIL_COLUMNS =
   'id,client_code,nido_org_id,name,category,tier,rep_name,email,phone,mobile,website,tax_id,pan,billing_address,billing_city,billing_state,billing_pincode,contract_start_date,contract_end_date,status,archived_at,metadata,created_at,updated_at';
@@ -297,6 +297,7 @@ export async function updateClientOrganizationInSupabase(
     throw new Error(error.message || 'Unable to update client organization.');
   }
 
+  invalidateEgressCache('client_organizations');
   return mapDbClientOrgToStoredClient(data as DbClientOrganizationRow);
 }
 
