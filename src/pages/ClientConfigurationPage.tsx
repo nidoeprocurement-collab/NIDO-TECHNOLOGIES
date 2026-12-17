@@ -8,6 +8,7 @@ import { archiveClientById } from "@/lib/clientStore";
 import { getPortalRoles, getPortalUsersByClient, updatePortalUser, type PortalUser } from "@/lib/portalUserStore";
 import {
   getClientGeneralSettings,
+  hydrateClientGeneralSettingsFromSupabase,
   saveClientGeneralSettings,
   type ClientGeneralSettings,
 } from "@/lib/clientConfigurationStore";
@@ -47,9 +48,18 @@ export default function ClientConfigurationPage({ clientId = "CLI-DEFAULT" }: { 
   );
 
   useEffect(() => {
+    let active = true;
     const saved = getClientGeneralSettings(clientId);
     setSavedNotifications(saved);
     setNotifications(saved);
+    void hydrateClientGeneralSettingsFromSupabase(clientId).then((remote) => {
+      if (!active) return;
+      setSavedNotifications(remote);
+      setNotifications(remote);
+    });
+    return () => {
+      active = false;
+    };
   }, [clientId]);
 
   const hasUnsavedGeneralChanges =

@@ -32,6 +32,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   addUserNote,
   getUserNotes,
+  hydrateUserNotesFromSupabase,
   NIDO_USER_NOTES_EVENT,
   type NidoUserNote,
 } from "@/lib/nidoUserNotesStore";
@@ -171,6 +172,7 @@ export default function NidoUserDetailPage() {
       if (userId) setNotes(getUserNotes(userId));
     };
     refreshNotes();
+    void hydrateUserNotesFromSupabase();
     window.addEventListener(NIDO_USER_NOTES_EVENT, refreshNotes);
     window.addEventListener("storage", refreshNotes);
     return () => {
