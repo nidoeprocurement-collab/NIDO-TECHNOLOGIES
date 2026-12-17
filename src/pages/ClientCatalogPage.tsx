@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Download, Filter, MoreVertical, Search, X, ZoomIn, Package, Clock, Shield, Cpu, HardDrive, Monitor, Printer, Wifi, FileText, Settings2, Timer, ChevronLeft, Eye, Pencil, AlertTriangle } from "lucide-react";
 import { getCatalogProducts, CatalogProduct } from "@/lib/catalogStore";
 import { getAllVendorProducts, type VendorProduct } from "@/lib/vendorStore";
-import { getVendorById, getVendors } from "@/lib/vendorDataStore";
+import { getVendorById, getVendors, replaceVendorsFromSupabase } from "@/lib/vendorDataStore";
 import {
   getClientCatalog,
   saveClientCatalog,
@@ -20,6 +20,7 @@ import {
 } from "@/lib/clientCatalogApi";
 import { loadMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
+import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { loadClientPricingSettingsFromSupabase } from "@/lib/clientPriceEngineApi";
 import { loadClientAccessDataFromSupabase } from "@/lib/clientAccessApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
@@ -1554,7 +1555,20 @@ function AddNewProductModal({
                       <td className="px-4 py-3.5">
                         <PreferredVendorsDropdown
                           values={row.preferredVendorIds}
-                          vendors={computeVendorComparisons(row.product.masterProductCode, row.product.category)}
+                          vendors={(() => {
+                            const liveVendors = getVendors().filter((v) => !v.archived);
+                            const liveByKey = new Map<string, (typeof liveVendors)[number]>();
+                            liveVendors.forEach((v) => {
+                              liveByKey.set(v.id.trim().toLowerCase(), v);
+                              if (v.vendorCode) liveByKey.set(v.vendorCode.trim().toLowerCase(), v);
+                            });
+                            return computeVendorComparisons(row.product.masterProductCode, row.product.category)
+                              .filter((comp) => liveByKey.has(comp.vendorId.trim().toLowerCase()))
+                              .map((comp) => {
+                                const live = liveByKey.get(comp.vendorId.trim().toLowerCase());
+                                return live?.name ? { ...comp, vendorName: live.name } : comp;
+                              });
+                          })()}
                           onToggle={(vendorId) => toggleRowPreferredVendor(row.product.id, vendorId)}
                         />
                       </td>
@@ -1673,11 +1687,15 @@ export default function ClientCatalogPage({ clientId = "CLI-DEFAULT" }: { client
     try {
       await loadMasterCatalogueFromSupabase();
       await migrateLocalClientCatalogToSupabaseIfNeeded(clientId);
-      const [loadedCatalog] = await Promise.all([
+      const [loadedCatalog, , , loadedVendors] = await Promise.all([
         loadClientCatalogFromSupabase(clientId),
         loadVendorProductsFromSupabase(),
         loadClientPricingSettingsFromSupabase(clientId),
+        loadVendorsFromSupabase().catch(() => null),
       ]);
+      if (Array.isArray(loadedVendors)) {
+        replaceVendorsFromSupabase(loadedVendors);
+      }
       skipNextSave.current = true;
       setProducts(loadedCatalog);
     } catch (err) {
