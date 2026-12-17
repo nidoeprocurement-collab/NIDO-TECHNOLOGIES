@@ -93,10 +93,19 @@ export default function OrderDetailsSummaryCard({
             <span style={valueStyle}>{formatPrice(pricing.preTaxSubtotal)}</span>
           </div>
         )}
-        <div style={rowStyle}>
-          <span style={labelStyle}>GST</span>
-          <span style={valueStyle}>{formatPrice(pricing.totalGst)}</span>
-        </div>
+        {pricing.slabs.length > 0 ? (
+          pricing.slabs.map((slab) => (
+            <div key={slab.rate} style={rowStyle}>
+              <span style={labelStyle}>Tax ({slab.rate}%)</span>
+              <span style={valueStyle}>{formatPrice(slab.gst)}</span>
+            </div>
+          ))
+        ) : (
+          <div style={rowStyle}>
+            <span style={labelStyle}>Tax</span>
+            <span style={valueStyle}>{formatPrice(pricing.totalGst)}</span>
+          </div>
+        )}
         {pricing.shippingDeliveryFee > 0 && (
           <div style={rowStyle}>
             <span style={labelStyle}>Shipping / delivery</span>

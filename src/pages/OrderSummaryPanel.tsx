@@ -150,10 +150,19 @@ export default function OrderSummaryPanel({
                 <span className="text-gray-500">Subtotal after discounts</span>
                 <span className="font-medium text-gray-900">{formatPrice(discountedSubtotal)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Tax</span>
-                <span className="font-medium text-gray-900">{formatPrice(totalGst)}</span>
-              </div>
+              {gstSlabs.length > 0 ? (
+                gstSlabs.map((sl) => (
+                  <div key={sl.rate} className="flex justify-between">
+                    <span className="text-gray-500">Tax ({sl.rate}%)</span>
+                    <span className="font-medium text-gray-900">{formatPrice(sl.gst)}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Tax</span>
+                  <span className="font-medium text-gray-900">{formatPrice(totalGst)}</span>
+                </div>
+              )}
               {shippingDeliveryFee > 0 && (
                 <div className="flex justify-between">
                   <span className="text-gray-500">Shipping / Delivery Fee</span>

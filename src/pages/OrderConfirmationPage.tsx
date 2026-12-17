@@ -327,7 +327,7 @@ export default function OrderConfirmationPage() {
               {gstSlabs.length > 0 ? (
                 gstSlabs.map(sl => (
                   <div key={sl.rate} className="flex justify-between text-sm">
-                    <span className="text-gray-500">GST ({sl.rate}%)</span>
+                    <span className="text-gray-500">Tax ({sl.rate}%)</span>
                     <span className="text-gray-700 font-medium">{formatPrice(sl.gst)}</span>
                   </div>
                 ))

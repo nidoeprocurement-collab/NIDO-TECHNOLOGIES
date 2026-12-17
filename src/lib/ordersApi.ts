@@ -136,7 +136,7 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
             : 0;
     const rawGstRate = item.gst_rate !== null && item.gst_rate !== undefined ? Number(item.gst_rate) : undefined;
     const resolvedGstRate =
-      rawGstRate !== undefined && Number.isFinite(rawGstRate) && (rawGstRate > 0 || Number(row.total_gst) === 0)
+      rawGstRate !== undefined && Number.isFinite(rawGstRate) && rawGstRate >= 0
         ? rawGstRate
         : undefined;
 
