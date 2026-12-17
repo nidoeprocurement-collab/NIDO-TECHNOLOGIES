@@ -1113,7 +1113,8 @@ function getDisplayedUserId(user: UserRecord, rowIndex: number) {
   return `UI-${String(displayIndex).padStart(5, "0")}`;
 }
 
-function EditUserPage({ clientId, clientName, availableRoles, user, onBack, onSave }: { clientId?: string; clientName?: string; availableRoles?: PortalRole[]; user: UserRecord; onBack: () => void; onSave: (updated: UserRecord) => void }) {
+function EditUserPage({ clientId, clientName, availableRoles, user, onBack, onSave }: { clientId?: string; clientName?: string; availableRoles?: PortalRole[]; user: UserRecord; onBack: () => void; onSave: (updated: UserRecord) => boolean | void | Promise<boolean | void> }) {
+  const [saving, setSaving] = useState(false);
   const roleOptions = availableRoles ?? getPortalRoles(clientId || "");
   const modalTabs = ["Overview", "Permissions", "Expenses", "Assigned Devices"];
   const [activeTab, setActiveTab] = useState("Overview");
@@ -1223,7 +1224,8 @@ function EditUserPage({ clientId, clientName, availableRoles, user, onBack, onSa
     (d) => (d.name.toLowerCase().includes(deviceSearch.toLowerCase()) || d.sku.toLowerCase().includes(deviceSearch.toLowerCase())) && !assignedDevices.some((a) => a.sku === d.sku)
   );
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     if (!isValidPhoneNumber(form.phone)) {
       setNotification("Phone number must contain exactly 10 digits.");
       return;
@@ -1232,31 +1234,38 @@ function EditUserPage({ clientId, clientName, availableRoles, user, onBack, onSa
     const initials = nameParts.length >= 2
       ? (nameParts[0][0] + nameParts[nameParts.length - 1][0]).toUpperCase()
       : form.fullName.slice(0, 2).toUpperCase();
-    onSave({
-      ...user,
-      name: form.fullName || user.name,
-      role: form.role || user.role,
-      email: form.email || user.email,
-      phone: form.phone,
-      status: form.status,
-      initials,
-      details: {
-        ...savedDetails,
-        employeeId: form.employeeId,
-        jobTitle: form.jobTitle,
-        department: form.department,
-        reportingManager: form.reportingManager,
-        gender: form.gender,
-        joiningDate: form.joiningDate,
-        orgAccess: form.orgAccess,
-        dataVisibility: form.dataVisibility,
-        locationAccess: form.locationAccess,
-        expenseForm: { ...expenseForm },
-        assignedDevices: [...assignedDevices],
-        permissions: [...inheritedPermissions],
-      },
-    });
-    onBack();
+    setSaving(true);
+    try {
+      const ok = await onSave({
+        ...user,
+        name: form.fullName || user.name,
+        role: form.role || user.role,
+        email: form.email || user.email,
+        phone: form.phone,
+        status: form.status,
+        initials,
+        details: {
+          ...savedDetails,
+          employeeId: form.employeeId,
+          jobTitle: form.jobTitle,
+          department: form.department,
+          reportingManager: form.reportingManager,
+          gender: form.gender,
+          joiningDate: form.joiningDate,
+          orgAccess: form.orgAccess,
+          dataVisibility: form.dataVisibility,
+          locationAccess: form.locationAccess,
+          expenseForm: { ...expenseForm },
+          assignedDevices: [...assignedDevices],
+          permissions: [...inheritedPermissions],
+        },
+      });
+      if (ok !== false) {
+        onBack();
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const inputCls = "w-full px-2 py-2 text-xs border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-400 placeholder-gray-300 bg-white";
@@ -1283,8 +1292,8 @@ function EditUserPage({ clientId, clientName, availableRoles, user, onBack, onSa
             </div>
           </div>
           <div className="flex items-center gap-2 mt-0.5">
-            <button onClick={onBack} className="px-4 py-2 text-xs border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-50 transition-colors">Cancel</button>
-            <button onClick={handleSave} className="px-4 py-2 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition-colors">Save Changes</button>
+            <button onClick={onBack} disabled={saving} className="px-4 py-2 text-xs border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-50 disabled:opacity-50 transition-colors">Cancel</button>
+            <button onClick={() => { void handleSave(); }} disabled={saving} className="px-4 py-2 text-xs bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-medium rounded-lg transition-colors">{saving ? "Saving..." : "Save Changes"}</button>
           </div>
         </div>
         {/* Tabs */}
@@ -3304,6 +3313,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
                 department: u.department || (typeof meta.department === "string" ? meta.department : ""),
                 reportingManager: typeof meta.reportingManager === "string" ? meta.reportingManager : "",
                 gender: typeof meta.gender === "string" ? meta.gender : "",
+                joiningDate: typeof meta.joiningDate === "string" ? meta.joiningDate : typeof meta.joining_date === "string" ? meta.joining_date : "",
               };
             })(),
           };
@@ -3555,7 +3565,7 @@ export default function ClientUsersPage({ clientId, clientName }: { clientId?: s
         await loadRemoteClientUsers();
       } catch (error) {
         window.alert(error instanceof Error ? error.message : "Could not update client user in Supabase.");
-        return;
+        return false;
       }
     }
     const portalUser = getPortalUsersByClient(clientId || "").find(item => item.id === updated.id);
