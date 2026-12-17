@@ -222,7 +222,6 @@ function MetricCard({
   color,
   values,
   onClick,
-  portalMode = false,
 }: {
   label: string;
   value: string | number;
@@ -232,30 +231,25 @@ function MetricCard({
   color: string;
   values: number[];
   onClick?: () => void;
-  portalMode?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={
-        portalMode
-          ? "group min-w-0 rounded-2xl border border-indigo-100/80 bg-white/95 p-4 text-left shadow-sm shadow-indigo-100/40 transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md hover:shadow-indigo-100/70"
-          : "group min-w-0 rounded-xl border border-gray-200 bg-white p-3 text-left shadow-[0_1px_2px_rgba(16,24,40,0.02)] transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md"
-      }
+      className="group min-w-0 rounded-2xl border border-indigo-100/80 bg-white/95 p-4 text-left shadow-sm shadow-indigo-100/40 transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md hover:shadow-indigo-100/70"
     >
       <div className="flex items-start gap-3">
-        <span className={`flex h-9 w-9 shrink-0 items-center justify-center ${portalMode ? "rounded-xl ring-1 ring-inset ring-black/5" : "rounded-full"} ${color}`}>{icon}</span>
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ring-black/5 ${color}`}>{icon}</span>
         <span className="min-w-0">
-          <span className={`block truncate text-[10px] font-semibold ${portalMode ? "uppercase tracking-wider text-slate-500" : "text-gray-500"}`}>{label}</span>
-          <span className={`mt-0.5 block text-xl font-bold leading-6 ${portalMode ? "text-slate-900" : "text-gray-900"}`}>{value}</span>
+          <span className="block truncate text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</span>
+          <span className="mt-0.5 block text-xl font-bold leading-6 text-slate-900">{value}</span>
           <span className={`mt-1 block text-[10px] font-medium ${positive ? "text-emerald-600" : "text-red-500"}`}>
             {positive ? "↑" : "↓"} {change} <span className="font-normal text-gray-400">vs last 30 days</span>
           </span>
         </span>
       </div>
       <div className="mt-2">
-        <Sparkline values={values} color={portalMode ? (positive ? "#4f46e5" : "#f59e0b") : (positive ? "#7c3aed" : "#f59e0b")} />
+        <Sparkline values={values} color={positive ? "#4f46e5" : "#f59e0b"} />
       </div>
     </button>
   );
@@ -266,24 +260,18 @@ function Panel({
   action,
   children,
   className = "",
-  portalMode = false,
 }: {
   title: string;
   action?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-  portalMode?: boolean;
 }) {
   return (
     <section
-      className={
-        portalMode
-          ? `flex flex-col rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-sm shadow-slate-200/40 transition-shadow hover:shadow-md ${className}`
-          : `rounded-xl border border-gray-200 bg-white p-3.5 ${className}`
-      }
+      className={`flex flex-col rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-sm shadow-slate-200/40 transition-shadow hover:shadow-md ${className}`}
     >
-      <div className={`mb-3 flex shrink-0 items-center justify-between gap-3 ${portalMode ? "border-b border-slate-100 pb-2.5" : ""}`}>
-        <h2 className={`text-xs font-bold ${portalMode ? "tracking-tight text-slate-900" : "text-gray-900"}`}>{title}</h2>
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 pb-2.5">
+        <h2 className="text-xs font-bold tracking-tight text-slate-900">{title}</h2>
         {action}
       </div>
       {children}
@@ -983,18 +971,18 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
   };
 
   return (
-    <div className={portalMode ? "min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50/35 to-violet-50/30 text-slate-900" : "min-h-screen bg-[#fcfcfd] text-gray-900"}>
-      <div className={portalMode ? "border-b border-indigo-100/80 bg-white/90 px-3 backdrop-blur-sm sm:px-5" : "border-b border-gray-200 bg-white px-3 sm:px-5"}>
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-indigo-50/35 to-violet-50/30 text-slate-900">
+      <div className="border-b border-indigo-100/80 bg-white/90 px-3 backdrop-blur-sm sm:px-5">
         <div className={`flex ${activeTab === "Contracts" ? "w-full flex-wrap items-center gap-x-1" : "items-center gap-1 overflow-x-auto"}`}>
           {(portalMode ? ["Overview"] : visibleAdminTabs).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setActiveTab(tab)}
-              className={`relative whitespace-nowrap font-semibold transition-colors ${activeTab === tab ? (portalMode ? "text-indigo-700" : "text-blue-600") : "text-gray-600 hover:text-gray-900"} ${activeTab === "Contracts" ? "flex min-w-[84px] flex-1 items-center justify-center px-2 py-2.5 text-center text-[10px]" : "px-3 py-3 text-[11px]"}`}
+              className={`relative whitespace-nowrap font-semibold transition-colors ${activeTab === tab ? "text-indigo-700" : "text-gray-600 hover:text-gray-900"} ${activeTab === "Contracts" ? "flex min-w-[84px] flex-1 items-center justify-center px-2 py-2.5 text-center text-[10px]" : "px-3 py-3 text-[11px]"}`}
             >
               {tab}
-              {activeTab === tab && <span className={`absolute inset-x-1 bottom-0 h-0.5 rounded-t-full ${portalMode ? "bg-indigo-600" : "bg-blue-600"}`} />}
+              {activeTab === tab && <span className="absolute inset-x-1 bottom-0 h-0.5 rounded-t-full bg-indigo-600" />}
             </button>
           ))}
         </div>
@@ -1015,29 +1003,25 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
         </div>
       ) : (
         <main className="mx-auto max-w-[1400px] px-3 py-4 sm:px-5 lg:px-7">
-          <div className={portalMode ? "rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-violet-950 p-5 text-white shadow-lg shadow-indigo-950/10 sm:p-6" : ""}>
+          <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-violet-950 p-5 text-white shadow-lg shadow-indigo-950/10 sm:p-6">
             <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
               <div>
-                <h1 className={`text-xl font-bold tracking-tight sm:text-2xl ${portalMode ? "text-white" : ""}`}>Welcome back, {portalMode ? user?.name || "there" : client.name}! <span aria-hidden="true">👋</span></h1>
-                <p className={`mt-1 text-xs ${portalMode ? "text-indigo-200" : "text-gray-500"}`}>Here's what's happening with your account today.</p>
+                <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">Welcome back, {portalMode ? user?.name || "there" : client.name}! <span aria-hidden="true">👋</span></h1>
+                <p className="mt-1 text-xs text-indigo-200">Here's what's happening with your account today.</p>
               </div>
             </header>
 
             <div className="mt-5 flex flex-wrap items-center gap-1.5">
-              <span className={`mr-2 text-[10px] font-semibold ${portalMode ? "text-indigo-200" : "text-gray-500"}`}>Time Period</span>
+              <span className="mr-2 text-[10px] font-semibold text-indigo-200">Time Period</span>
               {PERIODS.map((item) => (
                 <button
                   key={item}
                   type="button"
                   onClick={() => { setPeriod(item); setShowCustomPicker(false); }}
                   className={`rounded-lg border px-4 py-2 text-[10px] font-semibold transition ${
-                    portalMode
-                      ? period === item
-                        ? "border-white/30 bg-white text-indigo-950 shadow-sm"
-                        : "border-white/15 bg-white/10 text-indigo-100 hover:bg-white/20"
-                      : period === item
-                        ? "border-blue-200 bg-blue-50 text-blue-700"
-                        : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                    period === item
+                      ? "border-white/30 bg-white text-indigo-950 shadow-sm"
+                      : "border-white/15 bg-white/10 text-indigo-100 hover:bg-white/20"
                   }`}
                 >
                   {item}
@@ -1048,13 +1032,9 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
                   type="button"
                   onClick={() => { setPeriod("Custom"); setShowCustomPicker((visible) => !visible); }}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[10px] font-semibold transition ${
-                    portalMode
-                      ? period === "Custom"
-                        ? "border-white/30 bg-white text-indigo-950 shadow-sm"
-                        : "border-white/15 bg-white/10 text-indigo-100 hover:bg-white/20"
-                      : period === "Custom"
-                        ? "border-blue-200 bg-blue-50 text-blue-700"
-                        : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                    period === "Custom"
+                      ? "border-white/30 bg-white text-indigo-950 shadow-sm"
+                      : "border-white/15 bg-white/10 text-indigo-100 hover:bg-white/20"
                   }`}
                 >
                   Custom <CalendarDays size={12} />
@@ -1099,34 +1079,34 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
                 <button
                   type="button"
                   onClick={() => { setPeriod("Year"); setCustomStartDate(""); setCustomEndDate(""); setShowCustomPicker(false); }}
-                  className={`ml-1 rounded-md p-2 transition ${portalMode ? "text-indigo-200 hover:bg-white/10 hover:text-white" : "text-gray-400 hover:bg-gray-100 hover:text-gray-700"}`}
+                  className="ml-1 rounded-md p-2 text-indigo-200 transition hover:bg-white/10 hover:text-white"
                   title="Reset period"
                 >
                   <RefreshCw size={13} />
                 </button>
               )}
             </div>
-            <p className={`mt-2 text-[10px] ${validDateRange ? (portalMode ? "text-indigo-200/90" : "text-gray-500") : "text-red-400"}`}>
-              Data shown below: <span className={`font-semibold ${portalMode ? "text-white" : ""}`}>{formatDateRange(selectedDateRange)}</span>
+            <p className={`mt-2 text-[10px] ${validDateRange ? "text-indigo-200/90" : "text-red-400"}`}>
+              Data shown below: <span className="font-semibold text-white">{formatDateRange(selectedDateRange)}</span>
             </p>
           </div>
 
           {visibleKpiCount > 0 && (
-            <div className={`${portalMode ? "mt-4" : "mt-3"} grid gap-3 ${adaptiveGridCols(visibleKpiCount, 5)}`}>
+            <div className={`mt-4 grid gap-3 ${adaptiveGridCols(visibleKpiCount, 5)}`}>
               {canViewOverviewModule("Overview - Total Orders") && (
-                <MetricCard portalMode={portalMode} label="Total Orders" value={periodOrders.length} change={`${periodOrders.length ? 100 : 0}%`} icon={<ShoppingCart size={18} className="text-violet-600" />} color="bg-violet-50" values={periodOrders.map((_, i) => i + 1)} onClick={() => openOverviewLink("/portal/orders", "Orders")} />
+                <MetricCard label="Total Orders" value={periodOrders.length} change={`${periodOrders.length ? 100 : 0}%`} icon={<ShoppingCart size={18} className="text-violet-600" />} color="bg-violet-50" values={periodOrders.map((_, i) => i + 1)} onClick={() => openOverviewLink("/portal/orders", "Orders")} />
               )}
               {canViewOverviewModule("Overview - Total Spent") && (
-                <MetricCard portalMode={portalMode} label="Total Spent" value={formatMoney(totalSpend, currency)} change={`${totalSpend ? 100 : 0}%`} icon={<CircleDollarSign size={19} className="text-emerald-600" />} color="bg-emerald-50" values={periodOrders.map((order) => order.amountNum)} positive={true} onClick={() => openOverviewLink("/portal/reports", "Orders")} />
+                <MetricCard label="Total Spent" value={formatMoney(totalSpend, currency)} change={`${totalSpend ? 100 : 0}%`} icon={<CircleDollarSign size={19} className="text-emerald-600" />} color="bg-emerald-50" values={periodOrders.map((order) => order.amountNum)} positive={true} onClick={() => openOverviewLink("/portal/reports", "Orders")} />
               )}
               {canViewOverviewModule("Overview - Products") && (
-                <MetricCard portalMode={portalMode} label="Products" value={catalog.length} change={`${catalog.length ? 100 : 0}%`} icon={<Package size={18} className="text-blue-600" />} color="bg-blue-50" values={catalog.map((_, i) => i + 1)} onClick={() => openOverviewLink("/portal/catalog", "Catalog")} />
+                <MetricCard label="Products" value={catalog.length} change={`${catalog.length ? 100 : 0}%`} icon={<Package size={18} className="text-blue-600" />} color="bg-blue-50" values={catalog.map((_, i) => i + 1)} onClick={() => openOverviewLink("/portal/catalog", "Catalog")} />
               )}
               {canViewOverviewModule("Overview - Invoices") && (
-                <MetricCard portalMode={portalMode} label="Invoices" value={periodInvoices.length} change={`${periodInvoices.length ? 100 : 0}%`} icon={<Receipt size={18} className="text-orange-600" />} color="bg-orange-50" values={periodInvoices.map((invoice) => invoice.grandTotal)} positive={false} onClick={() => openOverviewLink("/portal/invoices", "Documents")} />
+                <MetricCard label="Invoices" value={periodInvoices.length} change={`${periodInvoices.length ? 100 : 0}%`} icon={<Receipt size={18} className="text-orange-600" />} color="bg-orange-50" values={periodInvoices.map((invoice) => invoice.grandTotal)} positive={false} onClick={() => openOverviewLink("/portal/invoices", "Documents")} />
               )}
               {canViewOverviewModule("Overview - Open Support Tickets") && (
-                <MetricCard portalMode={portalMode} label="Open Support Tickets" value={periodTickets.filter((ticket) => !["resolved", "closed"].includes(ticket.status.toLowerCase())).length} change={`${periodTickets.length ? 100 : 0}%`} icon={<Headphones size={18} className="text-violet-600" />} color="bg-violet-50" values={periodTickets.map((_, i) => i + 1)} onClick={() => navigate(portalMode ? "/portal/support" : "/support/tickets")} />
+                <MetricCard label="Open Support Tickets" value={periodTickets.filter((ticket) => !["resolved", "closed"].includes(ticket.status.toLowerCase())).length} change={`${periodTickets.length ? 100 : 0}%`} icon={<Headphones size={18} className="text-violet-600" />} color="bg-violet-50" values={periodTickets.map((_, i) => i + 1)} onClick={() => navigate(portalMode ? "/portal/support" : "/support/tickets")} />
               )}
             </div>
           )}
@@ -1134,7 +1114,7 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
           {visibleSummaryRowCount > 0 && (
             <div className={`mt-3 grid gap-3 ${adaptiveGridCols(visibleSummaryRowCount, 3)}`}>
               {canViewOverviewModule("Company Information") && (
-                <Panel portalMode={portalMode} title="Company Information" action={<span className="rounded bg-emerald-50 px-2 py-1 text-[9px] font-semibold capitalize text-emerald-600">{client.status || "Active"}</span>}>
+                <Panel title="Company Information" action={<span className="rounded bg-emerald-50 px-2 py-1 text-[9px] font-semibold capitalize text-emerald-600">{client.status || "Active"}</span>}>
                   <div className="flex items-start gap-3 pb-3 border-b border-gray-100">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-50 text-sm font-semibold text-violet-700">{client.client_logo_url ? <img src={client.client_logo_url} alt="" className="h-full w-full rounded-full object-cover" /> : initials}</div>
                     <div className="min-w-0">
@@ -1194,12 +1174,12 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
                     <DetailRow label="Contract Start Date" value={formatDate(startDate)} />
                     <DetailRow label="Contract End Date" value={formatDate(endDate)} />
                   </div>
-                  <div className={`${portalMode ? "mt-auto pt-3" : "mt-3"} flex gap-2`}>
-                    <button type="button" onClick={() => goTo("Contracts")} className={portalMode ? "flex-1 rounded-xl bg-indigo-600 py-2.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-indigo-700" : "flex-1 rounded border border-violet-200 bg-violet-50 py-1.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-100"}>
+                  <div className="mt-auto pt-3 flex gap-2">
+                    <button type="button" onClick={() => goTo("Contracts")} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-indigo-700">
                       View Contracts
                     </button>
                     {!portalMode && (
-                      <button type="button" onClick={() => navigate(`/clients/${client.id}/edit`)} className="flex-1 rounded border border-gray-200 bg-white py-1.5 text-[10px] font-semibold text-gray-700 hover:bg-gray-50">
+                      <button type="button" onClick={() => navigate(`/clients/${client.id}/edit`)} className="flex-1 rounded-xl border border-slate-200 bg-white py-2.5 text-[11px] font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50">
                         Edit Client
                       </button>
                     )}
@@ -1208,64 +1188,40 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
               )}
 
               {canViewOverviewModule("Orders Overview") && (
-                <Panel portalMode={portalMode} title="Orders Overview" action={<button type="button" onClick={() => goTo("Orders")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>View All Orders</button>}>
-                  {portalMode ? (
-                    <OrdersDonutChart
-                      statusCounts={statusCounts}
-                      totalOrders={periodOrders.length}
-                      totalStatusCount={totalStatusCount}
-                      onSelect={() => goTo("Orders")}
-                    />
-                  ) : (
-                    <div className="flex min-h-[138px] items-center gap-4">
-                      <div className="relative flex h-32 w-32 shrink-0 items-center justify-center rounded-full" style={{ background: `conic-gradient(#10b981 0 ${((statusCounts[0].count / totalStatusCount) * 100)}%, #2563eb ${((statusCounts[0].count / totalStatusCount) * 100)}% ${((statusCounts[0].count + statusCounts[1].count) / totalStatusCount) * 100}%, #f59e0b ${((statusCounts[0].count + statusCounts[1].count) / totalStatusCount) * 100}% ${((statusCounts[0].count + statusCounts[1].count + statusCounts[2].count) / totalStatusCount) * 100}%, #7c3aed ${((statusCounts[0].count + statusCounts[1].count + statusCounts[2].count) / totalStatusCount) * 100}% 100%)` }}>
-                        <div className="flex h-20 w-20 flex-col items-center justify-center rounded-full bg-white"><span className="text-xl font-bold">{periodOrders.length}</span><span className="text-[9px] text-gray-500">Total Orders</span></div>
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-2 text-[10px]">
-                        {statusCounts.map((item, index) => {
-                          const colors = ["bg-emerald-500", "bg-blue-600", "bg-orange-500", "bg-violet-600"];
-                          return <div key={item.status} className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-gray-600"><i className={`h-2 w-2 rounded-full ${colors[index]}`} />{item.status}</span><strong>{item.count} <span className="font-normal text-gray-400">({Math.round((item.count / totalStatusCount) * 100)}%)</span></strong></div>;
-                        })}
-                      </div>
-                    </div>
-                  )}
+                <Panel title="Orders Overview" action={<button type="button" onClick={() => goTo("Orders")} className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100">View All Orders</button>}>
+                  <OrdersDonutChart
+                    statusCounts={statusCounts}
+                    totalOrders={periodOrders.length}
+                    totalStatusCount={totalStatusCount}
+                    onSelect={() => goTo("Orders")}
+                  />
                 </Panel>
               )}
 
               {canViewOverviewModule("Account Summary") && (
-                <Panel portalMode={portalMode} title="Account Summary" action={<button type="button" onClick={() => goTo("Documents")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>View All Invoices</button>}>
-                  {portalMode ? (
-                    <div className="flex flex-1 flex-col justify-between gap-2 text-[11px]">
-                      <button type="button" onClick={() => goTo("Contracts")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
-                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100/80 text-violet-600"><BriefcaseBusiness size={15} /></span>Contracts</span>
-                        <strong className="text-sm font-bold text-slate-900">{contracts.length}</strong>
-                      </button>
-                      <button type="button" onClick={() => goTo("Services")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
-                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100/80 text-indigo-600"><Wrench size={15} /></span>Active Services</span>
-                        <strong className="text-sm font-bold text-slate-900">{activeServices.length}</strong>
-                      </button>
-                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
-                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100/80 text-blue-600"><FileText size={15} /></span>Uploaded Documents</span>
-                        <strong className="text-sm font-bold text-slate-900">{documents.length}</strong>
-                      </button>
-                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
-                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100/80 text-amber-600"><FileText size={15} /></span>Pending Invoices</span>
-                        <strong className="text-sm font-bold text-slate-900">{pendingInvoices.length}</strong>
-                      </button>
-                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-red-100 bg-red-50/50 px-3.5 py-2.5 text-left transition hover:border-red-200 hover:bg-red-50">
-                        <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-100 text-red-600"><CircleDollarSign size={15} /></span>Unpaid Amount</span>
-                        <strong className="text-sm font-bold text-red-600">{formatMoney(unpaidAmount, currency)}</strong>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 text-[10px]">
-                      <button type="button" onClick={() => goTo("Contracts")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><BriefcaseBusiness size={14} className="text-violet-600" />Contracts</span><strong>{contracts.length}</strong></button>
-                      <button type="button" onClick={() => goTo("Services")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><Wrench size={14} className="text-violet-600" />Active Services</span><strong>{activeServices.length}</strong></button>
-                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><FileText size={14} className="text-blue-500" />Uploaded Documents</span><strong>{documents.length}</strong></button>
-                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between border-b border-gray-100 pb-2 text-left hover:text-blue-600"><span className="flex items-center gap-2"><FileText size={14} className="text-orange-500" />Pending Invoices</span><strong>{pendingInvoices.length}</strong></button>
-                      <button type="button" onClick={() => goTo("Documents")} className="flex w-full items-center justify-between text-left hover:text-blue-600"><span className="flex items-center gap-2"><CircleDollarSign size={14} className="text-red-500" />Unpaid Amount</span><strong className="text-red-500">{formatMoney(unpaidAmount, currency)}</strong></button>
-                    </div>
-                  )}
+                <Panel title="Account Summary" action={<button type="button" onClick={() => goTo("Documents")} className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100">View All Invoices</button>}>
+                  <div className="flex flex-1 flex-col justify-between gap-2 text-[11px]">
+                    <button type="button" onClick={() => goTo("Contracts")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                      <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-100/80 text-violet-600"><BriefcaseBusiness size={15} /></span>Contracts</span>
+                      <strong className="text-sm font-bold text-slate-900">{contracts.length}</strong>
+                    </button>
+                    <button type="button" onClick={() => goTo("Services")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                      <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100/80 text-indigo-600"><Wrench size={15} /></span>Active Services</span>
+                      <strong className="text-sm font-bold text-slate-900">{activeServices.length}</strong>
+                    </button>
+                    <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                      <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100/80 text-blue-600"><FileText size={15} /></span>Uploaded Documents</span>
+                      <strong className="text-sm font-bold text-slate-900">{documents.length}</strong>
+                    </button>
+                    <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50">
+                      <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100/80 text-amber-600"><FileText size={15} /></span>Pending Invoices</span>
+                      <strong className="text-sm font-bold text-slate-900">{pendingInvoices.length}</strong>
+                    </button>
+                    <button type="button" onClick={() => goTo("Documents")} className="flex w-full flex-1 items-center justify-between rounded-xl border border-red-100 bg-red-50/50 px-3.5 py-2.5 text-left transition hover:border-red-200 hover:bg-red-50">
+                      <span className="flex items-center gap-2.5 font-medium text-slate-700"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-100 text-red-600"><CircleDollarSign size={15} /></span>Unpaid Amount</span>
+                      <strong className="text-sm font-bold text-red-600">{formatMoney(unpaidAmount, currency)}</strong>
+                    </button>
+                  </div>
                 </Panel>
               )}
             </div>
@@ -1274,7 +1230,7 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
           {visibleDetailsRowCount > 0 && (
             <div className={`mt-3 grid gap-3 ${adaptiveGridCols(visibleDetailsRowCount, 4)}`}>
               {canViewOverviewModule("Business & Tax Details") && (
-                <Panel portalMode={portalMode} title="Business & Tax Details">
+                <Panel title="Business & Tax Details">
                   <div className="divide-y divide-gray-50">
                     <DetailRow label="GST Treatment" value={client.gst_treatment || "—"} />
                     <DetailRow label="GSTIN" value={client.gstin || "—"} />
@@ -1288,7 +1244,7 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
               )}
 
               {canViewOverviewModule("Financial & Bank Details") && (
-                <Panel portalMode={portalMode} title="Financial & Bank Details">
+                <Panel title="Financial & Bank Details">
                   <div className="divide-y divide-gray-50">
                     <DetailRow label="Payment Terms" value={client.payment_terms || client.paymentTerms || "—"} />
                     <DetailRow label="TDS Rate" value={tdsRateDisplay} />
@@ -1301,7 +1257,7 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
               )}
 
               {canViewOverviewModule("Billing Address") && (
-                <Panel portalMode={portalMode} title="Billing Address">
+                <Panel title="Billing Address">
                   <div className="divide-y divide-gray-50">
                     <DetailRow label="Attention" value={billingAttention || "—"} />
                     <DetailRow label="Address Line 1" value={billingLine1 || "—"} />
@@ -1318,7 +1274,6 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
 
               {canViewOverviewModule("Shipping Address") && (
                 <Panel
-                  portalMode={portalMode}
                   title="Shipping Address"
                   action={
                     sameAddress ? (
@@ -1347,9 +1302,8 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
           {canViewOverviewModule("Documents") && (
             <div className="mt-3">
               <Panel
-                portalMode={portalMode}
                 title={`Documents (${activeDocuments.length})`}
-                action={<button type="button" onClick={() => goTo("Documents")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>{portalMode ? "View Invoices" : "Manage Documents"}</button>}
+                action={<button type="button" onClick={() => goTo("Documents")} className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100">{portalMode ? "View Invoices" : "Manage Documents"}</button>}
               >
                 <StoredDocumentList
                   documents={activeDocuments.map((doc) => ({
@@ -1369,12 +1323,12 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
           {visibleTablesRowCount > 0 && (
             <div className={`mt-3 grid gap-3 ${adaptiveGridCols(visibleTablesRowCount, 2)}`}>
               {canViewOverviewModule("Top Products") && (
-                <Panel portalMode={portalMode} title="Top Products" action={<button type="button" onClick={() => goTo("Catalog")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>View All Products</button>} className="overflow-hidden">
+                <Panel title="Top Products" action={<button type="button" onClick={() => goTo("Catalog")} className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100">View All Products</button>} className="overflow-hidden">
                   {topProducts.length === 0 ? <EmptyState message="No products have been assigned to this client yet." /> : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[460px] text-left text-[10px]">
                         <thead className="border-b border-gray-100 text-[9px] text-gray-500"><tr><th className="pb-2 font-semibold">Product</th><th className="pb-2 font-semibold">Category</th><th className="pb-2 font-semibold">Price</th><th className="pb-2 text-right font-semibold">Stock</th></tr></thead>
-                        <tbody>{topProducts.map((product) => <tr key={product.productCode} onClick={() => goTo("Catalog")} className={`cursor-pointer border-b border-gray-50 last:border-0 ${portalMode ? "hover:bg-indigo-50/40" : "hover:bg-gray-50"}`}><td className="py-2 font-semibold text-gray-800">{product.name}</td><td className="py-2 text-gray-500">{product.category || "—"}</td><td className="py-2 font-semibold text-gray-800">{product.price || "—"}</td><td className="py-2 text-right font-semibold text-emerald-600">{product.availability || "—"}</td></tr>)}</tbody>
+                        <tbody>{topProducts.map((product) => <tr key={product.productCode} onClick={() => goTo("Catalog")} className="cursor-pointer border-b border-gray-50 last:border-0 hover:bg-indigo-50/40"><td className="py-2 font-semibold text-gray-800">{product.name}</td><td className="py-2 text-gray-500">{product.category || "—"}</td><td className="py-2 font-semibold text-gray-800">{product.price || "—"}</td><td className="py-2 text-right font-semibold text-emerald-600">{product.availability || "—"}</td></tr>)}</tbody>
                       </table>
                     </div>
                   )}
@@ -1382,12 +1336,12 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
               )}
 
               {canViewOverviewModule("Recent Orders") && (
-                <Panel portalMode={portalMode} title="Recent Orders" action={<button type="button" onClick={() => goTo("Orders")} className={portalMode ? "rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100" : "text-[10px] font-semibold text-violet-700 hover:underline"}>View All Orders</button>} className="overflow-hidden">
+                <Panel title="Recent Orders" action={<button type="button" onClick={() => goTo("Orders")} className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100">View All Orders</button>} className="overflow-hidden">
                   {recentOrders.length === 0 ? <EmptyState message="No orders found for this client in the selected period." /> : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[470px] text-left text-[10px]">
                         <thead className="border-b border-gray-100 text-[9px] text-gray-500"><tr><th className="pb-2 font-semibold">Order ID</th><th className="pb-2 font-semibold">Date</th><th className="pb-2 font-semibold">Status</th><th className="pb-2 text-right font-semibold">Total</th><th /></tr></thead>
-                        <tbody>{recentOrders.map((order) => <tr key={order.id} onClick={() => portalMode ? navigate(`/portal/orders/${encodeURIComponent(order.id)}`) : goTo("Orders")} className={`cursor-pointer border-b border-gray-50 last:border-0 ${portalMode ? "hover:bg-indigo-50/40" : "hover:bg-gray-50"}`}><td className="py-2 font-semibold text-gray-800">{order.id}</td><td className="py-2 text-gray-500">{formatDate(order.date)}</td><td className="py-2"><span className={`rounded px-1.5 py-1 text-[9px] font-semibold ${orderStatusGroup(order.status) === "Completed" ? "bg-emerald-50 text-emerald-600" : orderStatusGroup(order.status) === "Cancelled" ? "bg-red-50 text-red-500" : "bg-blue-50 text-blue-600"}`}>{order.status}</span></td><td className="py-2 text-right font-semibold">{order.amount || formatMoney(order.amountNum, currency)}</td><td className="py-2 text-right text-gray-400"><ChevronRight size={13} className="inline" /></td></tr>)}</tbody>
+                        <tbody>{recentOrders.map((order) => <tr key={order.id} onClick={() => portalMode ? navigate(`/portal/orders/${encodeURIComponent(order.id)}`) : goTo("Orders")} className="cursor-pointer border-b border-gray-50 last:border-0 hover:bg-indigo-50/40"><td className="py-2 font-semibold text-gray-800">{order.id}</td><td className="py-2 text-gray-500">{formatDate(order.date)}</td><td className="py-2"><span className={`rounded px-1.5 py-1 text-[9px] font-semibold ${orderStatusGroup(order.status) === "Completed" ? "bg-emerald-50 text-emerald-600" : orderStatusGroup(order.status) === "Cancelled" ? "bg-red-50 text-red-500" : "bg-blue-50 text-blue-600"}`}>{order.status}</span></td><td className="py-2 text-right font-semibold">{order.amount || formatMoney(order.amountNum, currency)}</td><td className="py-2 text-right text-gray-400"><ChevronRight size={13} className="inline" /></td></tr>)}</tbody>
                       </table>
                     </div>
                   )}
@@ -1400,10 +1354,10 @@ export default function ClientDetailPageRedesigned({ portalMode = false }: Clien
             <div className="mt-3">
               <h2 className="mb-2 text-xs font-bold text-gray-900">Quick Links</h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <button type="button" onClick={() => openOverviewLink("/portal/catalog", "Catalog")} className={portalMode ? "flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md" : "flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-left hover:border-blue-200 hover:shadow-sm"}><span className={`flex h-9 w-9 items-center justify-center ${portalMode ? "rounded-xl" : "rounded-full"} bg-violet-50 text-violet-600`}><ShoppingCart size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Shop Products</strong><small className="block text-[9px] text-gray-500">Browse and purchase products easily.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
-                <button type="button" onClick={() => openOverviewLink("/portal/services", "Services")} className={portalMode ? "flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md" : "flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-left hover:border-blue-200 hover:shadow-sm"}><span className={`flex h-9 w-9 items-center justify-center ${portalMode ? "rounded-xl" : "rounded-full"} bg-blue-50 text-blue-600`}><Package size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Quick Services</strong><small className="block text-[9px] text-gray-500">Explore and order services.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
-                <button type="button" onClick={() => navigate(portalMode ? "/portal/support" : "/support/create")} className={portalMode ? "flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md" : "flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-left hover:border-blue-200 hover:shadow-sm"}><span className={`flex h-9 w-9 items-center justify-center ${portalMode ? "rounded-xl" : "rounded-full"} bg-violet-50 text-violet-600`}><TicketCheck size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Request Support</strong><small className="block text-[9px] text-gray-500">Raise a ticket and get assistance.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
-                <button type="button" onClick={() => openOverviewLink("/portal/reports", "Documents")} className={portalMode ? "flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md" : "flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 text-left hover:border-blue-200 hover:shadow-sm"}><span className={`flex h-9 w-9 items-center justify-center ${portalMode ? "rounded-xl" : "rounded-full"} bg-emerald-50 text-emerald-600`}><FileText size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Download Report</strong><small className="block text-[9px] text-gray-500">Review documents and invoices.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
+                <button type="button" onClick={() => openOverviewLink("/portal/catalog", "Catalog")} className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-violet-600"><ShoppingCart size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Shop Products</strong><small className="block text-[9px] text-gray-500">Browse and purchase products easily.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
+                <button type="button" onClick={() => openOverviewLink("/portal/services", "Services")} className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><Package size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Quick Services</strong><small className="block text-[9px] text-gray-500">Explore and order services.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
+                <button type="button" onClick={() => navigate(portalMode ? "/portal/support" : "/support/create")} className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-50 text-violet-600"><TicketCheck size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Request Support</strong><small className="block text-[9px] text-gray-500">Raise a ticket and get assistance.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
+                <button type="button" onClick={() => openOverviewLink("/portal/reports", "Documents")} className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><FileText size={17} /></span><span className="flex-1"><strong className="block text-[11px]">Download Report</strong><small className="block text-[9px] text-gray-500">Review documents and invoices.</small></span><ChevronRight size={14} className="text-gray-400" /></button>
               </div>
             </div>
           )}
