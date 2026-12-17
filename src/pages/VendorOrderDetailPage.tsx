@@ -1778,11 +1778,11 @@ export default function VendorOrderDetailPage() {
         let clientTier = String(localClient?.client_tier || localClient?.tier || "");
         if (!clientTier && linkedMasterOrder?.clientId && isSupabaseUuid(linkedMasterOrder.clientId)) {
           const { data } = await supabase
-            .from("clients")
-            .select("client_tier")
+            .from("client_organizations")
+            .select("tier")
             .eq("id", linkedMasterOrder.clientId)
             .maybeSingle();
-          clientTier = String((data as { client_tier?: string | null } | null)?.client_tier || "");
+          clientTier = String((data as { tier?: string | null } | null)?.tier || "");
         }
         const result = await resolveAndAssignPurchaseOrderLive({ clientTier: clientTier || "Standard" });
         if (!active || result.status !== "assigned" || !result.assignedEmployeeName) return;

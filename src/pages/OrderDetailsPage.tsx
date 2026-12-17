@@ -24,6 +24,7 @@ import {
   hydrateLiveAssignmentConfigFromSupabase,
   LIVE_ASSIGNMENT_UPDATED_EVENT,
   resolveAndAssignOrderLive,
+  resolveAndAssignPurchaseOrderLive,
 } from "@/lib/liveAssignmentStore";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
@@ -7739,6 +7740,39 @@ export default function MyOrderPage() {
                                             : { ...li, status: isDigitalDocumentProduct(li) ? "Provisioning" : "Processing" },
                                         );
                                         updatePO(po.poNumber, { status: "Confirmed", items: updatedLineItems });
+                                      }
+                                      try {
+                                        const localClient = getClients().find(
+                                          (c) => (order?.clientId && c.id === order.clientId) || (order?.client && c.name === order.client),
+                                        );
+                                        const poClientTier = String(localClient?.client_tier || localClient?.tier || "Standard");
+                                        const poAssignResult = await resolveAndAssignPurchaseOrderLive({ clientTier: poClientTier });
+                                        if (poAssignResult.status === "assigned" && poAssignResult.assignedEmployeeName) {
+                                          const assignedName = poAssignResult.assignedEmployeeName;
+                                          const assignedRole = poAssignResult.assignedRole || "—";
+                                          const initials = assignedName
+                                            .split(/\s+/)
+                                            .filter(Boolean)
+                                            .map((part) => part[0])
+                                            .join("")
+                                            .slice(0, 2)
+                                            .toUpperCase() || "PO";
+                                          const nextAssignment = {
+                                            assignedTo: assignedName,
+                                            initials,
+                                            role: assignedRole,
+                                            assignedOn: new Date().toISOString().split("T")[0],
+                                            notes: "Handles vendor coordination and purchase order fulfillment.",
+                                          };
+                                          await updatePOAndPersist(po.poNumber, {
+                                            metadata: {
+                                              ...(po.metadata || {}),
+                                              assignment: nextAssignment,
+                                            },
+                                          });
+                                        }
+                                      } catch {
+                                        // Leave PO auto-assignment to VendorOrderDetailPage fallback
                                       }
                                       const poAllDigital = (po.items || []).length > 0 && (po.items || []).every((li: any) => isDigitalDocumentProduct(li));
                                       const actor = getActivityActor("System Owner");
