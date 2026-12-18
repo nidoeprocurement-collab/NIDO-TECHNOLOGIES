@@ -4893,6 +4893,7 @@ export default function MyOrderPage() {
     const target = subOrders.find(s => s.id === subId);
     if (!isClientPortalUser) return;
     if (!target || !isPhysicalProduct(target) || !isReturnAllowed(target)) return;
+    const prevStatus = target.itemStatus;
     updateStatus(subId, "Return Request Raised", {
       returnRequestedAt: new Date().toISOString(),
       returnReason: reason,
@@ -4909,9 +4910,21 @@ export default function MyOrderPage() {
         notes: details,
       })
         .then(() => {
+          setOrders(prev => prev.map(ord => {
+            if (ord.id !== orderId) return ord;
+            const nextCartItems = (ord.cartItems || []).map((ci, idx) =>
+              getOrderSubOrderId(ord.id, ci, idx) === subId
+                ? { ...ci, itemStatus: "Return Request Raised" }
+                : ci,
+            );
+            return { ...ord, cartItems: nextCartItems };
+          }));
+          window.dispatchEvent(new CustomEvent("orderNotesUpdated", { detail: { orderId } }));
+          window.dispatchEvent(new Event("nidoOrdersRefreshRequested"));
           toast.success("Return request submitted to NIDO.");
         })
         .catch((err) => {
+          setSubOrders(prev => prev.map(s => (s.id === subId ? { ...s, itemStatus: prevStatus } : s)));
           toast.error(err instanceof Error ? err.message : "Failed to persist return request in Supabase.");
         });
     }
