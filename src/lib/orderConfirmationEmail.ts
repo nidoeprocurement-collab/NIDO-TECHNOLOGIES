@@ -558,7 +558,7 @@ export function buildOrderShippedEmail(params: SendOrderShippedEmailParams): {
                 <p style="margin:0;font-size:13px;color:#dbeafe;">Order <strong>#${safeOrderNo}</strong> is on the way.</p>
               </td>
               <td style="text-align:right;vertical-align:middle;padding-left:16px;">
-                <a href="${safeTrackOrderUrl}" style="display:inline-block;padding:10px 18px;background:#ffffff;color:#1d4ed8;font-size:13px;font-weight:700;text-decoration:none;border-radius:8px;white-space:nowrap;">Track Your Order</a>
+                <a href="${safeTrackOrderUrl}" style="display:inline-block;padding:10px 18px;background:#ffffff;color:#1d4ed8;font-size:13px;font-weight:700;text-decoration:none;border-radius:8px;white-space:nowrap;">View Details</a>
               </td>
             </tr>
           </table>
@@ -584,7 +584,7 @@ export function buildOrderShippedEmail(params: SendOrderShippedEmailParams): {
           </table>
 
           <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:14px 16px;font-size:13px;color:#1e3a8a;line-height:1.5;">
-            You can view full order details anytime by clicking <a href="${safeTrackOrderUrl}" style="color:#1d4ed8;font-weight:600;text-decoration:underline;">Track Your Order</a>, or contact us at <a href="mailto:info@nidotechnologies.in" style="color:#1d4ed8;font-weight:600;text-decoration:underline;">info@nidotechnologies.in</a>.
+            You can view full order details anytime by clicking <a href="${safeTrackOrderUrl}" style="color:#1d4ed8;font-weight:600;text-decoration:underline;">View Details</a>, or contact us at <a href="mailto:info@nidotechnologies.in" style="color:#1d4ed8;font-weight:600;text-decoration:underline;">info@nidotechnologies.in</a>.
           </div>
         </td>
       </tr>
@@ -605,7 +605,7 @@ export function buildOrderShippedEmail(params: SendOrderShippedEmailParams): {
     `Carrier / Courier: ${params.carrier || '—'}${params.courierMode ? ` (${params.courierMode})` : ''}`,
     ...(params.service ? [`Service Used: ${params.service}`] : []),
     ...(params.trackingUrl ? [`Carrier Tracking URL: ${params.trackingUrl}`] : []),
-    `Track Your Order: ${trackOrderUrl}`,
+    `View Details: ${trackOrderUrl}`,
   ];
 
   return {

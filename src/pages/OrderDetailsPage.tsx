@@ -5058,7 +5058,21 @@ export default function MyOrderPage() {
         actor,
         eventType: "status-change",
       });
-      const recipientEmail = String(order?.requesterEmail || provisionedClientEmails[0]?.value || "").trim();
+      const internalEmails = new Set(
+        getUsers()
+          .map(u => String(u.email || "").trim().toLowerCase())
+          .filter(Boolean),
+      );
+      if (user?.userScope === "nido_internal" && user?.email) {
+        internalEmails.add(user.email.trim().toLowerCase());
+      }
+      const requesterEmailClean = String(order?.requesterEmail || "").trim().toLowerCase();
+      const clientFallbackEmail =
+        provisionedClientEmails.find(e => !internalEmails.has(e.value.trim().toLowerCase()))?.value || "";
+      const recipientEmail =
+        requesterEmailClean && !internalEmails.has(requesterEmailClean)
+          ? requesterEmailClean
+          : clientFallbackEmail;
       if (recipientEmail) {
         const { href: resolvedHref } = resolveTrackingLink(normalizedTracking);
         void sendOrderShippedEmail({
