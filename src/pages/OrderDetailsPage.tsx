@@ -3731,8 +3731,8 @@ function cartItemsToSubOrders(
       category: item.category || "General",
       specs: Array.isArray(item.specs) ? item.specs : (item.specs ? [item.specs] : []),
       productCode: item.productCode || "",
-      referenceNumber: "",
-      serialNumber: Array.isArray(item.serialNumbers) && item.serialNumbers.length > 0 ? item.serialNumbers[0] : "",
+      referenceNumber: item.referenceNumber || "",
+      serialNumber: Array.isArray(item.serialNumbers) && item.serialNumbers.length > 0 ? item.serialNumbers.join(", ") : "",
       // Vendor snapshot — set at add-to-cart time by the client's vendor selection.
       selectedVendorId: item.selectedVendorId || null,
       selectedVendorName: item.selectedVendorName || null,

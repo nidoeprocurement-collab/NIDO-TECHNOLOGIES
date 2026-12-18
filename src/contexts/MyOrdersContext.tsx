@@ -82,6 +82,7 @@ export interface OrderCartItem {
   trackingNumber?: string;
   trackingLink?: string;
   dispatchNotes?: string;
+  referenceNumber?: string;
   serialNumbers?: string[];
   dispatchedQty?: number;
   deliveredQty?: number;

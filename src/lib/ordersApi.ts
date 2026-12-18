@@ -51,6 +51,7 @@ export interface DbProcurementOrderItemRow {
   tracking_number?: string | null;
   tracking_link?: string | null;
   dispatch_notes?: string | null;
+  reference_number?: string | null;
   serial_numbers?: string[] | null;
   dispatched_qty?: number | null;
   delivered_qty?: number | null;
@@ -181,6 +182,7 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
       trackingNumber: item.tracking_number ?? undefined,
       trackingLink: item.tracking_link ?? undefined,
       dispatchNotes: item.dispatch_notes ?? undefined,
+      referenceNumber: item.reference_number ?? undefined,
       serialNumbers: Array.isArray(item.serial_numbers) ? item.serial_numbers : undefined,
       dispatchedQty: typeof item.dispatched_qty === 'number' ? item.dispatched_qty : undefined,
       deliveredQty: typeof item.delivered_qty === 'number' ? item.delivered_qty : undefined,
@@ -272,7 +274,7 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
 }
 
 const PROCUREMENT_ORDER_SUMMARY_SELECT =
-  'id,order_number,client_id,client_name,po_number,approval_status,requester_user_id,requester_email,requester_name,ordered_for,defer_purchase_orders,requester_role,assigned_name,assigned_role,assigned_on,assignment_notes,assignment_completed,auto_assignment_status,order_date,order_time,status,sla_time,sla_alert,total_amount,initial_total_amount,total_amount_display,shipping_delivery_fee,platform_fee,subtotal,total_gst,total_discount,payment_method,payment_detail,payment_terms,order_notes,delivery_address,delivery_details,checkout_pricing_snapshot,created_at,updated_at,procurement_order_items(id,order_id,sub_order_id,client_id,master_catalogue_item_id,vendor_id,vendor_product_id,product_code,sku_code,product_name,category,product_type,physical_type,fulfillment_type,image,quantity,moq,unit_price,vendor_price,client_selling_price_excl_gst,landed_cost,checkout_unit_price_inclusive,checkout_unit_price_excl_gst,discount_pct,gst_rate,line_total,selected_vendor_name,item_status,cancel_reason,tracking_number,tracking_link,dispatched_qty,delivered_qty,returned_qty,configuration,commercial_terms,metadata)';
+  'id,order_number,client_id,client_name,po_number,approval_status,requester_user_id,requester_email,requester_name,ordered_for,defer_purchase_orders,requester_role,assigned_name,assigned_role,assigned_on,assignment_notes,assignment_completed,auto_assignment_status,order_date,order_time,status,sla_time,sla_alert,total_amount,initial_total_amount,total_amount_display,shipping_delivery_fee,platform_fee,subtotal,total_gst,total_discount,payment_method,payment_detail,payment_terms,order_notes,delivery_address,delivery_details,checkout_pricing_snapshot,created_at,updated_at,procurement_order_items(id,order_id,sub_order_id,client_id,master_catalogue_item_id,vendor_id,vendor_product_id,product_code,sku_code,product_name,category,product_type,physical_type,fulfillment_type,image,quantity,moq,unit_price,vendor_price,client_selling_price_excl_gst,landed_cost,checkout_unit_price_inclusive,checkout_unit_price_excl_gst,discount_pct,gst_rate,line_total,selected_vendor_name,item_status,cancel_reason,tracking_number,tracking_link,reference_number,serial_numbers,dispatched_qty,delivered_qty,returned_qty,configuration,commercial_terms,metadata)';
 
 export async function loadOrdersFromSupabase(clientId?: string, force = false): Promise<HydratedMyOrder[]> {
   assertSupabaseFrom();
