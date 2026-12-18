@@ -3,9 +3,12 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePageMeta } from "@/contexts/PageMetaContext";
 import { toast } from "@/hooks/use-toast";
 import { validateRequiredDocumentFields } from "@/lib/documentValidation";
-import { getVendors } from "@/lib/vendorDataStore";
+import { getVendors, replaceVendorsFromSupabase, type StoredVendor } from "@/lib/vendorDataStore";
+import { loadVendorByIdFromSupabase, loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { getClients } from "@/lib/clientStore";
-import { getAllPOs, getPOByNumber, updatePO } from "@/lib/purchaseOrderStore";
+import { getAllPOs, getPOByNumber, replacePOsFromSupabase, updatePO, type StoredPO } from "@/lib/purchaseOrderStore";
+import { loadPurchaseOrderByNumberFromSupabase, loadPurchaseOrdersFromSupabase } from "@/lib/purchaseOrdersApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { getPrefix } from "@/lib/configService";
 import { safeReadJson } from "@/lib/utils";
 import { generateBillPdf, generateBillPdfBase64 } from "@/lib/billPdf";
@@ -131,6 +134,22 @@ const STATUS_STYLE: Record<BillStatus, string> = {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const toNumber = (v: unknown, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
 const normalizeLookup = (v: unknown) => String(v || "").trim().toLowerCase();
+
+const formatVendorAddress = (vendor?: Partial<StoredVendor> | null): string => {
+  if (!vendor) return "";
+  if (vendor.address && vendor.address.trim()) return vendor.address.trim();
+  const line1 = vendor.billingAddressLine1 || vendor.addressLine1 || "";
+  const line2 = vendor.billingAddressLine2 || vendor.addressLine2 || "";
+  const cityStateZip = [
+    vendor.billingCity || vendor.city || "",
+    vendor.billingState || vendor.state || "",
+    vendor.billingZip || vendor.zipCode || "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const country = vendor.billingCountry || vendor.country || "";
+  return [line1, line2, cityStateZip, country].filter(Boolean).join("\n");
+};
 
 const money = (v: number) => formatCurrency(v);
 
@@ -520,7 +539,8 @@ export default function BillsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams<{ id?: string }>();
-  const vendors = useMemo(() => getVendors().filter((v) => !v.archived) ?? [], []);
+  const [vendors, setVendors] = useState<StoredVendor[]>(() => getVendors().filter((v) => !v.archived));
+  const [purchaseOrders, setPurchaseOrders] = useState<StoredPO[]>(() => getAllPOs());
   const clients = useMemo(() => getClients() ?? [], []);
 
   const [bills, setBills] = useState<BillEntry[]>(readBills);
@@ -617,6 +637,33 @@ export default function BillsPage() {
     void loadBills();
   }, [loadBills]);
 
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (!(await hasAuthenticatedSupabaseSession())) return;
+        const [remoteVendors, remotePOs] = await Promise.all([
+          loadVendorsFromSupabase().catch(() => null),
+          loadPurchaseOrdersFromSupabase().catch(() => null),
+        ]);
+        if (!active) return;
+        if (Array.isArray(remoteVendors)) {
+          replaceVendorsFromSupabase(remoteVendors);
+          setVendors(remoteVendors.filter((v) => !v.archived));
+        }
+        if (Array.isArray(remotePOs)) {
+          replacePOsFromSupabase(remotePOs);
+          setPurchaseOrders(remotePOs);
+        }
+      } catch {
+        // Fallback to in-memory stores
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleMatchUpdated = (billId: string, result: ThreeWayMatchResult) => {
     setBills((current) => {
       const next = current.map((b) =>
@@ -644,21 +691,20 @@ export default function BillsPage() {
     () => vendors.find((vendor) => vendor.name === form.vendorName),
     [vendors, form.vendorName],
   );
-  const deliveredPurchaseOrders = useMemo(() => {
+  const vendorPurchaseOrders = useMemo(() => {
     const vendorName = normalizeLookup(form.vendorName);
     const vendorId = selectedVendor?.id;
-    return getAllPOs().filter((po) => {
+    if (!vendorName && !vendorId) return [];
+    const sourcePOs = purchaseOrders.length > 0 ? purchaseOrders : getAllPOs();
+    return sourcePOs.filter((po) => {
       const matchesVendor =
         (vendorId && po.vendorId === vendorId) ||
-        normalizeLookup(po.vendorName) === vendorName;
+        (vendorName && normalizeLookup(po.vendorName) === vendorName);
       if (!matchesVendor) return false;
-      const poStatus = String(po.status).trim().toLowerCase();
-      const hasDeliveredItem = (po.items || []).some(
-        (line) => String(line.status || "").trim().toLowerCase() === "delivered",
-      );
-      return poStatus === "delivered" || hasDeliveredItem;
+      const poStatus = String(po.status || "").trim().toLowerCase();
+      return poStatus !== "draft" && poStatus !== "cancelled";
     });
-  }, [form.vendorName, selectedVendor?.id]);
+  }, [form.vendorName, selectedVendor?.id, purchaseOrders]);
 
   useEffect(() => {
     setMeta({ title: selectedBill?.billNumber || "Bills" });
@@ -988,14 +1034,33 @@ export default function BillsPage() {
                   onChange={(e) => {
                     const v = e.target.value;
                     const vendor = vendors.find((vd) => vd.name === v);
-                    const address = vendor?.address || "No. 6, 4th Main Road\nGKW Layout, Peenya 2nd Stage\nBangalore Karnataka\nIndia";
+                    const address = formatVendorAddress(vendor);
                     setForm((current) => ({
                       ...current,
                       vendorName: v,
                       vendorAddress: address,
+                      paymentTerms: vendor?.paymentTerms || current.paymentTerms,
                       orderNumber: "",
                       sourcePurchaseOrderId: undefined,
                     }));
+                    if (vendor?.id && isSupabaseUuid(vendor.id)) {
+                      void loadVendorByIdFromSupabase(vendor.id)
+                        .then((detailed) => {
+                          if (!detailed) return;
+                          const detailedAddress = formatVendorAddress(detailed);
+                          setVendors((prev) => prev.map((item) => (item.id === detailed.id ? detailed : item)));
+                          setForm((current) =>
+                            current.vendorName === v
+                              ? {
+                                  ...current,
+                                  vendorAddress: detailedAddress || current.vendorAddress,
+                                  paymentTerms: detailed.paymentTerms || current.paymentTerms,
+                                }
+                              : current,
+                          );
+                        })
+                        .catch(() => undefined);
+                    }
                   }}
                 >
                   <option value="">Select a Vendor</option>
@@ -1026,37 +1091,64 @@ export default function BillsPage() {
                   className={sel}
                   value={form.orderNumber}
                   onChange={(e) => {
-                    const po = deliveredPurchaseOrders.find((candidate) => candidate.poNumber === e.target.value);
-                    const hasItemStatuses = (po?.items || []).some((line) => Boolean(line.status));
-                    const deliveredLines = (po?.items || []).filter((line) => {
-                      const lineStatus = String(line.status || "").trim().toLowerCase();
-                      if (hasItemStatuses) return lineStatus === "delivered";
-                      return lineStatus !== "cancelled";
-                    });
-                    const poItems = deliveredLines.map((line) => ({
-                      ...newItem(`bill-item-${Date.now()}-${line.subOrderId}`),
-                      itemDetails: line.item,
-                      account: line.category || "",
-                      hsnSac: line.hsnCode || "",
-                      quantity: line.qty,
-                      rate: line.unitPrice,
-                      taxPercent: line.gstPct ?? ((po?.sgstPct || 0) + (po?.cgstPct || 18)),
-                      productType: line.productType,
-                      commercialTerms: line.commercialTerms,
-                    }));
-                    setForm((current) => ({
-                      ...current,
-                      orderNumber: po?.poNumber || "",
-                      sourcePurchaseOrderId: po?.poNumber,
-                      items: poItems.length ? poItems : current.items,
-                    }));
+                    const selectedPoNumber = e.target.value;
+                    if (!selectedPoNumber) {
+                      setForm((current) => ({
+                        ...current,
+                        orderNumber: "",
+                        sourcePurchaseOrderId: undefined,
+                      }));
+                      return;
+                    }
+                    const applyPoToForm = (po: StoredPO | null | undefined) => {
+                      if (!po) return;
+                      const nonCancelledLines = (po.items || []).filter(
+                        (line) => String(line.status || "").trim().toLowerCase() !== "cancelled",
+                      );
+                      const deliveredLines = nonCancelledLines.filter(
+                        (line) => String(line.status || "").trim().toLowerCase() === "delivered",
+                      );
+                      const targetLines = deliveredLines.length > 0 ? deliveredLines : nonCancelledLines;
+                      const poItems = targetLines.map((line, idx) => ({
+                        ...newItem(`bill-item-${Date.now()}-${line.subOrderId || idx}`),
+                        itemDetails: line.item,
+                        account: line.category || "",
+                        hsnSac: line.hsnCode || "",
+                        quantity: line.qty,
+                        rate: line.unitPrice,
+                        taxPercent: line.gstPct ?? ((po.sgstPct || 0) + (po.cgstPct || 18)),
+                        productType: line.productType,
+                        commercialTerms: line.commercialTerms,
+                      }));
+                      const poRef =
+                        po.referenceNumber ||
+                        targetLines.find((line) => line.referenceNumber)?.referenceNumber ||
+                        "";
+                      setForm((current) => ({
+                        ...current,
+                        orderNumber: po.poNumber,
+                        sourcePurchaseOrderId: po.poNumber,
+                        vendorAddress: current.vendorAddress || po.vendorAddress || "",
+                        referenceNumber: poRef || current.referenceNumber,
+                        paymentTerms: po.paymentTerms || current.paymentTerms,
+                        notes: po.notes || current.notes,
+                        items: poItems.length ? poItems : current.items,
+                      }));
+                    };
+                    const summaryPo = vendorPurchaseOrders.find((candidate) => candidate.poNumber === selectedPoNumber);
+                    applyPoToForm(summaryPo);
+                    void loadPurchaseOrderByNumberFromSupabase(selectedPoNumber)
+                      .then((detailedPo) => {
+                        if (detailedPo) applyPoToForm(detailedPo);
+                      })
+                      .catch(() => undefined);
                   }}
                   disabled={!form.vendorName}
                 >
                   <option value="">
-                    {form.vendorName ? "Select a delivered PO" : "Select a vendor first"}
+                    {form.vendorName ? "Select a PO" : "Select a vendor first"}
                   </option>
-                  {deliveredPurchaseOrders.map((po) => (
+                  {vendorPurchaseOrders.map((po) => (
                     <option key={po.poNumber} value={po.poNumber}>{po.poNumber}</option>
                   ))}
                 </select>
