@@ -37,6 +37,7 @@ import {
   isWithinClientCancellationWindow,
 } from "@/lib/orderCancellationEligibility";
 import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
+import { autoGenerateProformaInvoiceForOrderItem } from "@/lib/autoProformaInvoice";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, updatePOAndPersist, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
 import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
@@ -4179,7 +4180,7 @@ export default function MyOrderPage() {
     for (const inv of invoices) {
       if (inv.status !== "Proforma Invoice") continue;
       if (inv.originatingOrderId && inv.originatingOrderId !== orderId) continue;
-      const isAttached = attachedInvoiceIds.has(String(inv.id));
+      const isAttached = attachedInvoiceIds.has(String(inv.id)) || inv.originatingOrderId === orderId;
       for (const li of inv.lineItems || []) {
         if (li.subOrderId) {
           ids.add(li.subOrderId);
@@ -5093,6 +5094,30 @@ export default function MyOrderPage() {
             toast.success(`Shipped notification sent to ${recipientEmail}.`);
           }
         }).catch(() => undefined);
+      }
+      if (order && isPhysicalProduct(target) && !proformaSubOrderIds.has(trackingTarget)) {
+        const cartItem = (order.cartItems || []).find(
+          (ci, idx) => getOrderSubOrderId(order.id, ci, idx) === trackingTarget,
+        );
+        if (cartItem) {
+          void autoGenerateProformaInvoiceForOrderItem({
+            order,
+            cartItem,
+            subOrderId: trackingTarget,
+          })
+            .then((res) => {
+              if (res) {
+                setInvoiceRefreshKey((k) => k + 1);
+                setInvoiceDocsTick((k) => k + 1);
+                if (res.created) {
+                  toast.success(`Proforma Invoice ${res.invoice.invoiceNumber} generated and attached.`);
+                }
+              }
+            })
+            .catch((err) => {
+              toast.error(err instanceof Error ? err.message : "Failed to auto-generate Proforma Invoice.");
+            });
+        }
       }
     }
     if (orderSupabaseId && isSupabaseUuid(orderSupabaseId)) {
