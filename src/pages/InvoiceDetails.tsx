@@ -67,8 +67,9 @@ export default function InvoiceDetails() {
   useEffect(() => {
     if (!id) return;
     let active = true;
+    let hasDetailedInvoice = false;
     const syncFromStore = () => {
-      if (!active) return;
+      if (!active || hasDetailedInvoice) return;
       const storedInvoice = getInvoiceById(id);
       if (
         storedInvoice?.status === 'Proforma Invoice'
@@ -81,29 +82,39 @@ export default function InvoiceDetails() {
       }
       setInvoice(storedInvoice || null);
     };
+    const fetchDetailed = () =>
+      loadClientInvoiceByIdFromSupabase(id)
+        .then((detailed) => {
+          if (!active || !detailed) return;
+          if (
+            detailed.status === 'Proforma Invoice'
+            && !isProformaInvoiceEligible(detailed)
+          ) {
+            toast.error('This proforma invoice is not available because it contains non-physical products.');
+            navigate('/sales/invoices');
+            return;
+          }
+          hasDetailedInvoice = true;
+          setInvoice(detailed);
+        })
+        .catch(() => {
+          if (!isInvoicesHydrated() || !getInvoiceById(id)) {
+            void hydrateInvoicesFromSupabase().then(syncFromStore).catch(() => { });
+          }
+        });
     syncFromStore();
-    void loadClientInvoiceByIdFromSupabase(id)
-      .then((detailed) => {
-        if (!active || !detailed) return;
-        if (
-          detailed.status === 'Proforma Invoice'
-          && !isProformaInvoiceEligible(detailed)
-        ) {
-          toast.error('This proforma invoice is not available because it contains non-physical products.');
-          navigate('/sales/invoices');
-          return;
-        }
-        setInvoice(detailed);
-      })
-      .catch(() => {
-        if (!isInvoicesHydrated() || !getInvoiceById(id)) {
-          void hydrateInvoicesFromSupabase().then(syncFromStore).catch(() => { });
-        }
-      });
-    window.addEventListener('nidoInvoicesUpdated', syncFromStore);
+    void fetchDetailed();
+    const onInvoicesUpdated = () => {
+      if (hasDetailedInvoice) {
+        void fetchDetailed();
+      } else {
+        syncFromStore();
+      }
+    };
+    window.addEventListener('nidoInvoicesUpdated', onInvoicesUpdated);
     return () => {
       active = false;
-      window.removeEventListener('nidoInvoicesUpdated', syncFromStore);
+      window.removeEventListener('nidoInvoicesUpdated', onInvoicesUpdated);
     };
   }, [id, navigate]);
 

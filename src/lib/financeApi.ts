@@ -304,7 +304,7 @@ export async function saveVendorBillInSupabase(
 }
 
 const CLIENT_INVOICE_SUMMARY_COLUMNS =
-  'id,invoice_number,source_proforma_id,client_id,client_name,contact_person,invoice_date,due_date,originating_order_number,po_reference,subtotal,cgst_amount,sgst_amount,igst_amount,total_tax,grand_total,amount_received,outstanding_amount,payment_terms,status,archived,sent_at,created_at,updated_at,client_invoice_items(id,sub_order_id,description,metadata)';
+  'id,invoice_number,source_proforma_id,client_id,client_name,contact_person,invoice_date,due_date,originating_order_number,po_reference,gross_subtotal,total_discount,subtotal,cgst_amount,sgst_amount,igst_amount,total_tax,shipping_charges,platform_fee,adjustment,grand_total,amount_received,outstanding_amount,payment_terms,status,archived,sent_at,created_at,updated_at,client_invoice_items(id,sub_order_id,description,hsn_sac,quantity,rate,discount,discount_pct,tax_percent,tax_type,metadata)';
 
 export async function loadClientInvoicesFromSupabase(force = false): Promise<StoredInvoice[]> {
   assertSupabaseFrom();

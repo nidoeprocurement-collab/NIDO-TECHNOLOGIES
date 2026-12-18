@@ -37,6 +37,7 @@ import {
   isWithinClientCancellationWindow,
 } from "@/lib/orderCancellationEligibility";
 import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
+import { loadClientInvoiceByIdFromSupabase } from "@/lib/financeApi";
 import { autoGenerateProformaInvoiceForOrderItem } from "@/lib/autoProformaInvoice";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, updatePOAndPersist, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
@@ -2312,12 +2313,16 @@ function DocumentsNotesTab({
                 (doc?.type === "Proforma Invoice" ? inv.status === "Proforma Invoice" : true))),
         );
       if (linkedInvoice) {
-        void downloadInvoicePdf(linkedInvoice).then(() => {
-          onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
-        }).catch(() => {
-          setDocFeedback({ type: "error", message: "The invoice PDF could not be generated. Please try again." });
-          toast.error("The invoice PDF could not be generated. Please try again.");
-        });
+        void loadClientInvoiceByIdFromSupabase(linkedInvoice.id)
+          .catch(() => null)
+          .then((detailed) => downloadInvoicePdf(detailed ?? linkedInvoice))
+          .then(() => {
+            onDocumentActivity?.(`Document downloaded: ${doc.name || "document"} (${doc.type || "Document"}).`);
+          })
+          .catch(() => {
+            setDocFeedback({ type: "error", message: "The invoice PDF could not be generated. Please try again." });
+            toast.error("The invoice PDF could not be generated. Please try again.");
+          });
         return true;
       }
     }
