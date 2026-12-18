@@ -3263,44 +3263,19 @@ export default function VendorOrderDetailPage() {
                     <div style={{ width: 40, height: 40, background: "#f3f4f6", borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>{item.image}</div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 13.5 }}>{item.name}</div>
-                      <ProductConfigurationSummary
-                        configuration={item.configuration}
-                        priceAdjustment={item.configurationPriceAdjustment}
-                        className="rounded-md bg-violet-50 px-2 py-1"
-                      />
                       {(() => {
-                        const ct = item.commercialTerms;
-                        const hasCommercialTerms = Boolean(
-                          ct &&
-                            (ct.pricingModel ||
-                              ct.moqLabel ||
-                              ct.leadTimePrimary ||
-                              ct.availabilityPrimary ||
-                              ct.availabilityStatus),
-                        );
-                        if (!hasCommercialTerms || !ct) return null;
-                        const leadTimeText = isDigitalDocumentProduct(item)
-                          ? getDocumentProductPresentation(item, { quantity: item.qty }).provisioningTime
-                          : ct.leadTimePrimary
-                            ? `${ct.leadTimePrimary}${ct.leadTimeSecondary ? ` · ${ct.leadTimeSecondary}` : ""}`
-                            : "—";
-                        const availabilityText = getAvailabilityLabel(ct);
-                        return (
-                          <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px", fontSize: 10.5, color: "#6b7280", lineHeight: 1.4 }}>
-                            {ct.pricingModel && (
-                              <span>Pricing Model: <strong style={{ color: "#374151" }}>{ct.pricingModel}</strong></span>
-                            )}
-                            {!isDigitalDocumentProduct(item) && ct.moqLabel && (
-                              <span>MOQ / Min Qty: <strong style={{ color: "#374151" }}>{ct.moqLabel}</strong></span>
-                            )}
-                            <span>{isDigitalDocumentProduct(item) ? `${DIGITAL_PRODUCT_HEADERS.provisioning}:` : "Lead Time:"} <strong style={{ color: "#374151" }}>{leadTimeText}</strong></span>
-                            {availabilityText !== "—" && (
-                              <span>Availability: <strong style={{ color: ct.availabilityStatus === "Out of Stock" ? "#dc2626" : "#059669" }}>{availabilityText}</strong></span>
-                            )}
+                        const keyFeatures = getProductSpecLines(item.specs, item.configuration).slice(0, 3);
+                        return keyFeatures.length > 0 ? (
+                          <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 2 }}>
+                            {keyFeatures.map((feature, fIdx) => (
+                              <div key={fIdx} style={{ fontSize: 11, color: "#6b7280", lineHeight: 1.35 }}>
+                                • {feature}
+                              </div>
+                            ))}
                           </div>
-                        );
+                        ) : null;
                       })()}
-                      <div style={{ marginTop: 4, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, maxWidth: 240 }}>
+                      <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, maxWidth: 260 }}>
                         <div style={{ fontSize: 10.5, color: "#6b7280" }}>
                           Reference No
                           <div style={{ marginTop: 2, fontSize: 11.5, color: "#374151", overflowWrap: "anywhere" }}>
@@ -3314,7 +3289,6 @@ export default function VendorOrderDetailPage() {
                           </div>
                         </div>
                       </div>
-                      <button style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 12, padding: 0, fontFamily: "inherit", marginTop: 4 }}>View more</button>
                     </div>
                   </div>
                 </div>
