@@ -2800,10 +2800,6 @@ function AddTrackingModal({ current, onSave, onClose }) {
             </select>
           </div>
           <div style={{ marginBottom: 14 }}>
-            <label style={lbSt}>Service Used</label>
-            <input value={form.service} onChange={e => setForm({ ...form, service: e.target.value })} placeholder="e.g. Priority Overnight, Dart Apex, Surface Cargo" style={inSt} />
-          </div>
-          <div style={{ marginBottom: 14 }}>
             <label style={lbSt}>Tracking URL</label>
             <input value={form.linkLabel} onChange={e => setForm({ ...form, linkLabel: e.target.value })} placeholder="e.g. https://track.carrier.com/..." style={inSt} />
           </div>
