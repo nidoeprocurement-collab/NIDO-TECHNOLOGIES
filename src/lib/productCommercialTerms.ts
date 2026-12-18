@@ -46,11 +46,16 @@ export function getProductCommercialTerms(
   };
 }
 
-export function getAvailabilityLabel(terms: ProductCommercialTerms): string {
-  if (terms.availabilityPrimary === "—") return "—";
+export function getAvailabilityLabel(terms?: Partial<ProductCommercialTerms> | null): string {
+  if (!terms) return "—";
+  const primary = String(terms.availabilityPrimary ?? "").trim();
+  const status = String(terms.availabilityStatus ?? "").trim();
+  if (!primary || primary === "—") return status || "—";
   return terms.availabilityIsUnlimited
-    ? `${terms.availabilityPrimary} · Instant`
-    : `${terms.availabilityPrimary} · ${terms.availabilityStatus}`;
+    ? `${primary} · Instant`
+    : status
+      ? `${primary} · ${status}`
+      : primary;
 }
 
 export function getCommercialTermsLines(terms: ProductCommercialTerms): string[] {

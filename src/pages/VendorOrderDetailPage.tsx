@@ -3268,14 +3268,38 @@ export default function VendorOrderDetailPage() {
                         priceAdjustment={item.configurationPriceAdjustment}
                         className="rounded-md bg-violet-50 px-2 py-1"
                       />
-                      {item.commercialTerms && (
-                        <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2px 14px", fontSize: 10.5, color: "#6b7280", lineHeight: 1.4 }}>
-                          <span>Pricing Model: <strong style={{ color: "#374151" }}>{item.commercialTerms.pricingModel}</strong></span>
-                          {!isDigitalDocumentProduct(item) && <span>MOQ / Min Qty: <strong style={{ color: "#374151" }}>{item.commercialTerms.moqLabel}</strong></span>}
-                          <span>{isDigitalDocumentProduct(item) ? `${DIGITAL_PRODUCT_HEADERS.provisioning}:` : "Lead Time / SLA:"} <strong style={{ color: "#374151" }}>{isDigitalDocumentProduct(item) ? getDocumentProductPresentation(item, { quantity: item.qty }).provisioningTime : `${item.commercialTerms.leadTimePrimary}${item.commercialTerms.leadTimeSecondary ? ` · ${item.commercialTerms.leadTimeSecondary}` : ""}`}</strong></span>
-                          <span>Availability: <strong style={{ color: item.commercialTerms.availabilityStatus === "Out of Stock" ? "#dc2626" : "#059669" }}>{getAvailabilityLabel(item.commercialTerms)}</strong></span>
-                        </div>
-                      )}
+                      {(() => {
+                        const ct = item.commercialTerms;
+                        const hasCommercialTerms = Boolean(
+                          ct &&
+                            (ct.pricingModel ||
+                              ct.moqLabel ||
+                              ct.leadTimePrimary ||
+                              ct.availabilityPrimary ||
+                              ct.availabilityStatus),
+                        );
+                        if (!hasCommercialTerms || !ct) return null;
+                        const leadTimeText = isDigitalDocumentProduct(item)
+                          ? getDocumentProductPresentation(item, { quantity: item.qty }).provisioningTime
+                          : ct.leadTimePrimary
+                            ? `${ct.leadTimePrimary}${ct.leadTimeSecondary ? ` · ${ct.leadTimeSecondary}` : ""}`
+                            : "—";
+                        const availabilityText = getAvailabilityLabel(ct);
+                        return (
+                          <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px", fontSize: 10.5, color: "#6b7280", lineHeight: 1.4 }}>
+                            {ct.pricingModel && (
+                              <span>Pricing Model: <strong style={{ color: "#374151" }}>{ct.pricingModel}</strong></span>
+                            )}
+                            {!isDigitalDocumentProduct(item) && ct.moqLabel && (
+                              <span>MOQ / Min Qty: <strong style={{ color: "#374151" }}>{ct.moqLabel}</strong></span>
+                            )}
+                            <span>{isDigitalDocumentProduct(item) ? `${DIGITAL_PRODUCT_HEADERS.provisioning}:` : "Lead Time:"} <strong style={{ color: "#374151" }}>{leadTimeText}</strong></span>
+                            {availabilityText !== "—" && (
+                              <span>Availability: <strong style={{ color: ct.availabilityStatus === "Out of Stock" ? "#dc2626" : "#059669" }}>{availabilityText}</strong></span>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <div style={{ marginTop: 4, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, maxWidth: 240 }}>
                         <div style={{ fontSize: 10.5, color: "#6b7280" }}>
                           Reference No
