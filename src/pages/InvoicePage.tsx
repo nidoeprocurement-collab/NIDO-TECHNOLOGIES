@@ -438,7 +438,7 @@ export default function InvoicePage() {
 
   const tabInvoices = useMemo(() => clientInvoices.filter((invoice) =>
     documentTab === 'proforma'
-      ? invoice.status === 'Proforma Invoice' && isProformaInvoiceEligible(invoice)
+      ? invoice.status === 'Proforma Invoice' && (invoice.lineItems.length === 0 || isProformaInvoiceEligible(invoice))
       : invoice.status !== 'Proforma Invoice',
   ), [clientInvoices, documentTab]);
 

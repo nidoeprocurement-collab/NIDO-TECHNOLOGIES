@@ -304,7 +304,7 @@ export async function saveVendorBillInSupabase(
 }
 
 const CLIENT_INVOICE_SUMMARY_COLUMNS =
-  'id,invoice_number,source_proforma_id,client_id,client_name,contact_person,invoice_date,due_date,originating_order_number,po_reference,subtotal,cgst_amount,sgst_amount,igst_amount,total_tax,grand_total,amount_received,outstanding_amount,payment_terms,status,archived,sent_at,created_at,updated_at';
+  'id,invoice_number,source_proforma_id,client_id,client_name,contact_person,invoice_date,due_date,originating_order_number,po_reference,subtotal,cgst_amount,sgst_amount,igst_amount,total_tax,grand_total,amount_received,outstanding_amount,payment_terms,status,archived,sent_at,created_at,updated_at,client_invoice_items(id,sub_order_id,description,metadata)';
 
 export async function loadClientInvoicesFromSupabase(force = false): Promise<StoredInvoice[]> {
   assertSupabaseFrom();
@@ -547,6 +547,13 @@ export async function saveClientInvoiceInSupabase(invoice: StoredInvoice): Promi
         tax_percent: li.taxPercent || 0,
         tax_type: li.taxType || null,
         line_total: (li.quantity * li.rate - (li.discount || 0)) * (1 + (li.taxPercent || 0) / 100),
+        metadata: {
+          ...(li.productType ? { productType: li.productType } : {}),
+          ...(li.physicalType ? { physicalType: li.physicalType } : {}),
+          ...(li.fulfillmentType ? { fulfillmentType: li.fulfillmentType } : {}),
+          ...(li.category ? { category: li.category } : {}),
+          ...(li.commercialTerms ? { commercialTerms: li.commercialTerms } : {}),
+        },
       })),
     );
   }

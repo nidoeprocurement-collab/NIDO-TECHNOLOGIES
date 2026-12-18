@@ -72,6 +72,7 @@ export default function InvoiceDetails() {
       const storedInvoice = getInvoiceById(id);
       if (
         storedInvoice?.status === 'Proforma Invoice'
+        && storedInvoice.lineItems.length > 0
         && !isProformaInvoiceEligible(storedInvoice)
       ) {
         toast.error('This proforma invoice is not available because it contains non-physical products.');

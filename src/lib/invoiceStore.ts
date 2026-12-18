@@ -214,12 +214,17 @@ export async function saveInvoiceToSupabase(
 
   const savedRow = await saveClientInvoiceAtomicInSupabase(invoice, actorName);
   const refreshed = await hydrateInvoicesFromSupabase(true);
-  const reconciled =
-    refreshed.find(
-      (item) =>
-        item.id === savedRow.id ||
-        item.invoiceNumber.toLowerCase() === String(savedRow.invoice_number || invoice.invoiceNumber).toLowerCase(),
-    ) ?? {
+  const matched = refreshed.find(
+    (item) =>
+      item.id === savedRow.id ||
+      item.invoiceNumber.toLowerCase() === String(savedRow.invoice_number || invoice.invoiceNumber).toLowerCase(),
+  );
+  const reconciled: StoredInvoice = matched
+    ? {
+      ...matched,
+      lineItems: matched.lineItems.length > 0 ? matched.lineItems : invoice.lineItems,
+    }
+    : {
       ...invoice,
       id: savedRow.id || invoice.id,
       invoiceNumber: savedRow.invoice_number || invoice.invoiceNumber,
@@ -237,9 +242,7 @@ export async function saveInvoiceToSupabase(
       updatedAt: savedRow.updated_at || new Date().toISOString(),
     };
 
-  if (!refreshed.some((item) => item.id === reconciled.id)) {
-    saveInvoice(reconciled);
-  }
+  saveInvoice(reconciled);
   return reconciled;
 }
 
