@@ -36,7 +36,7 @@ import {
   canCancelOrderByPurchaseOrders,
   isWithinClientCancellationWindow,
 } from "@/lib/orderCancellationEligibility";
-import { getInvoiceById, getInvoices } from "@/lib/invoiceStore";
+import { getInvoiceById, getInvoices, hydrateInvoicesFromSupabase, isInvoicesHydrated } from "@/lib/invoiceStore";
 import { loadClientInvoiceByIdFromSupabase } from "@/lib/financeApi";
 import { autoGenerateProformaInvoiceForOrderItem } from "@/lib/autoProformaInvoice";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
@@ -4155,6 +4155,9 @@ export default function MyOrderPage() {
   );
   const [invoiceRefreshKey, setInvoiceRefreshKey] = useState(0);
   useEffect(() => {
+    if (!isInvoicesHydrated()) {
+      void hydrateInvoicesFromSupabase(true).catch(() => undefined);
+    }
     const syncInvoices = () => setInvoiceRefreshKey((k) => k + 1);
     window.addEventListener("nidoInvoicesUpdated", syncInvoices);
     window.addEventListener("orderDocsUpdated", syncInvoices);
