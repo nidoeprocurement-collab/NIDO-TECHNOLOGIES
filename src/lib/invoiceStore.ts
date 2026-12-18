@@ -3,6 +3,7 @@ import type { ProductCommercialTerms } from './productCommercialTerms';
 import { isPhysicalOrHybridProduct } from './productTypeRules';
 import {
   hasAuthenticatedSupabaseSession,
+  loadClientInvoiceByIdFromSupabase,
   loadClientInvoicesFromSupabase,
   resolveAuthoritativeDocumentNumber,
   saveClientInvoiceAtomicInSupabase,
@@ -262,7 +263,8 @@ export function archiveInvoice(id: string, reason: string): void {
 }
 
 export async function archiveInvoiceInSupabase(id: string, reason: string): Promise<StoredInvoice> {
-  const target = allInMemoryInvoices().find((inv) => inv.id === id);
+  const remote = await loadClientInvoiceByIdFromSupabase(id).catch(() => null);
+  const target = remote ?? allInMemoryInvoices().find((inv) => inv.id === id);
   if (!target) {
     throw new Error('Invoice not found.');
   }
