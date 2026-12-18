@@ -1052,10 +1052,10 @@ export default function BillsPage() {
                           setForm((current) =>
                             current.vendorName === v
                               ? {
-                                  ...current,
-                                  vendorAddress: detailedAddress || current.vendorAddress,
-                                  paymentTerms: detailed.paymentTerms || current.paymentTerms,
-                                }
+                                ...current,
+                                vendorAddress: detailedAddress || current.vendorAddress,
+                                paymentTerms: detailed.paymentTerms || current.paymentTerms,
+                              }
                               : current,
                           );
                         })
@@ -1131,7 +1131,6 @@ export default function BillsPage() {
                         vendorAddress: current.vendorAddress || po.vendorAddress || "",
                         referenceNumber: poRef || current.referenceNumber,
                         paymentTerms: po.paymentTerms || current.paymentTerms,
-                        notes: po.notes || current.notes,
                         items: poItems.length ? poItems : current.items,
                       }));
                     };
