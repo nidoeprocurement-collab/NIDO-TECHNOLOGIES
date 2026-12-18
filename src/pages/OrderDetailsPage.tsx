@@ -3457,7 +3457,7 @@ function ThreeDotMenu({
     if (status === "Delivered" && deliveredLockReason) return deliveredLockReason;
     if (status === "Provisioned" && provisionedLockReason) return provisionedLockReason;
      if (status === "Return Request Raised" && !canRaiseReturn) return "Return requests are available only for physical products.";
-     if (status === "Return Request Raised" && !returnAllowed) return "The 72-hour return window has expired.";
+     if (status === "Return Request Raised" && !returnAllowed) return "The 3 working days (Mon–Fri) return window has expired.";
     const currentIndex = isDigitalItem
       ? getDigitalFulfillmentStatusIndex(sub.itemStatus, sub.qty)
       : ITEM_STATUS_SEQUENCE.indexOf(sub.itemStatus);
@@ -3584,7 +3584,7 @@ function ThreeDotMenu({
             {!cancelEnabled && <span style={{ marginLeft: "auto", fontSize: 10 }}>Locked</span>}
           </button>
           {canRaiseReturn && (() => {
-            const resolvedReturnLockReason = returnLockReason || statusLockReason || (!returnAllowed ? (sub.itemStatus === "Delivered" ? "The 72-hour return window has expired." : "Return requests are available only after delivery.") : undefined);
+            const resolvedReturnLockReason = returnLockReason || statusLockReason || (!returnAllowed ? (sub.itemStatus === "Delivered" ? "The 3 working days (Mon–Fri) return window has expired." : "Return requests are available only after delivery.") : undefined);
             const canClickReturn = Boolean(returnAllowed && !statusLockReason && !returnLockReason);
             return (
               <button
@@ -3793,16 +3793,36 @@ function isPhysicalProduct(sub: any): boolean {
   return isPhysicalOrHybridProduct(getOrderProductTypeMetadata(sub));
 }
 
-// Returns are allowed for Delivered items within a strict 72-hour window.
+// Returns are allowed for Delivered items within 3 working days (Mon–Fri only, excluding Sat & Sun).
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const RETURN_WORKING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+function getReturnWorkingDeadlineMs(deliveredMs: number): number {
+  let cursor = deliveredMs;
+  let remaining = RETURN_WORKING_WINDOW_MS;
+  while (remaining > 0) {
+    const istMs = cursor + IST_OFFSET_MS;
+    const dayOfWeek = new Date(istMs).getUTCDay(); // 0 = Sun, 1..5 = Mon..Fri, 6 = Sat
+    const msIntoDay = ((istMs % ONE_DAY_MS) + ONE_DAY_MS) % ONE_DAY_MS;
+    const msUntilEndOfDay = ONE_DAY_MS - msIntoDay || ONE_DAY_MS;
+    const step = Math.min(remaining, msUntilEndOfDay);
+    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+      remaining -= step;
+    }
+    cursor += step;
+  }
+  return cursor;
+}
+
 function isReturnAllowed(sub: any): boolean {
   if (!isPhysicalProduct(sub)) return false;
   if (sub.itemStatus !== "Delivered") return false;
   if (!sub.deliveredAt) return false;
   const deliveredMs = sub.deliveredAt instanceof Date ? sub.deliveredAt.getTime() : new Date(sub.deliveredAt).getTime();
   if (!Number.isFinite(deliveredMs)) return false;
-  const ageMs = Date.now() - deliveredMs;
-  const seventyTwoHoursMs = 72 * 60 * 60 * 1000;
-  return ageMs >= 0 && ageMs <= seventyTwoHoursMs;
+  const nowMs = Date.now();
+  return nowMs >= deliveredMs && nowMs <= getReturnWorkingDeadlineMs(deliveredMs);
 }
 
 // A grouped PO keeps its first sub-order in `subOrderId`, while all covered
