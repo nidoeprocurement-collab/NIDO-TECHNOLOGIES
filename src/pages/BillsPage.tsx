@@ -593,7 +593,7 @@ export default function BillsPage() {
       });
       setBills((current) => {
         if (!mapped.length) {
-          const seedIds = new Set(defaultBills.map((d) => d.id));
+          const seedIds = new Set(DEFAULT_BILLS.map((d) => d.id));
           return current.filter((c) => !seedIds.has(c.id));
         }
         const byBillNo = new Map(mapped.map((m) => [m.billNumber, m]));
