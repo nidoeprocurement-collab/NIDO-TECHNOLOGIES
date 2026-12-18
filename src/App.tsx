@@ -928,18 +928,18 @@ function AppRoutes() {
                 path="transactions/purchase/purchase-orders/:id/edit"
                 element={<PurchaseOrdersPage />}
               />
-              <Route path="transactions/purchase/bills" element={<BillsPage />} />
+              <Route path="transactions/purchase/bills" element={<PageErrorBoundary title="Bills failed to load" resetKey={location.pathname}><BillsPage /></PageErrorBoundary>} />
               <Route
                 path="transactions/purchase/bills/create"
-                element={<BillsPage />}
+                element={<PageErrorBoundary title="Bills failed to load" resetKey={location.pathname}><BillsPage /></PageErrorBoundary>}
               />
               <Route
                 path="transactions/purchase/bills/:id"
-                element={<BillsPage />}
+                element={<PageErrorBoundary title="Bills failed to load" resetKey={location.pathname}><BillsPage /></PageErrorBoundary>}
               />
               <Route
                 path="transactions/purchase/bills/:id/edit"
-                element={<BillsPage />}
+                element={<PageErrorBoundary title="Bills failed to load" resetKey={location.pathname}><BillsPage /></PageErrorBoundary>}
               />
               <Route
                 path="transactions/purchase/recurring-bills"
@@ -1159,7 +1159,7 @@ function AppRoutes() {
               <Route path="expenses" element={<ExpensesPage />} />
               <Route path="recurring-expenses" element={<RecurringExpensesPage />} />
               <Route path="purchase-orders" element={<PurchaseOrdersPage />} />
-              <Route path="bills" element={<BillsPage />} />
+              <Route path="bills" element={<PageErrorBoundary title="Bills failed to load" resetKey={location.pathname}><BillsPage /></PageErrorBoundary>} />
               <Route path="recurring-bills" element={<RecurringBillsPage />} />
               <Route path="payments-made" element={<PaymentsMadePage />} />
               <Route path="vendor-credits" element={<VendorCreditsPage key="vendor-credit" noteKind="credit" />} />

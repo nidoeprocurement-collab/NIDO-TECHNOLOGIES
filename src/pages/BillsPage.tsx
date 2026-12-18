@@ -124,8 +124,8 @@ const BILLS_STORAGE_KEY = "nido_purchase_bills_v1";
 
 const STATUS_STYLE: Record<BillStatus, string> = {
   DRAFT: "bg-gray-100 text-gray-600 border-gray-200",
-  OPEN:  "bg-blue-100 text-blue-700 border-blue-200",
-  PAID:  "bg-emerald-100 text-emerald-700 border-emerald-200",
+  OPEN: "bg-blue-100 text-blue-700 border-blue-200",
+  PAID: "bg-emerald-100 text-emerald-700 border-emerald-200",
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -138,14 +138,15 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
 
 /** Convert any date string to dd/mm/yyyy for storage. Accepts ISO (yyyy-mm-dd)
  *  or already-Indian (dd/mm/yyyy) or empty/undefined. */
-const toIndianDate = (v: string | undefined): string => {
-  if (!v) return "";
+const toIndianDate = (v: unknown): string => {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
   // already dd/mm/yyyy
-  if (/^\d{2}\/\d{2}\/\d{4}$/.test(v)) return v;
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
   // ISO yyyy-mm-dd
-  const [y, m, d] = v.split("-");
+  const [y, m, d] = s.split("-");
   if (y && m && d && y.length === 4) return `${d}/${m}/${y}`;
-  return v; // return as-is rather than lose data
+  return s; // return as-is rather than lose data
 };
 
 /** Convert any stored date to ISO yyyy-mm-dd for <input type="date">.
@@ -558,11 +559,11 @@ export default function BillsPage() {
         const dbItems = Array.isArray(row.vendor_bill_items) ? row.vendor_bill_items : [];
         return {
           id: row.id,
-          billNumber: row.bill_number,
+          billNumber: String(row.bill_number || ""),
           orderNumber: row.po_number || "",
           sourcePurchaseOrderId: row.purchase_order_id || row.po_number || undefined,
           referenceNumber: row.vendor_invoice_number || row.internal_reference || "",
-          vendorName: row.vendor_name,
+          vendorName: String(row.vendor_name || "Vendor"),
           vendorAddress: "",
           billDate: toIndianDate(row.bill_date),
           dueDate: toIndianDate(row.due_date || row.bill_date),
@@ -574,16 +575,16 @@ export default function BillsPage() {
           paymentMade: Number(row.amount_paid) || 0,
           items: dbItems.length
             ? dbItems.map((it, idx) => ({
-                id: String(it.id ?? `${row.id}-item-${idx}`),
-                itemDetails: String(it.description ?? ""),
-                account: "",
-                hsnSac: String(it.hsn_sac ?? ""),
-                quantity: Number(it.quantity) || 0,
-                rate: Number(it.unit_price) || 0,
-                discount: Number(it.discount) || 0,
-                taxPercent: Number(it.gst_rate) || 0,
-                customerName: "",
-              }))
+              id: String(it.id ?? `${row.id}-item-${idx}`),
+              itemDetails: String(it.description ?? ""),
+              account: "",
+              hsnSac: String(it.hsn_sac ?? ""),
+              quantity: Number(it.quantity) || 0,
+              rate: Number(it.unit_price) || 0,
+              discount: Number(it.discount) || 0,
+              taxPercent: Number(it.gst_rate) || 0,
+              customerName: "",
+            }))
             : [newItem(`item-${row.id}`)],
           tdsType: "TDS",
           adjustment: 0,
@@ -832,16 +833,16 @@ export default function BillsPage() {
         const existingEntry = bills.find((entry) => entry.id === editingId);
         const updatedEntry: BillEntry | null = existingEntry
           ? {
-              ...existingEntry,
-              vendorName: form.vendorName, vendorAddress: form.vendorAddress,
-              billNumber: form.billNumber, orderNumber: form.orderNumber,
-              sourcePurchaseOrderId: form.sourcePurchaseOrderId,
-              referenceNumber: form.referenceNumber,
-              billDate: isoToIndian(form.billDate), dueDate: isoToIndian(form.dueDate),
-              paymentTerms: form.paymentTerms, reverseCharge: form.reverseCharge,
-              status, notes: form.notes, attachmentType: form.attachmentType,
-              items: form.items, tdsType: form.tdsType, adjustment: form.adjustment,
-            }
+            ...existingEntry,
+            vendorName: form.vendorName, vendorAddress: form.vendorAddress,
+            billNumber: form.billNumber, orderNumber: form.orderNumber,
+            sourcePurchaseOrderId: form.sourcePurchaseOrderId,
+            referenceNumber: form.referenceNumber,
+            billDate: isoToIndian(form.billDate), dueDate: isoToIndian(form.dueDate),
+            paymentTerms: form.paymentTerms, reverseCharge: form.reverseCharge,
+            status, notes: form.notes, attachmentType: form.attachmentType,
+            items: form.items, tdsType: form.tdsType, adjustment: form.adjustment,
+          }
           : null;
         const updated = bills.map((entry) =>
           entry.id === editingId && updatedEntry ? updatedEntry : entry,

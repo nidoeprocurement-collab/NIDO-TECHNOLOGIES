@@ -177,7 +177,7 @@ export function ThreeWayMatchBadge({
               </p>
             ) : null}
             {matchResult ? (
-              matchResult.discrepancies.length > 0 ? (
+              Array.isArray(matchResult.discrepancies) && matchResult.discrepancies.length > 0 ? (
                 <ul className="space-y-2">
                   {matchResult.discrepancies.map((d, idx) => (
                     <li
@@ -185,7 +185,7 @@ export function ThreeWayMatchBadge({
                       className="rounded-md border border-amber-200 bg-amber-50/70 p-2.5 text-xs text-amber-900"
                     >
                       <span className="font-semibold uppercase">
-                        {d.type.replace(/_/g, ' ')}
+                        {String(d?.type || 'discrepancy').replace(/_/g, ' ')}
                       </span>
                       {d.item ? ` — ${d.item}` : ''}
                       {d.message ? `: ${d.message}` : ''}
