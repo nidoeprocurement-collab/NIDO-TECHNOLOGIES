@@ -4891,7 +4891,8 @@ export default function MyOrderPage() {
 
   const handleRaiseReturn = (subId: string, reason: string, details: string) => {
     const target = subOrders.find(s => s.id === subId);
-    if (!target || (!isClientPortalUser && isSubOrderLockedUntilPOConfirmed(target)) || !isPhysicalProduct(target) || !isReturnAllowed(target)) return;
+    if (!isClientPortalUser) return;
+    if (!target || !isPhysicalProduct(target) || !isReturnAllowed(target)) return;
     updateStatus(subId, "Return Request Raised", {
       returnRequestedAt: new Date().toISOString(),
       returnReason: reason,
@@ -7587,7 +7588,7 @@ export default function MyOrderPage() {
                             onRequestDelivered={() => setPendingItemDelivered(sub.id)}
                             onCancel={() => setCancelTarget(sub.id)}
                             onAcceptReturn={() => void handleAcceptReturn(sub.id)}
-                             canRaiseReturn={isPhysicalProduct(sub)}
+                            canRaiseReturn={false}
                             cancelEnabled={!isOrderInactive && !itemCancelled && !isProcessingLockedForCurrentUser && !hasShipmentStarted && !digitalCancellationLocked && !["Shipped", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)}
                             cancelLockReason={isProcessingLockedForCurrentUser ? processingLockMessage : undefined}
                             onRaiseReturn={() => setReturnTarget(sub.id)}
