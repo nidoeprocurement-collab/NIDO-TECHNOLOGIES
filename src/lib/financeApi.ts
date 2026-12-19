@@ -250,6 +250,7 @@ export async function saveVendorBillInSupabase(
         vendor_invoice_number: bill.vendor_invoice_number ?? null,
         bill_date: bill.bill_date || new Date().toISOString().slice(0, 10),
         due_date: bill.due_date ?? null,
+        purchase_order_id: bill.purchase_order_id && isSupabaseUuid(bill.purchase_order_id) ? bill.purchase_order_id : null,
         po_number: bill.po_number ?? null,
         grn_number: bill.grn_number ?? null,
         subtotal: Number(bill.subtotal) || 0,
@@ -281,10 +282,16 @@ export async function saveVendorBillInSupabase(
 
   const saved = data as DbVendorBillRow;
   if (items.length > 0) {
-    await supabase.from('vendor_bill_items').delete().eq('bill_id', saved.id);
-    await supabase.from('vendor_bill_items').insert(
+    const { error: delErr } = await supabase.from('vendor_bill_items').delete().eq('bill_id', saved.id);
+    if (delErr) {
+      throw new Error(delErr.message || 'Unable to clear existing vendor bill items.');
+    }
+    const { error: insErr } = await supabase.from('vendor_bill_items').insert(
       items.map((it) => ({ ...it, bill_id: saved.id })),
     );
+    if (insErr) {
+      throw new Error(insErr.message || 'Unable to save vendor bill items.');
+    }
   }
   if (saved.purchase_order_id && typeof (supabase as { rpc?: unknown })?.rpc === 'function') {
     await verifyVendorBillThreeWayMatchInSupabase(saved.id).catch(() => null);

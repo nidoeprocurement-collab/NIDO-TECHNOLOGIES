@@ -101,6 +101,7 @@ interface BillEntry {
   tdsType: "TDS" | "TCS";
   adjustment: number;
   threeWayMatch?: ThreeWayMatchResult | null;
+  serverGrandTotal?: number;
 }
 
 interface BillForm {
@@ -120,6 +121,7 @@ interface BillForm {
   tdsType: "TDS" | "TCS";
   adjustment: number;
   threeWayMatch?: ThreeWayMatchResult | null;
+  serverGrandTotal?: number;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -594,21 +596,29 @@ export default function BillsPage() {
           attachmentType: "Upload File",
           paymentMade: Number(row.amount_paid) || 0,
           items: dbItems.length
-            ? dbItems.map((it, idx) => ({
-              id: String(it.id ?? `${row.id}-item-${idx}`),
-              itemDetails: String(it.description ?? ""),
-              account: "",
-              hsnSac: String(it.hsn_sac ?? ""),
-              quantity: Number(it.quantity) || 0,
-              rate: Number(it.unit_price) || 0,
-              discount: Number(it.discount) || 0,
-              taxPercent: Number(it.gst_rate) || 0,
-              customerName: "",
-            }))
+            ? dbItems.map((it, idx) => {
+                const qty = Number(it.quantity) || 0;
+                const unitPrice = Number(it.unit_price) || 0;
+                const base = qty * unitPrice;
+                const discAmt = Number(it.discount) || 0;
+                const discPct = base > 0 && discAmt > 0 ? Math.round((discAmt / base) * 10000) / 100 : 0;
+                return {
+                  id: String(it.id ?? `${row.id}-item-${idx}`),
+                  itemDetails: String(it.description ?? ""),
+                  account: "",
+                  hsnSac: String(it.hsn_sac ?? ""),
+                  quantity: qty,
+                  rate: unitPrice,
+                  discount: discPct,
+                  taxPercent: Number(it.gst_rate) || 0,
+                  customerName: "",
+                };
+              })
             : [newItem(`item-${row.id}`)],
           tdsType: "TDS",
           adjustment: 0,
           threeWayMatch: storedMatch,
+          serverGrandTotal: Number(row.grand_total) || 0,
         };
       });
       setBills((current) => {
@@ -735,45 +745,91 @@ export default function BillsPage() {
     }
   }, [createMode, editMode, params.id]);
 
-  const persist = (next: BillEntry[]) => {
+  const persist = (next: BillEntry[], targetBill?: BillEntry) => {
     setBills(next);
     localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify(next));
     try {
       if (typeof (supabase as { auth?: { getSession?: unknown } })?.auth?.getSession === "function") {
         void supabase.auth.getSession().then(({ data }) => {
-          if (data?.session?.user?.id && next[0]) {
-            const latest = next[0];
-            const billItems = Array.isArray(latest.items) ? latest.items : [];
-            const calcSub = billItems.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.rate) || 0), 0);
-            const calcDisc = billItems.reduce((s, it) => s + (Number(it.discount) || 0), 0);
-            const calcTax = billItems.reduce((s, it) => {
-              const base = Math.max(0, (Number(it.quantity) || 0) * (Number(it.rate) || 0) - (Number(it.discount) || 0));
-              return s + (base * (Number(it.taxPercent) || 0)) / 100;
-            }, 0);
-            const calcGrand = Math.round((calcSub - calcDisc + calcTax + (Number((latest as unknown as { adjustment?: number }).adjustment) || 0)) * 100) / 100;
-            void saveVendorBillInSupabase({
-              bill_number: latest.billNumber || latest.id,
-              vendor_id: latest.vendorId,
-              vendor_name: latest.vendorName,
-              vendor_invoice_number: latest.referenceNumber || undefined,
-              po_number: latest.sourcePurchaseOrderId || undefined,
-              notes: latest.notes,
-              status: latest.status === "PAID" ? "Paid" : latest.status === "DRAFT" ? "Draft" : "Approved",
-              subtotal: Math.round(calcSub * 100) / 100,
-              total_discount: Math.round(calcDisc * 100) / 100,
-              total_tax: Math.round(calcTax * 100) / 100,
-              grand_total: calcGrand,
-              items: billItems.map((it) => ({
-                item_name: it.itemDetails,
-                hsn_sac: it.hsnSac,
-                quantity: Number(it.quantity) || 0,
-                rate: Number(it.rate) || 0,
-                discount: Number(it.discount) || 0,
-                tax_percentage: Number(it.taxPercent) || 0,
-              })),
-            }).catch((err) => {
-              toast.error(err instanceof Error ? err.message : "Failed to save vendor bill in Supabase");
-            });
+          const target = targetBill ?? next[0];
+          if (data?.session?.user?.id && target) {
+            const billItems = Array.isArray(target.items) ? target.items : [];
+            const totals = getBillTotals(target);
+            const matchedVendorId =
+              target.vendorId ||
+              vendors.find((v) => v.name === target.vendorName)?.id;
+            const matchedPoId = purchaseOrders.find(
+              (po) => po.poNumber === (target.sourcePurchaseOrderId || target.orderNumber),
+            )?.id;
+            const mappedItems = billItems
+              .filter((it) => String(it.itemDetails || "").trim() || Number(it.rate) > 0)
+              .map((it) => {
+                const qty = Math.max(0.001, Number(it.quantity) || 1);
+                const unitPrice = Math.max(0, Number(it.rate) || 0);
+                const base = qty * unitPrice;
+                const discAmount = Math.round(((base * (Number(it.discount) || 0)) / 100) * 100) / 100;
+                const taxable = Math.max(0, base - discAmount);
+                const gstRate = Math.max(0, Number(it.taxPercent) || 0);
+                const gstAmount = Math.round((taxable * gstRate) / 100 * 100) / 100;
+                return {
+                  description: String(it.itemDetails || "").trim() || "Item",
+                  hsn_sac: it.hsnSac || null,
+                  quantity: qty,
+                  unit_price: Math.round(unitPrice * 100) / 100,
+                  discount: discAmount,
+                  gst_rate: gstRate,
+                  cgst_amount: Math.round((gstAmount / 2) * 100) / 100,
+                  sgst_amount: Math.round((gstAmount / 2) * 100) / 100,
+                  line_total: Math.round((taxable + gstAmount) * 100) / 100,
+                };
+              });
+            void saveVendorBillInSupabase(
+              {
+                bill_number: target.billNumber || target.id,
+                vendor_id: matchedVendorId,
+                vendor_name: target.vendorName,
+                vendor_invoice_number: target.referenceNumber || undefined,
+                purchase_order_id: matchedPoId,
+                po_number: target.sourcePurchaseOrderId || target.orderNumber || undefined,
+                bill_date: indianToIso(target.billDate) || todayIso(),
+                due_date: indianToIso(target.dueDate) || undefined,
+                payment_terms: target.paymentTerms || undefined,
+                notes: target.notes,
+                status: target.status === "PAID" ? "Paid" : target.status === "DRAFT" ? "Draft" : "Approved",
+                subtotal: Math.round(totals.grossSubtotal * 100) / 100,
+                total_discount: Math.round(totals.totalDiscount * 100) / 100,
+                taxable_amount: Math.round(totals.subtotal * 100) / 100,
+                cgst_amount: Math.round(totals.cgst * 100) / 100,
+                sgst_amount: Math.round(totals.sgst * 100) / 100,
+                total_tax: Math.round(totals.tax * 100) / 100,
+                grand_total: Math.round(totals.total * 100) / 100,
+              },
+              mappedItems,
+            )
+              .then((saved) => {
+                if (saved?.id && saved.id !== target.id) {
+                  setBills((cur) => {
+                    const replaced = cur.map((b) =>
+                      b.id === target.id || b.billNumber === saved.bill_number
+                        ? { ...b, id: saved.id }
+                        : b,
+                    );
+                    try {
+                      localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify(replaced));
+                    } catch {
+                      // ignore
+                    }
+                    return replaced;
+                  });
+                }
+              })
+              .catch((err) => {
+                toast({
+                  variant: "destructive",
+                  title: "Failed to save bill in Supabase",
+                  description: err instanceof Error ? err.message : "Unable to save vendor bill.",
+                });
+              });
           }
         });
       }
@@ -893,7 +949,7 @@ export default function BillsPage() {
         const updated = bills.map((entry) =>
           entry.id === editingId && updatedEntry ? updatedEntry : entry,
         );
-        persist(updated);
+        persist(updated, updatedEntry ?? undefined);
         if (updatedEntry) await attachBillPdfToPO(updatedEntry);
         toast({ title: "Bill updated" });
         navigate(`/transactions/purchase/bills/${editingId}`, { replace: true });
@@ -919,7 +975,7 @@ export default function BillsPage() {
           tdsType: form.tdsType,
           adjustment: form.adjustment,
         };
-        persist([created, ...bills]);
+        persist([created, ...bills], created);
         await attachBillPdfToPO(created);
         toast({ title: status === "DRAFT" ? "Bill saved as draft" : "Bill saved as open" });
         navigate(`/transactions/purchase/bills/${id}`, { replace: true });
@@ -933,7 +989,8 @@ export default function BillsPage() {
   const markPaid = () => {
     if (!selectedBill) return;
     const totals = getBillTotals(selectedBill);
-    persist(bills.map((b) => b.id === selectedBill.id ? { ...b, status: "PAID", paymentMade: totals.total } : b));
+    const paidBill = { ...selectedBill, status: "PAID" as const, paymentMade: totals.total };
+    persist(bills.map((b) => b.id === selectedBill.id ? paidBill : b), paidBill);
     toast({ title: "Bill marked as paid" });
   };
 
@@ -1737,7 +1794,8 @@ export default function BillsPage() {
                   </TableRow>
                 ) : (
                   filteredBills.map((bill) => {
-                    const total = getBillTotals(bill).total;
+                    const computedTotal = getBillTotals(bill).total;
+                    const total = computedTotal > 0 ? computedTotal : (bill.serverGrandTotal || 0);
                     return (
                       <TableRow
                         key={bill.id}
