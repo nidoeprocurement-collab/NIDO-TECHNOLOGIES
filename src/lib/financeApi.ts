@@ -263,6 +263,7 @@ export async function saveVendorBillInSupabase(
         additional_charges: Number(bill.additional_charges) || 0,
         tds_amount: Number(bill.tds_amount) || 0,
         grand_total: Number(bill.grand_total) || 0,
+        ...(bill.amount_paid !== undefined ? { amount_paid: Math.max(0, Number(bill.amount_paid) || 0) } : {}),
         payment_terms: bill.payment_terms ?? null,
         notes: bill.notes ?? null,
         status: bill.status || 'Draft',
@@ -308,6 +309,17 @@ export async function saveVendorBillInSupabase(
     dedupeKey: `bill-${saved.bill_number}-${saved.status}`,
   });
   return saved;
+}
+
+export async function deleteVendorBillInSupabase(idOrNumber: string): Promise<void> {
+  assertSupabaseFrom();
+  const key = String(idOrNumber || '').trim();
+  if (!key) return;
+  const col = isSupabaseUuid(key) ? 'id' : 'bill_number';
+  const { error } = await supabase.from('vendor_bills').delete().eq(col, key);
+  if (error) {
+    throw new Error(error.message || 'Unable to delete vendor bill.');
+  }
 }
 
 const CLIENT_INVOICE_SUMMARY_COLUMNS =

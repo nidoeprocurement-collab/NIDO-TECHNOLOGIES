@@ -14,11 +14,13 @@ import { safeReadJson } from "@/lib/utils";
 import { generateBillPdf, generateBillPdfBase64 } from "@/lib/billPdf";
 import { supabase } from "@/lib/supabase";
 import {
+  deleteVendorBillInSupabase,
   hasAuthenticatedSupabaseSession,
   loadVendorBillsFromSupabase,
   saveVendorBillInSupabase,
   type ThreeWayMatchResult,
 } from "@/lib/financeApi";
+import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { ThreeWayMatchBadge } from "@/components/finance/ThreeWayMatchBadge";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
@@ -31,6 +33,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -58,7 +64,7 @@ import {
 } from "lucide-react";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-type BillStatus = "DRAFT" | "OPEN" | "PAID";
+type BillStatus = "DRAFT" | "PENDING" | "OPEN" | "PAID";
 
 interface BillItem {
   id: string;
@@ -129,6 +135,7 @@ const BILLS_STORAGE_KEY = "nido_purchase_bills_v1";
 
 const STATUS_STYLE: Record<BillStatus, string> = {
   DRAFT: "bg-gray-100 text-gray-600 border-gray-200",
+  PENDING: "bg-amber-100 text-amber-800 border-amber-200",
   OPEN: "bg-blue-100 text-blue-700 border-blue-200",
   PAID: "bg-emerald-100 text-emerald-700 border-emerald-200",
 };
@@ -309,11 +316,14 @@ const DEFAULT_BILLS: BillEntry[] = [
  *  Any missing or wrong-typed field gets a safe default so downstream code
  *  can assume all fields are present and correctly typed. */
 const normalizeBill = (raw: Record<string, unknown>): BillEntry => {
-  const VALID_STATUSES: BillStatus[] = ["DRAFT", "OPEN", "PAID"];
+  const VALID_STATUSES: BillStatus[] = ["DRAFT", "PENDING", "OPEN", "PAID"];
   const rawStatus = String(raw.status ?? "OPEN").toUpperCase();
-  const status: BillStatus = VALID_STATUSES.includes(rawStatus as BillStatus)
-    ? (rawStatus as BillStatus)
-    : "OPEN";
+  const status: BillStatus =
+    rawStatus.includes("PENDING")
+      ? "PENDING"
+      : VALID_STATUSES.includes(rawStatus as BillStatus)
+        ? (rawStatus as BillStatus)
+        : "OPEN";
 
   const rawItems = Array.isArray(raw.items) ? raw.items : [];
   const items: BillItem[] = rawItems.map((it: unknown, idx: number): BillItem => {
@@ -569,7 +579,9 @@ export default function BillsPage() {
             ? "PAID"
             : rawStatus === "DRAFT"
               ? "DRAFT"
-              : "OPEN";
+              : rawStatus.includes("PENDING")
+                ? "PENDING"
+                : "OPEN";
         const rawMeta =
           row.metadata && typeof row.metadata === "object"
             ? (row.metadata as Record<string, unknown>)
@@ -795,7 +807,14 @@ export default function BillsPage() {
                 due_date: indianToIso(target.dueDate) || undefined,
                 payment_terms: target.paymentTerms || undefined,
                 notes: target.notes,
-                status: target.status === "PAID" ? "Paid" : target.status === "DRAFT" ? "Draft" : "Approved",
+                status:
+                  target.status === "PAID"
+                    ? "Paid"
+                    : target.status === "DRAFT"
+                      ? "Draft"
+                      : target.status === "PENDING"
+                        ? "Pending Approval"
+                        : "Approved",
                 subtotal: Math.round(totals.grossSubtotal * 100) / 100,
                 total_discount: Math.round(totals.totalDiscount * 100) / 100,
                 taxable_amount: Math.round(totals.subtotal * 100) / 100,
@@ -803,6 +822,7 @@ export default function BillsPage() {
                 sgst_amount: Math.round(totals.sgst * 100) / 100,
                 total_tax: Math.round(totals.tax * 100) / 100,
                 grand_total: Math.round(totals.total * 100) / 100,
+                amount_paid: Math.round((Number(target.paymentMade) || 0) * 100) / 100,
               },
               mappedItems,
             )
@@ -1009,11 +1029,112 @@ export default function BillsPage() {
     toast({ title: "Bill duplicated" });
   };
 
+  const updateBillStatus = (bill: BillEntry, nextStatus: "DRAFT" | "PENDING" | "PAID") => {
+    const computedTotal = getBillTotals(bill).total;
+    const total = computedTotal > 0 ? computedTotal : (bill.serverGrandTotal || 0);
+    const updatedBill: BillEntry = {
+      ...bill,
+      status: nextStatus,
+      paymentMade: nextStatus === "PAID" ? total : 0,
+    };
+    persist(
+      bills.map((b) => (b.id === bill.id ? updatedBill : b)),
+      updatedBill,
+    );
+    const label = nextStatus === "DRAFT" ? "Draft" : nextStatus === "PENDING" ? "Pending" : "Paid";
+    toast({ title: `Bill ${bill.billNumber} updated to ${label}` });
+  };
+
+  const handleDeleteBill = async (bill: BillEntry, navigateBack = false) => {
+    if (!window.confirm(`Delete bill ${bill.billNumber}? This action cannot be undone.`)) return;
+    try {
+      if (await hasAuthenticatedSupabaseSession()) {
+        await deleteVendorBillInSupabase(bill.id);
+      }
+      const next = bills.filter((b) => b.id !== bill.id);
+      setBills(next);
+      try {
+        localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      if (navigateBack) backToList();
+      toast({ title: `Bill ${bill.billNumber} deleted` });
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Failed to delete bill",
+        description: err instanceof Error ? err.message : "Unable to delete vendor bill.",
+      });
+    }
+  };
+
+  const handleSendBillToVendor = async (bill: BillEntry) => {
+    try {
+      let vendor = vendors.find((v) => v.name === bill.vendorName || v.id === bill.vendorId);
+      if (vendor?.id && !vendor.email && isSupabaseUuid(vendor.id)) {
+        vendor = (await loadVendorByIdFromSupabase(vendor.id).catch(() => null)) || vendor;
+      }
+      const recipientEmail = String(vendor?.email || "").trim();
+      if (!recipientEmail) {
+        toast({
+          variant: "destructive",
+          title: "Vendor email missing",
+          description: `No email address is configured for ${bill.vendorName}.`,
+        });
+        return;
+      }
+      const dataUrl = await generateBillPdfBase64({
+        billNumber: bill.billNumber,
+        orderNumber: bill.orderNumber,
+        referenceNumber: bill.referenceNumber,
+        vendorName: bill.vendorName,
+        vendorAddress: bill.vendorAddress || formatVendorAddress(vendor),
+        billDate: bill.billDate,
+        dueDate: bill.dueDate,
+        paymentTerms: bill.paymentTerms,
+        reverseCharge: bill.reverseCharge,
+        status: bill.status,
+        notes: bill.notes,
+        items: bill.items,
+        tdsType: bill.tdsType,
+        adjustment: bill.adjustment,
+        paymentMade: bill.paymentMade,
+      });
+      const base64Content = dataUrl.includes(",") ? dataUrl.slice(dataUrl.indexOf(",") + 1) : "";
+      const res = await dispatchPlatformEmail({
+        category: "bill_notification",
+        to: [recipientEmail],
+        subject: `Vendor Bill ${bill.billNumber} — NIDO Technologies`,
+        htmlBody: `<p>Hello ${bill.vendorName},</p><p>Please find attached Vendor Bill <strong>${bill.billNumber}</strong>${bill.orderNumber ? ` for Purchase Order <strong>${bill.orderNumber}</strong>` : ""}.</p><p>Bill Date: ${bill.billDate || "—"}<br/>Due Date: ${bill.dueDate || "—"}</p>`,
+        textBody: `Hello ${bill.vendorName}, Please find attached Vendor Bill ${bill.billNumber}${bill.orderNumber ? ` for Purchase Order ${bill.orderNumber}` : ""}.`,
+        attachments: base64Content
+          ? [{ filename: `Bill-${bill.billNumber}.pdf`, content: base64Content, contentType: "application/pdf" }]
+          : [],
+        referenceType: "vendor_bill",
+        referenceId: bill.billNumber,
+      });
+      if (!res.sent) {
+        toast({
+          variant: "destructive",
+          title: "Failed to send bill email",
+          description: res.error || "Email service could not deliver the bill.",
+        });
+        return;
+      }
+      toast({ title: `Bill ${bill.billNumber} sent to ${recipientEmail}` });
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Failed to send bill",
+        description: err instanceof Error ? err.message : "Unable to send bill to vendor.",
+      });
+    }
+  };
+
   const deleteBill = () => {
     if (!selectedBill) return;
-    persist(bills.filter((b) => b.id !== selectedBill.id));
-    backToList();
-    toast({ title: "Bill deleted" });
+    void handleDeleteBill(selectedBill, true);
   };
 
   const handleDownloadPdf = async () => {
@@ -1779,12 +1900,13 @@ export default function BillsPage() {
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Due Date</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Amount</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center w-14">PDF</TableHead>
+                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right w-16">Action</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredBills.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={11} className="py-14 text-center">
+                    <TableCell colSpan={12} className="py-14 text-center">
                       <div className="flex flex-col items-center gap-3 text-gray-400">
                         <FileText size={36} className="text-gray-300" />
                         <p className="text-sm font-medium">{search.trim() ? "No bills match your search" : "No bills yet"}</p>
@@ -1857,6 +1979,70 @@ export default function BillsPage() {
                           >
                             <Download size={14} />
                           </button>
+                        </TableCell>
+                        <TableCell className="py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                title="Actions"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors"
+                              >
+                                <Ellipsis size={15} />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-48">
+                              <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>Update Status</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                  <DropdownMenuItem onSelect={() => updateBillStatus(bill, "DRAFT")}>
+                                    Draft
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => updateBillStatus(bill, "PENDING")}>
+                                    Pending
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem onSelect={() => updateBillStatus(bill, "PAID")}>
+                                    Paid
+                                  </DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                              </DropdownMenuSub>
+                              <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${bill.id}/edit`)}>
+                                <Pencil className="mr-2 h-3.5 w-3.5" /> Edit Bill
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  void generateBillPdf({
+                                    billNumber: bill.billNumber,
+                                    orderNumber: bill.orderNumber,
+                                    referenceNumber: bill.referenceNumber,
+                                    vendorName: bill.vendorName,
+                                    vendorAddress: bill.vendorAddress,
+                                    billDate: bill.billDate,
+                                    dueDate: bill.dueDate,
+                                    paymentTerms: bill.paymentTerms,
+                                    reverseCharge: bill.reverseCharge,
+                                    status: bill.status,
+                                    notes: bill.notes,
+                                    paymentMade: bill.paymentMade,
+                                    adjustment: bill.adjustment,
+                                    items: bill.items,
+                                  }).catch(() => toast({ title: "PDF failed" }));
+                                }}
+                              >
+                                <Download className="mr-2 h-3.5 w-3.5" /> Download PDF
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => void handleSendBillToVendor(bill)}>
+                                <Mail className="mr-2 h-3.5 w-3.5" /> Send to Vendor
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onSelect={() => void handleDeleteBill(bill)}
+                                className="text-red-600 focus:text-red-600"
+                              >
+                                Delete Bill
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </TableCell>
                       </TableRow>
                     );
