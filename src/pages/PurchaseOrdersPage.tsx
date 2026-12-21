@@ -52,7 +52,8 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
 import { getEffectiveVendorTaxPct, getHsnCodes, getProductCategoryTaxMap } from "@/lib/taxEngine";
 import { DIGITAL_PRODUCT_HEADERS, getDocumentProductPresentation, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
-import { generateManualPOPdf, downloadPOPdf } from "@/lib/generatePO";
+import { generateManualPOPdf, downloadPOPdf, PO_INSTRUCTIONS } from "@/lib/generatePO";
+import { numberToWords } from "@/lib/quotePdfGenerator";
 import { createApprovalRequest, getApprovalRequest } from "@/lib/approvalEngine";
 import { getUsers } from "@/lib/nidoUsersStore";
 import {
@@ -2118,165 +2119,276 @@ function PurchaseOrderPdfView({ order }: { order: PurchaseOrderEntry }) {
   const physicalItems = order.items.filter((item) => !isDigitalPOItem(item));
   const digitalItems = order.items.filter(isDigitalPOItem);
 
+  const brandName = (org.displayName || org.companyName || "Nido Tech").trim();
+  const brandSubtitle = (org.industry || "").trim();
+
   return (
-    <div className="relative mx-auto max-w-[900px] border border-gray-200 bg-white rounded-xl p-8 shadow-sm text-gray-900 overflow-hidden">
+    <div className="relative mx-auto max-w-[920px] border border-gray-200 bg-white rounded-xl p-8 shadow-sm text-[#373E48] overflow-hidden">
       {order.status === "DRAFT" && (
         <div className="pointer-events-none absolute -left-10 top-5 -rotate-45 bg-gray-500 px-12 py-1 text-xs font-semibold uppercase tracking-wider text-white shadow-sm">
           Draft
         </div>
       )}
-      {/* Header */}
-      <div className="flex items-start justify-between mb-6">
-        <div className="flex items-center gap-4">
-          <div className="h-16 w-16 rounded-xl bg-blue-600 flex items-center justify-center text-white text-2xl font-bold">N</div>
+
+      {/* Top Row: Logo + Brand (left) | PURCHASE ORDER + # Box (right) */}
+      <div className="flex items-start justify-between gap-6 mb-5">
+        <div className="flex items-center gap-3.5">
+          {org.logoUrl ? (
+            <img src={org.logoUrl} alt={brandName} className="h-12 w-12 rounded-lg object-contain border border-gray-100" />
+          ) : (
+            <div className="h-11 w-11 rounded-xl bg-[#1F5FBE] flex items-center justify-center text-white text-xl font-bold shrink-0">
+              N
+            </div>
+          )}
           <div>
-            <p className="text-xs uppercase text-gray-400 tracking-wider">{order.status}</p>
-            <p className="text-sm font-semibold text-blue-700">Purchase Order</p>
+            <p className="text-lg font-bold text-[#1C2738] leading-tight">{brandName}</p>
+            {brandSubtitle && <p className="text-[11px] text-[#69707B] mt-0.5">{brandSubtitle}</p>}
           </div>
         </div>
         <div className="text-right">
-          <p className="font-bold text-gray-900">{org.companyName || "Nido Tech Pvt. Ltd."}</p>
-          <p className="text-xs text-gray-500 mt-1 whitespace-pre-line">{org.registeredAddress || org.billingAddress || ""}</p>
-          {org.gstNumber && <p className="text-xs text-gray-500 mt-1">GSTIN: {org.gstNumber}</p>}
+          <p className="text-lg font-bold tracking-wide text-[#1C2738]">PURCHASE ORDER</p>
+          <div className="mt-2 inline-flex items-center justify-between gap-4 border border-[#DADEE4] rounded px-3 py-1.5 min-w-[160px]">
+            <span className="text-sm font-semibold text-[#1F5FBE]">#</span>
+            <span className="text-xs font-bold text-[#1C2738]">{order.poNumber}</span>
+          </div>
         </div>
       </div>
 
-      <h2 className="text-center text-2xl font-serif tracking-widest text-gray-800 mb-6 border-y border-gray-100 py-3">PURCHASE ORDER</h2>
-
-      <div className="grid grid-cols-2 gap-6 mb-6">
-        <div>
-          <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Vendor Address</p>
-          <p className="text-sm font-semibold text-blue-700">{order.vendorName}</p>
-          <p className="text-xs text-gray-600 whitespace-pre-line mt-1">{order.vendorAddress}</p>
-          {order.vendorGstin && <p className="text-xs text-gray-600 mt-1">GSTIN {order.vendorGstin}</p>}
+      {/* Second Row: Company Address (left) | PO Dates & Terms (right) */}
+      <div className="flex flex-wrap items-start justify-between gap-6 mb-6 text-xs">
+        <div className="space-y-0.5 max-w-sm">
+          <p className="font-bold text-[#1C2738]">{org.companyName || org.displayName || "Nido Tech"}</p>
+          {(org.registeredAddress || org.billingAddress) && (
+            <p className="whitespace-pre-line text-[#373E48]">{org.registeredAddress || org.billingAddress}</p>
+          )}
+          {(org.phone || org.email) && (
+            <p className="text-[#373E48]">
+              {[org.phone && `Phone: ${org.phone}`, org.email && `Email: ${org.email}`].filter(Boolean).join(" | ")}
+            </p>
+          )}
+          {org.gstNumber && <p className="text-[#373E48]">GSTIN: {org.gstNumber}</p>}
         </div>
-        <div className="space-y-1">
-          {[["Purchase Order #", order.poNumber], ["Date", order.date], ["Delivery Date", order.deliveryDate || "—"], ["Payment Terms", order.paymentTerms]].map(([l, v]) => (
-            <div key={l} className="flex text-sm border-b border-gray-50">
-              <span className="w-40 bg-gray-50 px-3 py-1.5 text-gray-500 text-xs font-medium">{l}</span>
-              <span className="px-3 py-1.5 text-gray-800 text-xs">{v}</span>
-            </div>
-          ))}
+        <div className="text-right space-y-1">
+          <p>PO Date: <span className="font-medium text-[#1C2738]">{order.date || "—"}</span></p>
+          {order.deliveryDate && <p>Delivery Date: <span className="font-medium text-[#1C2738]">{order.deliveryDate}</span></p>}
+          {order.paymentTerms && <p>Payment Terms: <span className="font-medium text-[#1C2738]">{order.paymentTerms}</span></p>}
         </div>
       </div>
 
-      <div className="mb-6">
-        <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Deliver To</p>
-        {order.deliveryLegalName && <p className="text-sm font-semibold text-gray-800">{order.deliveryLegalName}</p>}
-        <p className="text-sm text-gray-600 whitespace-pre-line">{order.deliveryAddress}</p>
-        {order.deliveryGstin && <p className="text-xs text-gray-600 mt-1">GSTIN {order.deliveryGstin}</p>}
+      {/* Vendor Details / Ship To Location Cards (matches drawCard in generatePO.ts) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+        <div className="border border-[#DADEE4] rounded-md overflow-hidden">
+          <div className="bg-[#F8FAFC] px-3.5 py-2 border-b border-[#DADEE4]">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#1F5FBE]">Vendor Details</p>
+          </div>
+          <div className="p-3.5 text-xs space-y-1">
+            <p className="font-bold text-[#1C2738]">{order.vendorName}</p>
+            {order.vendorAddress && <p className="whitespace-pre-line text-[#373E48]">{order.vendorAddress}</p>}
+            {order.vendorGstin && <p className="text-[#373E48]">GSTIN: {order.vendorGstin}</p>}
+          </div>
+        </div>
+        <div className="border border-[#DADEE4] rounded-md overflow-hidden">
+          <div className="bg-[#F8FAFC] px-3.5 py-2 border-b border-[#DADEE4]">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#1F5FBE]">Ship To Location</p>
+          </div>
+          <div className="p-3.5 text-xs space-y-1">
+            <p className="font-bold text-[#1C2738]">{order.deliveryLegalName || org.companyName || org.displayName || "Nido Tech"}</p>
+            <p className="whitespace-pre-line text-[#373E48]">{order.deliveryAddress || org.registeredAddress || org.billingAddress || "—"}</p>
+            {(order.deliveryGstin || org.gstNumber) && (
+              <p className="text-[#373E48]">GSTIN: {order.deliveryGstin || org.gstNumber}</p>
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* Keep physical and digital rows under their own commercial headers. */}
+      {/* Line items table (matches generatePOPdfBase64 10-column grid) */}
       {[
         { label: "Physical Products", items: physicalItems, digital: false },
         { label: "Digital Products", items: digitalItems, digital: true },
       ].filter((group) => group.items.length > 0).map((group) => (
-        <table key={group.label} className="w-full text-sm mb-4">
-          <thead>
-            <tr className="bg-gray-50 border border-gray-200">
-              <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">#</th>
-              <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Item & Description</th>
-              <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">HSN/SAC</th>
-              {!group.digital && <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Qty</th>}
-              {group.digital ? (
-                <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">{DIGITAL_PRODUCT_HEADERS.provisioning}</th>
-              ) : (
-                <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Rate</th>
-              )}
-              <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {group.items.map((item, i) => {
-              const presentation = getDocumentProductPresentation(item, { quantity: item.quantity });
-              return (
-                <tr key={item.id} className="border-b border-gray-100">
-                  <td className="px-3 py-2.5 text-gray-500">{i + 1}</td>
-                  <td className="px-3 py-2.5"><p className="font-medium">{item.itemName || "—"}</p><p className="text-xs text-gray-400">{item.description}</p></td>
-                  <td className="px-3 py-2.5 text-gray-500">{item.hsnSac || "—"}</td>
-                  {group.digital ? (
-                    <td className="px-3 py-2.5 text-right">{presentation.provisioningTime}</td>
-                  ) : (
-                    <>
-                      <td className="px-3 py-2.5 text-right">{item.quantity.toFixed(2)}</td>
-                      <td className="px-3 py-2.5 text-right">{item.rate.toFixed(2)}</td>
-                    </>
-                  )}
-                  <td className="px-3 py-2.5 text-right font-medium">{(item.quantity * item.rate).toFixed(2)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div key={group.label} className="overflow-x-auto mb-5">
+          <table className="w-full text-xs border-collapse border border-[#DADEE4]">
+            <thead>
+              <tr className="bg-[#F8FAFC] text-[#1C2738]">
+                <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">#</th>
+                <th className="border border-[#DADEE4] px-2 py-2 text-left font-bold">ITEM / SPECIFICATION</th>
+                {group.digital ? (
+                  <>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">TYPE</th>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-left font-bold">PRICING MODEL</th>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">{DIGITAL_PRODUCT_HEADERS.provisioning.toUpperCase()}</th>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">HSN/SAC</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">HSN/SAC</th>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">QTY</th>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-right font-bold">UNIT RATE</th>
+                    <th className="border border-[#DADEE4] px-2 py-2 text-right font-bold">DISC</th>
+                  </>
+                )}
+                <th className="border border-[#DADEE4] px-2 py-2 text-right font-bold">TAXABLE</th>
+                <th className="border border-[#DADEE4] px-2 py-2 text-center font-bold">GST RATE</th>
+                <th className="border border-[#DADEE4] px-2 py-2 text-right font-bold">GST</th>
+                <th className="border border-[#DADEE4] px-2 py-2 text-right font-bold">NET AMOUNT</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.items.map((item, i) => {
+                const presentation = getDocumentProductPresentation(item, { quantity: item.quantity });
+                const base = item.quantity * item.rate;
+                const disc = (base * (order.discountPercent || 0)) / 100;
+                const taxable = base - disc;
+                const gst = (taxable * (item.taxPercent || 0)) / 100;
+                const netAmount = taxable + gst;
+                return (
+                  <tr key={item.id}>
+                    <td className="border border-[#DADEE4] px-2 py-2 text-center">{i + 1}</td>
+                    <td className="border border-[#DADEE4] px-2 py-2">
+                      <p className="font-bold text-[#1C2738]">{item.itemName || "—"}</p>
+                      {item.description && <p className="text-[11px] text-[#69707B]">{item.description}</p>}
+                    </td>
+                    {group.digital ? (
+                      <>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-center">{presentation.type}</td>
+                        <td className="border border-[#DADEE4] px-2 py-2">{presentation.pricingModel}</td>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-center">{presentation.provisioningTime}</td>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-center">{item.hsnSac || "—"}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-center">{item.hsnSac || ""}</td>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-center">{item.quantity}</td>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-right">{item.rate.toFixed(2)}</td>
+                        <td className="border border-[#DADEE4] px-2 py-2 text-right">{disc.toFixed(2)}</td>
+                      </>
+                    )}
+                    <td className="border border-[#DADEE4] px-2 py-2 text-right">{taxable.toFixed(2)}</td>
+                    <td className="border border-[#DADEE4] px-2 py-2 text-center">
+                      <div>{item.taxPercent}%</div>
+                      <div className="text-[10px] text-[#69707B]">{order.includeInterStateGst ? "IGST" : "CGST+SGST"}</div>
+                    </td>
+                    <td className="border border-[#DADEE4] px-2 py-2 text-right">{gst.toFixed(2)}</td>
+                    <td className="border border-[#DADEE4] px-2 py-2 text-right font-bold text-[#1C2738]">{netAmount.toFixed(2)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       ))}
 
-      {/* Totals — invoice PDF format */}
-      <div className="flex justify-end mb-6">
-        <div className="w-80 border border-gray-200 rounded-lg overflow-hidden text-sm">
+      {/* Bottom: Left Instructions + Terms | Right Summary Box */}
+      <div className="grid grid-cols-1 md:grid-cols-[1fr_320px] gap-6 mb-6">
+        <div className="space-y-4 text-xs">
+          <div>
+            <p className="font-bold uppercase tracking-wide text-[#1F5FBE] mb-1.5">PURCHASE ORDER INSTRUCTIONS</p>
+            <ol className="space-y-1 text-[#373E48]">
+              {PO_INSTRUCTIONS.map((instrFn, idx) => (
+                <li key={idx}>{idx + 1}. {instrFn(order.poNumber)}</li>
+              ))}
+            </ol>
+          </div>
+          <div>
+            <p className="font-bold uppercase tracking-wide text-[#1F5FBE] mb-1.5">INVOICING &amp; PAYMENT TERMS</p>
+            <div className="space-y-0.5 text-[#373E48]">
+              <p>Payment Terms: {order.paymentTerms || "Net 30 Days from receipt of invoice & goods inspection"}</p>
+              <p>Billing Contact: {org.email || "accounts.payable@nido-tech.com"}</p>
+              {org.gstNumber && <p>Tax Registration: GSTIN {org.gstNumber}</p>}
+              <p>Dispatch Mode: {order.shipmentPreference || "Express Road Freight"}</p>
+            </div>
+          </div>
+          {order.notes && (
+            <div>
+              <p className="font-bold uppercase tracking-wide text-[#1F5FBE] mb-1">NOTES</p>
+              <p className="whitespace-pre-line text-[#373E48]">{order.notes}</p>
+            </div>
+          )}
+          {order.termsAndConditions && (
+            <div>
+              <p className="font-bold uppercase tracking-wide text-[#1F5FBE] mb-1">TERMS &amp; CONDITIONS</p>
+              <p className="whitespace-pre-line text-[#373E48]">{order.termsAndConditions}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="border border-[#DADEE4] rounded-md overflow-hidden text-xs self-start">
           <table className="w-full">
             <tbody>
-              <tr className="border-b border-gray-100">
-                <td className="px-4 py-2 text-gray-600">Gross Subtotal</td>
-                <td className="px-4 py-2 text-right text-gray-900">{money(totals.subtotal)}</td>
+              <tr className="border-b border-[#DADEE4]">
+                <td className="px-3.5 py-2 text-[#373E48]">Gross Subtotal</td>
+                <td className="px-3.5 py-2 text-right text-[#1C2738]">{money(totals.subtotal)}</td>
               </tr>
-              <tr className="border-b border-gray-100">
-                <td className="px-4 py-2 font-semibold text-gray-900">Item Level Discounts (−)</td>
-                <td className="px-4 py-2 text-right font-semibold text-gray-900">− {money(totals.discountAmount)}</td>
+              <tr className="border-b border-[#DADEE4]">
+                <td className="px-3.5 py-2 text-[#373E48]">Item Level Discounts (−)</td>
+                <td className="px-3.5 py-2 text-right text-[#1C2738]">− {money(totals.discountAmount)}</td>
               </tr>
-              <tr className="border-b border-gray-100">
-                <td className="px-4 py-2 font-semibold text-gray-900">Total Taxable Value</td>
-                <td className="px-4 py-2 text-right font-semibold text-gray-900">{money(totals.taxableBase)}</td>
+              <tr className="border-b border-[#DADEE4]">
+                <td className="px-3.5 py-2 font-semibold text-[#1C2738]">Total Taxable Value</td>
+                <td className="px-3.5 py-2 text-right font-semibold text-[#1C2738]">{money(totals.taxableBase)}</td>
               </tr>
-              <tr className="border-b border-gray-100">
-                <td className="px-4 py-2 text-gray-600">
-                  Total GST{totals.gstSlabs.length > 0 ? ` (${totals.gstSlabs.map(s => `${s.rate}%`).join(", ")})` : ""}
-                </td>
-                <td className="px-4 py-2 text-right text-gray-900">{money(totals.taxAmount)}</td>
-              </tr>
+              {order.includeInterStateGst ? (
+                <tr className="border-b border-[#DADEE4]">
+                  <td className="px-3.5 py-2 text-[#373E48]">
+                    IGST{totals.gstSlabs.length > 0 ? ` (${totals.gstSlabs.map((s) => `${s.rate}%`).join(", ")})` : ""}
+                  </td>
+                  <td className="px-3.5 py-2 text-right text-[#1C2738]">{money(totals.taxAmount)}</td>
+                </tr>
+              ) : (
+                <>
+                  <tr className="border-b border-[#DADEE4]">
+                    <td className="px-3.5 py-2 text-[#373E48]">CGST</td>
+                    <td className="px-3.5 py-2 text-right text-[#1C2738]">{money(totals.cgst)}</td>
+                  </tr>
+                  <tr className="border-b border-[#DADEE4]">
+                    <td className="px-3.5 py-2 text-[#373E48]">SGST</td>
+                    <td className="px-3.5 py-2 text-right text-[#1C2738]">{money(totals.sgst)}</td>
+                  </tr>
+                </>
+              )}
               {(order.shippingCharges ?? 0) > 0 && (
-                <tr className="border-b border-gray-100">
-                  <td className="px-4 py-2 text-gray-600">Shipping &amp; Handling Charges</td>
-                  <td className="px-4 py-2 text-right text-gray-900">{money(order.shippingCharges ?? 0)}</td>
+                <tr className="border-b border-[#DADEE4]">
+                  <td className="px-3.5 py-2 text-[#373E48]">Shipping &amp; Handling Charges</td>
+                  <td className="px-3.5 py-2 text-right text-[#1C2738]">{money(order.shippingCharges ?? 0)}</td>
                 </tr>
               )}
               {totals.tdsAmount > 0 && (
-                <tr className="border-b border-gray-100">
-                  <td className="px-4 py-2 text-gray-600">{order.tdsType || "TDS"} ({order.tdsPercent || 0}%)</td>
-                  <td className="px-4 py-2 text-right text-gray-900">{order.tdsType === "TCS" ? "+" : "−"} {money(totals.tdsAmount)}</td>
+                <tr className="border-b border-[#DADEE4]">
+                  <td className="px-3.5 py-2 text-[#373E48]">{order.tdsType || "TDS"} ({order.tdsPercent || 0}%)</td>
+                  <td className="px-3.5 py-2 text-right text-[#1C2738]">{order.tdsType === "TCS" ? "+" : "−"} {money(totals.tdsAmount)}</td>
                 </tr>
               )}
               {order.adjustment !== 0 && (
-                <tr className="border-b border-gray-100">
-                  <td className="px-4 py-2 text-gray-600">Round Off Adjustment</td>
-                  <td className="px-4 py-2 text-right text-gray-900">{order.adjustment < 0 ? "−" : ""}{money(Math.abs(order.adjustment))}</td>
+                <tr className="border-b border-[#DADEE4]">
+                  <td className="px-3.5 py-2 text-[#373E48]">Round Off Adjustment</td>
+                  <td className="px-3.5 py-2 text-right text-[#1C2738]">{order.adjustment < 0 ? "−" : ""}{money(Math.abs(order.adjustment))}</td>
                 </tr>
               )}
-              <tr className="bg-blue-50">
-                <td className="px-4 py-3 font-bold text-gray-900">Total Payable</td>
-                <td className="px-4 py-3 text-right font-bold text-gray-900">{money(totals.total)}</td>
+              <tr className="bg-[#EFF6FF]">
+                <td className="px-3.5 py-2.5 font-bold text-[#1C2738]">Total Payable</td>
+                <td className="px-3.5 py-2.5 text-right font-bold text-[#1C2738]">{money(totals.total)}</td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      {order.notes && (
-        <div className="mb-6">
-          <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Notes</p>
-          <p className="text-sm text-gray-600 whitespace-pre-line">{order.notes}</p>
+      {/* Total in Words + Authorized Person Signature */}
+      <div className="flex flex-wrap items-end justify-between gap-6 pt-3 mb-6">
+        <div className="max-w-lg">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-[#1F5FBE] mb-1">TOTAL PO VALUE IN WORDS</p>
+          <p className="text-xs font-bold text-[#1C2738]">{numberToWords(totals.total)}</p>
         </div>
-      )}
-
-      {order.termsAndConditions && (
-        <div className="mb-6">
-          <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Terms & Conditions</p>
-          <p className="text-sm text-gray-600 whitespace-pre-line">{order.termsAndConditions}</p>
+        <div className="text-center min-w-[160px] pt-6">
+          <div className="border-t border-[#69707B] pt-1.5 text-[11px] text-[#69707B]">
+            Authorized Person
+          </div>
         </div>
-      )}
+      </div>
 
-      <div className="mt-8 text-sm text-gray-500 border-t border-gray-100 pt-4">
-        <p>Authorized Signature ___________________________</p>
+      {/* Footer */}
+      <div className="border-t border-[#DADEE4] pt-3 text-center text-[11px] text-[#69707B]">
+        This is a computer-generated Purchase Order. Please send acknowledgment upon receipt.
       </div>
     </div>
   );

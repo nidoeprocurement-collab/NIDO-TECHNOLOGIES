@@ -187,7 +187,7 @@ function drawPOSummary(
 }
 
 // ── PO Instructions ───────────────────────────────────────────────────────────
-const PO_INSTRUCTIONS = [
+export const PO_INSTRUCTIONS = [
   (poNumber: string) => `Please reference PO number #${poNumber} on all invoices and delivery notes.`,
   () => 'Deliveries are accepted Monday to Friday between 9:00 AM and 5:00 PM.',
   () => 'Notify procurement immediately if delivery date cannot be met.',
