@@ -50,16 +50,22 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowUpRight,
+  Copy,
   Download,
   Ellipsis,
+  Eye,
+  FileDown,
   FileText,
   Loader2,
   Mail,
+  MoreVertical,
   Pencil,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -757,6 +763,8 @@ export default function BillsPage() {
   const [showPdfView, setShowPdfView] = useState(true);
   const [activeTab, setActiveTab] = useState<"overview" | "items" | "journal">("overview");
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | BillStatus>("all");
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingBills, setLoadingBills] = useState(false);
@@ -2182,7 +2190,8 @@ export default function BillsPage() {
   // ── DETAIL PAGE ────────────────────────────────────────────────────────────
   if (detailId && selectedBill) {
     const totals = getBillTotals(selectedBill);
-    const balanceDue = Math.max(totals.total - selectedBill.paymentMade, 0);
+    const totalAmount = totals.total > 0 ? totals.total : (selectedBill.serverGrandTotal || 0);
+    const balanceDue = Math.max(totalAmount - selectedBill.paymentMade, 0);
     const hasDigitalBillItems = selectedBill.items.some(isDigitalDocumentProduct);
     const hasPhysicalBillItems = selectedBill.items.some((item) => !isDigitalDocumentProduct(item));
     const tabs = [
@@ -2192,152 +2201,176 @@ export default function BillsPage() {
     ] as const;
 
     return (
-      <div className="min-h-screen bg-gray-50">
-        <div className="w-full space-y-5 p-6">
-          {/* Action toolbar */}
-          <Card className="border-gray-200 shadow-sm">
-            <CardContent className="px-6 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button onClick={backToList} className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 transition-colors mr-1">
-                    <ArrowLeft size={15} /> Back
-                  </button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" size="icon" className="h-8 w-8"><Ellipsis className="h-4 w-4" /></Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={handleDownloadPdf} disabled={pdfLoading}>
-                        <Download className="mr-2 h-4 w-4" />
-                        {pdfLoading ? "Generating…" : "Download PDF"}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => toast({ title: "Email sent to vendor" })}>
-                        <Mail className="mr-2 h-4 w-4" /> Send Email
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={markPaid} disabled={selectedBill.status === "PAID"}>
-                        Mark as Paid
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={duplicateBill}>
-                        Duplicate Bill
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={deleteBill} className="text-red-600 focus:text-red-600">
-                        Delete Bill
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-                <button onClick={backToList} className="text-gray-400 hover:text-gray-700 transition-colors"><X className="h-4 w-4" /></button>
+      <div className="space-y-5 pb-6">
+        {/* Header card (matches InvoiceDetails) */}
+        <div className="flex flex-wrap items-start justify-between gap-3 bg-white rounded-lg border border-gray-200 p-4 sm:p-5">
+          <div className="flex items-start gap-4">
+            <button onClick={backToList} className="p-2 hover:bg-gray-100 rounded-lg mt-0.5" title="Back to Bills">
+              <ArrowLeft size={20} className="text-gray-600" />
+            </button>
+            <div>
+              <div className="flex flex-wrap items-center gap-3 mb-1.5">
+                <h2 className="text-xl font-bold text-gray-900">Bill #{selectedBill.billNumber}</h2>
+                <Badge className={`text-xs font-semibold ${STATUS_STYLE[selectedBill.status]}`} variant="outline">{selectedBill.status}</Badge>
+                <ThreeWayMatchBadge
+                  billId={selectedBill.id}
+                  billNumber={selectedBill.billNumber}
+                  initialMatch={selectedBill.threeWayMatch ?? null}
+                  hasPoLink={Boolean(selectedBill.sourcePurchaseOrderId || selectedBill.orderNumber)}
+                  onMatchUpdated={(result) => handleMatchUpdated(selectedBill.id, result)}
+                />
               </div>
-            </CardContent>
-          </Card>
+              <p className="text-sm text-gray-600">Vendor: <span className="font-medium text-gray-900">{selectedBill.vendorName}</span></p>
+              {selectedBill.orderNumber && <p className="text-sm text-gray-500">PO Reference: {selectedBill.orderNumber}</p>}
+              <p className="text-sm text-gray-600 mt-0.5">
+                Total: <span className="font-semibold text-gray-900">{money(totalAmount)}</span>
+                <span className="mx-2 text-gray-300">|</span>
+                Balance Due: <span className="font-semibold text-blue-700">{money(balanceDue)}</span>
+              </p>
+            </div>
+          </div>
 
-          {/* Status bar + view toggle */}
-          <Card className="border-gray-200 shadow-sm">
-            <CardContent className="px-6 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div className="flex flex-wrap items-center gap-4 text-sm">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <h2 className="text-xl font-bold text-gray-900">Bill #{selectedBill.billNumber}</h2>
-                    <Badge className={`text-xs font-semibold ${STATUS_STYLE[selectedBill.status]}`} variant="outline">{selectedBill.status}</Badge>
-                    <ThreeWayMatchBadge
-                      billId={selectedBill.id}
-                      billNumber={selectedBill.billNumber}
-                      initialMatch={selectedBill.threeWayMatch ?? null}
-                      hasPoLink={Boolean(selectedBill.sourcePurchaseOrderId || selectedBill.orderNumber)}
-                      onMatchUpdated={(result) => handleMatchUpdated(selectedBill.id, result)}
-                    />
-                  </div>
-                  <span className="text-gray-300">|</span>
-                  <span className="text-gray-500">Payments Made: <span className="font-medium text-gray-800">{money(selectedBill.paymentMade)}</span></span>
-                  <span className="text-gray-500">Balance Due: <span className="font-semibold text-gray-900">{money(balanceDue)}</span></span>
-                </div>
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="text-gray-500">Show PDF View</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowPdfView((v) => !v)}
-                    className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${showPdfView ? "bg-blue-600" : "bg-gray-300"}`}
-                  >
-                    <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform shadow-sm ${showPdfView ? "translate-x-4" : "translate-x-1"}`} />
-                  </button>
-                </div>
-              </div>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-gray-500">Show PDF View</span>
+              <button
+                type="button"
+                onClick={() => setShowPdfView((v) => !v)}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${showPdfView ? "bg-blue-600" : "bg-gray-300"}`}
+              >
+                <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform shadow-sm ${showPdfView ? "translate-x-4" : "translate-x-1"}`} />
+              </button>
+            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Bill actions"
+                  className="p-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50"
+                >
+                  <MoreVertical size={20} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${selectedBill.id}/edit`)}>
+                  <Pencil className="mr-2 h-4 w-4" /> Edit Bill
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={handleDownloadPdf} disabled={pdfLoading}>
+                  <Download className="mr-2 h-4 w-4" />
+                  {pdfLoading ? "Generating…" : "Download PDF"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void handleSendBillToVendor(selectedBill)}>
+                  <Mail className="mr-2 h-4 w-4" /> Send to Vendor
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={markPaid} disabled={selectedBill.status === "PAID"}>
+                  Mark as Paid
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={duplicateBill}>
+                  <Copy className="mr-2 h-4 w-4" /> Duplicate Bill
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => void handleDeleteBill(selectedBill)} className="text-red-600 focus:text-red-600">
+                  <Trash2 className="mr-2 h-4 w-4" /> Delete Bill
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
 
-              {showPdfView ? (
+        {/* Underline Tabs */}
+        <div className="flex gap-5 border-b border-gray-200 overflow-x-auto">
+          {tabs.map(([value, label]) => (
+            <button
+              key={value}
+              onClick={() => setActiveTab(value as typeof activeTab)}
+              className={`pb-3 px-1 font-medium text-sm whitespace-nowrap ${activeTab === value ? "text-blue-600 border-b-2 border-blue-600" : "text-gray-600 hover:text-gray-900"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Overview Tab */}
+        {activeTab === "overview" && (
+          <div className="space-y-5">
+            {showPdfView ? (
+              <div className="bg-white rounded-lg border border-gray-200 p-4 sm:p-5">
                 <BillPdfView bill={selectedBill} onMatchUpdated={handleMatchUpdated} />
-              ) : (
-                <div className="grid gap-4 md:grid-cols-4">
-                  {[
-                    { label: "Subtotal", value: money(totals.subtotal) },
-                    { label: "Tax", value: money(totals.tax) },
-                    { label: "Payment Made", value: money(selectedBill.paymentMade) },
-                    { label: "Balance Due", value: money(balanceDue), highlight: true },
-                  ].map((item) => (
-                    <div key={item.label} className={`rounded-xl p-4 border ${item.highlight ? "bg-gradient-to-br from-blue-50 to-emerald-50/30 border-blue-200" : "bg-gradient-to-br from-gray-50 to-blue-50/30 border-gray-200"}`}>
-                      <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">{item.label}</p>
-                      <p className={`text-xl font-bold ${item.highlight ? "text-blue-700" : "text-gray-900"}`}>{item.value}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Tabs */}
-          <Card className="border-gray-200 shadow-sm">
-            <CardContent className="px-6 py-0">
-              <div className="flex gap-5 border-b border-gray-200 overflow-x-auto">
-                {tabs.map(([value, label]) => (
-                  <button
-                    key={value}
-                    onClick={() => setActiveTab(value as typeof activeTab)}
-                    className={`pb-3 pt-4 px-1 font-medium text-sm whitespace-nowrap ${activeTab === value ? "text-blue-600 border-b-2 border-blue-600" : "text-gray-600 hover:text-gray-900"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
               </div>
-            </CardContent>
-          </Card>
-
-          {/* Overview Tab */}
-          {activeTab === "overview" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="bg-white rounded-lg border border-gray-200 p-5">
-                <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-3">BILL DETAILS</p>
-                <div className="space-y-2">
-                  {[
-                    ["Vendor", selectedBill.vendorName],
-                    ["Bill Date", selectedBill.billDate],
-                    ["Due Date", selectedBill.dueDate],
-                    ["Payment Terms", selectedBill.paymentTerms],
-                    selectedBill.orderNumber ? ["Order #", selectedBill.orderNumber] : null,
-                    selectedBill.referenceNumber ? ["Reference #", selectedBill.referenceNumber] : null,
-                    ["Reverse Charge", selectedBill.reverseCharge ? "Yes" : "No"],
-                  ].filter(Boolean).map(([label, value]) => (
-                    <div key={label} className="flex items-start gap-3 text-sm">
-                      <span className="w-32 text-gray-400 shrink-0">{label}</span>
-                      <span className="text-gray-800 font-medium">{value}</span>
-                    </div>
-                  ))}
+            ) : (
+              <>
+                {/* 4 Metric Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                  <div className="bg-white rounded-lg border border-gray-200 p-4">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-1.5">Vendor</p>
+                    <p className="text-base font-bold text-gray-900 leading-tight">{selectedBill.vendorName}</p>
+                    {selectedBill.vendorGstin && <p className="text-xs text-gray-500 mt-1">GSTIN: {selectedBill.vendorGstin}</p>}
+                  </div>
+                  <div className="bg-white rounded-lg border border-gray-200 p-4">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-1.5">Bill Window</p>
+                    <p className="text-base font-bold text-gray-900">{selectedBill.billDate}</p>
+                    <p className="text-sm text-gray-500 mt-1">Due {selectedBill.dueDate}</p>
+                  </div>
+                  <div className="bg-white rounded-lg border border-gray-200 p-4">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-1.5">Amount</p>
+                    <p className="text-base font-bold text-gray-900">{money(totalAmount)}</p>
+                    <p className="text-sm text-gray-500 mt-1">{selectedBill.items.length} item{selectedBill.items.length !== 1 ? "s" : ""}</p>
+                  </div>
+                  <div className="bg-white rounded-lg border border-gray-200 p-4">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-1.5">References</p>
+                    {selectedBill.orderNumber && <p className="text-sm font-medium text-gray-900">PO: {selectedBill.orderNumber}</p>}
+                    {selectedBill.referenceNumber && <p className="text-xs text-gray-500 mt-0.5">Ref: {selectedBill.referenceNumber}</p>}
+                    {!selectedBill.orderNumber && !selectedBill.referenceNumber && <p className="text-sm text-gray-400">—</p>}
+                  </div>
                 </div>
-              </div>
-              <div className="bg-white rounded-lg border border-gray-200 p-5">
-                <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-3">VENDOR ADDRESS</p>
-                <p className="text-sm font-bold text-gray-900 mb-1">{selectedBill.vendorName}</p>
-                <p className="text-sm text-gray-600 whitespace-pre-line">{selectedBill.vendorAddress}</p>
+
+                {/* Billed From & Delivery Address */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div className="bg-white rounded-lg border border-gray-200 p-5">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-3">BILLED FROM (VENDOR)</p>
+                    <p className="font-bold text-gray-900 mb-1">{selectedBill.vendorName}</p>
+                    <p className="text-sm text-gray-600 whitespace-pre-line">
+                      {selectedBill.vendorBillingAddress || selectedBill.vendorAddress || "No billing address"}
+                    </p>
+                    {selectedBill.gstTreatment && <p className="text-xs text-gray-500 mt-2">GST Treatment: {selectedBill.gstTreatment}</p>}
+                    {selectedBill.sourceOfSupply && <p className="text-xs text-gray-500 mt-0.5">Source of Supply: {selectedBill.sourceOfSupply}</p>}
+                  </div>
+                  <div className="bg-white rounded-lg border border-gray-200 p-5">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-3">DELIVERY ADDRESS</p>
+                    {selectedBill.deliveryLegalName && <p className="font-bold text-gray-900 mb-1">{selectedBill.deliveryLegalName}</p>}
+                    <p className="text-sm text-gray-600 whitespace-pre-line">{selectedBill.deliveryAddress || "Organization default address"}</p>
+                    {selectedBill.deliveryGstin && <p className="text-xs text-gray-500 mt-2">GSTIN: {selectedBill.deliveryGstin}</p>}
+                    {selectedBill.destinationOfSupply && <p className="text-xs text-gray-500 mt-0.5">Destination of Supply: {selectedBill.destinationOfSupply}</p>}
+                  </div>
+                </div>
+
                 {selectedBill.notes && (
-                  <div className="mt-4 pt-4 border-t border-gray-100">
-                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-2">NOTES</p>
+                  <div className="bg-white rounded-lg border border-gray-200 p-5">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-2">NOTES TO VENDOR</p>
                     <p className="text-sm text-gray-600 whitespace-pre-line">{selectedBill.notes}</p>
                   </div>
                 )}
-              </div>
-            </div>
-          )}
 
-          {/* Line Items Tab */}
-          {activeTab === "items" && (
+                {selectedBill.attachedFiles && selectedBill.attachedFiles.length > 0 && (
+                  <div className="bg-white rounded-lg border border-gray-200 p-5">
+                    <p className="text-xs uppercase text-gray-400 tracking-wide font-semibold mb-2">ATTACHMENTS</p>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedBill.attachedFiles.map((f, idx) => (
+                        <span key={`${f.name}-${idx}`} className="px-2.5 py-1 text-xs rounded border border-gray-200 bg-gray-50 text-gray-700">
+                          {f.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Line Items Tab */}
+        {activeTab === "items" && (
+          <div className="space-y-5">
             <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[700px]">
@@ -2396,100 +2429,117 @@ export default function BillsPage() {
                   </tbody>
                 </table>
               </div>
-              {/* Summary */}
-              <div className="flex justify-end p-4">
-                <div className="w-80 text-sm">
-                  <table className="w-full">
-                    <tbody>
-                      {[
-                        ["Sub Total", totals.subtotal.toFixed(2)],
-                        ["SGST (9%)", totals.sgst.toFixed(2)],
-                        ["CGST (9%)", totals.cgst.toFixed(2)],
-                        ...(selectedBill.adjustment !== 0 ? [["Adjustment", selectedBill.adjustment.toFixed(2)]] : []),
-                        ["Payment Made (-)", money(selectedBill.paymentMade)],
-                      ].map(([label, value]) => (
-                        <tr key={label} className="border-b border-gray-100">
-                          <td className="py-2 text-gray-600">{label}</td>
-                          <td className="py-2 text-right text-gray-800">{value}</td>
-                        </tr>
-                      ))}
-                      <tr className="bg-blue-50">
-                        <td className="py-2.5 px-2 font-bold text-gray-900">Balance Due</td>
-                        <td className="py-2.5 px-2 text-right font-bold text-blue-700">{money(balanceDue)}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             </div>
-          )}
 
-          {/* Journal Tab */}
-          {activeTab === "journal" && (
-            <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-              <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/70">
-                <p className="text-xs font-bold uppercase tracking-widest text-gray-700">Journal Entry</p>
-              </div>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="text-xs font-bold uppercase text-gray-500">Account</TableHead>
-                      <TableHead className="text-xs font-bold uppercase text-gray-500 text-right">Debit ({currencySymbol})</TableHead>
-                      <TableHead className="text-xs font-bold uppercase text-gray-500 text-right">Credit ({currencySymbol})</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {/* Expense/Purchase accounts — one row per unique account */}
-                    {(() => {
-                      const accountMap = new Map<string, number>();
-                      selectedBill.items.forEach((item) => {
-                        const base = item.quantity * item.rate;
-                        const discountAmount = (base * item.discount) / 100;
-                        const taxable = base - discountAmount;
-                        const key = item.account || "Purchase Account";
-                        accountMap.set(key, (accountMap.get(key) || 0) + taxable);
-                      });
-                      return Array.from(accountMap.entries()).map(([account, amount]) => (
-                        <TableRow key={account}>
-                          <TableCell className="text-sm text-gray-800">{account}</TableCell>
-                          <TableCell className="text-right text-sm">{amount.toFixed(2)}</TableCell>
-                          <TableCell className="text-right text-sm text-gray-400">—</TableCell>
-                        </TableRow>
-                      ));
-                    })()}
-                    <TableRow>
-                      <TableCell className="text-sm text-gray-800">Input SGST</TableCell>
-                      <TableCell className="text-right text-sm">{totals.sgst.toFixed(2)}</TableCell>
-                      <TableCell className="text-right text-sm text-gray-400">—</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableCell className="text-sm text-gray-800">Input CGST</TableCell>
-                      <TableCell className="text-right text-sm">{totals.cgst.toFixed(2)}</TableCell>
-                      <TableCell className="text-right text-sm text-gray-400">—</TableCell>
-                    </TableRow>
-                    <TableRow className="bg-gray-50">
-                      <TableCell className="text-sm font-semibold text-gray-800">Accounts Payable</TableCell>
-                      <TableCell className="text-right text-sm text-gray-400">—</TableCell>
-                      <TableCell className="text-right text-sm font-semibold">{totals.total.toFixed(2)}</TableCell>
-                    </TableRow>
-                    <TableRow className="bg-blue-50/50">
-                      <TableCell className="text-sm font-bold text-gray-900 py-3">Total</TableCell>
-                      <TableCell className="text-right text-sm font-bold py-3">{totals.total.toFixed(2)}</TableCell>
-                      <TableCell className="text-right text-sm font-bold py-3">{totals.total.toFixed(2)}</TableCell>
-                    </TableRow>
-                  </TableBody>
-                </Table>
+            {/* Summary */}
+            <div className="flex justify-end">
+              <div className="w-full sm:w-96 bg-white rounded-lg border border-gray-200 overflow-hidden text-sm">
+                <table className="w-full">
+                  <tbody>
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 text-gray-500">Gross Subtotal</td>
+                      <td className="px-4 py-2.5 text-right">{money(totals.grossSubtotal)}</td>
+                    </tr>
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 font-medium text-gray-800">Total Taxable Value</td>
+                      <td className="px-4 py-2.5 text-right font-medium">{money(totals.subtotal)}</td>
+                    </tr>
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 text-gray-500">Total GST</td>
+                      <td className="px-4 py-2.5 text-right">{money(totals.tax)}</td>
+                    </tr>
+                    {totals.tdsAmount > 0 && (
+                      <tr className="border-b border-gray-100">
+                        <td className="px-4 py-2.5 text-gray-500">{selectedBill.tdsType} ({selectedBill.tdsPercent || 0}%)</td>
+                        <td className="px-4 py-2.5 text-right">{selectedBill.tdsType === "TDS" ? "−" : "+"}{money(totals.tdsAmount)}</td>
+                      </tr>
+                    )}
+                    {selectedBill.adjustment !== 0 && (
+                      <tr className="border-b border-gray-100">
+                        <td className="px-4 py-2.5 text-gray-500">Adjustment</td>
+                        <td className="px-4 py-2.5 text-right">{money(selectedBill.adjustment)}</td>
+                      </tr>
+                    )}
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 text-gray-500">Payment Made (−)</td>
+                      <td className="px-4 py-2.5 text-right text-emerald-700 font-medium">{money(selectedBill.paymentMade)}</td>
+                    </tr>
+                    <tr className="bg-blue-50">
+                      <td className="px-4 py-3 font-bold text-gray-900">Balance Due</td>
+                      <td className="px-4 py-3 text-right font-bold text-blue-700">{money(balanceDue)}</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* Journal Tab */}
+        {activeTab === "journal" && (
+          <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/70">
+              <p className="text-xs font-bold uppercase tracking-widest text-gray-700">Journal Entry</p>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="text-xs font-bold uppercase text-gray-500">Account</TableHead>
+                    <TableHead className="text-xs font-bold uppercase text-gray-500 text-right">Debit ({currencySymbol})</TableHead>
+                    <TableHead className="text-xs font-bold uppercase text-gray-500 text-right">Credit ({currencySymbol})</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(() => {
+                    const accountMap = new Map<string, number>();
+                    selectedBill.items.forEach((item) => {
+                      const base = item.quantity * item.rate;
+                      const discountAmount = (base * item.discount) / 100;
+                      const taxable = base - discountAmount;
+                      const key = item.account || "Purchase Account";
+                      accountMap.set(key, (accountMap.get(key) || 0) + taxable);
+                    });
+                    return Array.from(accountMap.entries()).map(([account, amount]) => (
+                      <TableRow key={account}>
+                        <TableCell className="text-sm text-gray-800">{account}</TableCell>
+                        <TableCell className="text-right text-sm">{amount.toFixed(2)}</TableCell>
+                        <TableCell className="text-right text-sm text-gray-400">—</TableCell>
+                      </TableRow>
+                    ));
+                  })()}
+                  <TableRow>
+                    <TableCell className="text-sm text-gray-800">Input SGST</TableCell>
+                    <TableCell className="text-right text-sm">{totals.sgst.toFixed(2)}</TableCell>
+                    <TableCell className="text-right text-sm text-gray-400">—</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell className="text-sm text-gray-800">Input CGST</TableCell>
+                    <TableCell className="text-right text-sm">{totals.cgst.toFixed(2)}</TableCell>
+                    <TableCell className="text-right text-sm text-gray-400">—</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-gray-50">
+                    <TableCell className="text-sm font-semibold text-gray-800">Accounts Payable</TableCell>
+                    <TableCell className="text-right text-sm text-gray-400">—</TableCell>
+                    <TableCell className="text-right text-sm font-semibold">{totalAmount.toFixed(2)}</TableCell>
+                  </TableRow>
+                  <TableRow className="bg-blue-50/50">
+                    <TableCell className="text-sm font-bold text-gray-900 py-3">Total</TableCell>
+                    <TableCell className="text-right text-sm font-bold py-3">{totalAmount.toFixed(2)}</TableCell>
+                    <TableCell className="text-right text-sm font-bold py-3">{totalAmount.toFixed(2)}</TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
-  // ── LIST PAGE ──────────────────────────────────────────────────────────────
+  // ── LIST PAGE (matches InvoicePage) ────────────────────────────────────────
   const filteredBills = bills.filter((b) => {
+    if (statusFilter !== "all" && b.status !== statusFilter) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
@@ -2500,135 +2550,286 @@ export default function BillsPage() {
     );
   });
 
+  const parseBillDueTime = (due: string): number | null => {
+    const iso = indianToIso(due);
+    if (!iso) return null;
+    const t = new Date(`${iso}T00:00:00`).getTime();
+    return Number.isNaN(t) ? null : t;
+  };
+  const todayStart = new Date(`${todayIso()}T00:00:00`).getTime();
+  const in30Days = todayStart + 30 * 24 * 60 * 60 * 1000;
+  const paymentSummary = bills.reduce(
+    (acc, bill) => {
+      const computed = getBillTotals(bill).total;
+      const total = computed > 0 ? computed : (bill.serverGrandTotal || 0);
+      const balance = bill.status === "PAID" ? 0 : Math.max(total - (bill.paymentMade || 0), 0);
+      if (balance <= 0 || bill.status === "DRAFT") return acc;
+      acc.totalOutstanding += balance;
+      const dueTs = parseBillDueTime(bill.dueDate);
+      if (dueTs !== null) {
+        if (dueTs === todayStart) acc.dueToday += balance;
+        if (dueTs >= todayStart && dueTs <= in30Days) acc.dueWithin30Days += balance;
+        if (dueTs < todayStart) acc.overdue += balance;
+      }
+      return acc;
+    },
+    { totalOutstanding: 0, dueToday: 0, dueWithin30Days: 0, overdue: 0 },
+  );
+
+  const exportBillsCsv = () => {
+    const headers = ["Bill Date", "Bill #", "Order #", "Reference #", "Vendor", "Status", "Due Date", "Total Amount", "Payment Made", "Balance Due"];
+    const rows = filteredBills.map((b) => {
+      const computed = getBillTotals(b).total;
+      const total = computed > 0 ? computed : (b.serverGrandTotal || 0);
+      const bal = Math.max(total - (b.paymentMade || 0), 0);
+      return [b.billDate, b.billNumber, b.orderNumber, b.referenceNumber, b.vendorName, b.status, b.dueDate, total.toFixed(2), (b.paymentMade || 0).toFixed(2), bal.toFixed(2)];
+    });
+    const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vendor-bills-${todayIso()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="w-full space-y-5 p-6">
-        {/* Header */}
-        <Card className="border-gray-200 shadow-sm">
-          <CardContent className="px-6 py-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-2xl font-bold text-gray-900">All Bills</h2>
-                {bills.length > 0 && <p className="text-sm text-gray-400 mt-0.5">{bills.length} bill{bills.length !== 1 ? "s" : ""}</p>}
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search bill, vendor…"
-                    className="pl-8 pr-3 py-1.5 text-sm border border-gray-200 rounded-lg outline-none focus:border-blue-400 bg-white w-52"
-                  />
-                </div>
-                <Button className="bg-blue-600 hover:bg-blue-700 text-white" onClick={() => navigate("/transactions/purchase/bills/create")}>
-                  <Plus className="mr-2 h-4 w-4" /> New
-                </Button>
-              </div>
+    <div className="space-y-6" onClick={() => setHeaderMenuOpen(false)}>
+      {/* Header (matches InvoicePage) */}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="text-sm text-gray-500 mb-1">Create and manage vendor bills</p>
+          <h1 className="text-2xl font-bold text-gray-900">Bills</h1>
+        </div>
+        <div className="flex items-center gap-2 relative" onClick={(e) => e.stopPropagation()}>
+          <Button className="bg-blue-600 hover:bg-blue-700 text-white" onClick={() => navigate("/transactions/purchase/bills/create")}>
+            <Plus className="mr-2 h-4 w-4" /> New Bill
+          </Button>
+          <button
+            type="button"
+            onClick={() => setHeaderMenuOpen((v) => !v)}
+            className="p-2 hover:bg-gray-100 rounded-lg"
+            aria-label="Bills options"
+          >
+            <MoreVertical size={20} className="text-gray-600" />
+          </button>
+          {headerMenuOpen && (
+            <div className="absolute right-0 top-full mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg py-2 z-50">
+              <button
+                onClick={() => { navigate("/transactions/purchase/bills/create"); setHeaderMenuOpen(false); }}
+                className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+              >
+                <Plus size={16} /> New Bill
+              </button>
+              <button
+                onClick={() => { exportBillsCsv(); setHeaderMenuOpen(false); }}
+                className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+              >
+                <FileDown size={16} /> Export CSV
+              </button>
             </div>
-          </CardContent>
-        </Card>
+          )}
+        </div>
+      </div>
 
-        {loadingBills && (
-          <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-800">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>Syncing vendor bills from server…</span>
+      {loadingBills && (
+        <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-800">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>Syncing vendor bills from server…</span>
+        </div>
+      )}
+
+      {billsLoadError && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+            <span>{billsLoadError}</span>
           </div>
-        )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 border-red-200 bg-white text-red-700 hover:bg-red-100"
+            onClick={() => void loadBills()}
+          >
+            <RefreshCw className="mr-1.5 h-3 w-3" /> Retry
+          </Button>
+        </div>
+      )}
 
-        {billsLoadError && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-              <span>{billsLoadError}</span>
+      {/* Search & Status filter (matches InvoicePage) */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search bills, vendor, PO, reference..."
+            className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:border-blue-500"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as "all" | BillStatus)}
+          className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
+        >
+          <option value="all">All statuses</option>
+          <option value="DRAFT">Draft</option>
+          <option value="PENDING">Pending</option>
+          <option value="OPEN">Open</option>
+          <option value="PAID">Paid</option>
+        </select>
+      </div>
+
+      {/* Payment Summary (matches InvoicePage) */}
+      <div className="bg-slate-50/80 border border-gray-200 rounded-lg px-5 py-4">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-3">
+          PAYMENT SUMMARY
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-center">
+          <div className="flex items-center gap-3.5 pr-4 lg:border-r lg:border-gray-200">
+            <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <ArrowUpRight size={18} />
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 border-red-200 bg-white text-red-700 hover:bg-red-100"
-              onClick={() => void loadBills()}
+            <div>
+              <p className="text-xs font-medium text-gray-500">Total Outstanding Payables</p>
+              <p className="text-base font-bold text-gray-900 mt-0.5">{money(paymentSummary.totalOutstanding)}</p>
+            </div>
+          </div>
+          <div className="lg:px-4 lg:border-r lg:border-gray-200">
+            <p className="text-xs font-medium text-gray-500">Due Today</p>
+            <p className="text-base font-semibold text-amber-600 mt-0.5">{money(paymentSummary.dueToday)}</p>
+          </div>
+          <div className="lg:px-4 lg:border-r lg:border-gray-200">
+            <p className="text-xs font-medium text-gray-500">Due Within 30 Days</p>
+            <p className="text-base font-semibold text-gray-900 mt-0.5">{money(paymentSummary.dueWithin30Days)}</p>
+          </div>
+          <div className="lg:pl-4">
+            <p className="text-xs font-medium text-gray-500">Overdue Bills</p>
+            <p className="text-base font-semibold text-gray-900 mt-0.5">{money(paymentSummary.overdue)}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Table (matches InvoicePage) */}
+      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+        {filteredBills.length === 0 ? (
+          <div className="py-16 text-center">
+            <p className="text-gray-400 mb-4">
+              {search.trim() || statusFilter !== "all" ? "No bills match your filters" : "No bills found"}
+            </p>
+            <button
+              onClick={() => navigate("/transactions/purchase/bills/create")}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg font-medium text-sm"
             >
-              <RefreshCw className="mr-1.5 h-3 w-3" /> Retry
-            </Button>
+              <Plus size={16} /> Create Bill
+            </button>
           </div>
-        )}
-
-        {/* Table */}
-        <Card className="border-gray-200 shadow-sm">
-          <CardContent className="px-6 py-5">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-gray-200">
-                  <TableHead className="w-10 pl-2"><Checkbox checked={false} /></TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Date</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Bill #</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Order #</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Reference #</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Vendor Name</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Status</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">3-Way Match</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Due Date</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Amount</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center w-14">PDF</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right w-16">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredBills.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={12} className="py-14 text-center">
-                      <div className="flex flex-col items-center gap-3 text-gray-400">
-                        <FileText size={36} className="text-gray-300" />
-                        <p className="text-sm font-medium">{search.trim() ? "No bills match your search" : "No bills yet"}</p>
-                        {!search.trim() && <p className="text-xs text-gray-300">Create one manually or convert a purchase order to a bill.</p>}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredBills.map((bill) => {
-                    const computedTotal = getBillTotals(bill).total;
-                    const total = computedTotal > 0 ? computedTotal : (bill.serverGrandTotal || 0);
-                    return (
-                      <TableRow
-                        key={bill.id}
-                        className="border-gray-100 cursor-pointer hover:bg-gray-50 transition-colors"
-                        onClick={() => navigate(`/transactions/purchase/bills/${bill.id}`)}
-                      >
-                        <TableCell className="pl-2" onClick={(e) => e.stopPropagation()}><Checkbox checked={false} /></TableCell>
-                        <TableCell className="text-sm text-gray-600 whitespace-nowrap py-3.5">{bill.billDate}</TableCell>
-                        <TableCell className="py-3.5">
-                          <span className="text-sm font-semibold text-blue-600 hover:underline">{bill.billNumber}</span>
-                        </TableCell>
-                        <TableCell className="text-sm text-gray-600 py-3.5">{bill.orderNumber || "—"}</TableCell>
-                        <TableCell className="text-sm text-gray-600 py-3.5">{bill.referenceNumber || "—"}</TableCell>
-                        <TableCell className="py-3.5">
-                          <div className="flex items-center gap-2">
-                            <div className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 bg-blue-600">
-                              {(bill.vendorName?.[0] ?? "V").toUpperCase()}
-                            </div>
-                            <span className="text-sm font-medium text-gray-800">{bill.vendorName}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="py-3.5">
-                          <Badge className={`text-xs font-semibold ${STATUS_STYLE[bill.status]}`} variant="outline">{bill.status}</Badge>
-                        </TableCell>
-                        <TableCell className="py-3.5" onClick={(e) => e.stopPropagation()}>
-                          <ThreeWayMatchBadge
-                            billId={bill.id}
-                            billNumber={bill.billNumber}
-                            initialMatch={bill.threeWayMatch ?? null}
-                            hasPoLink={Boolean(bill.sourcePurchaseOrderId || bill.orderNumber)}
-                            compact
-                            onMatchUpdated={(result) => handleMatchUpdated(bill.id, result)}
-                          />
-                        </TableCell>
-                        <TableCell className="text-sm text-gray-600 py-3.5">{bill.dueDate}</TableCell>
-                        <TableCell className="text-sm font-semibold text-gray-800 py-3.5 text-right whitespace-nowrap">{money(total)}</TableCell>
-                        <TableCell className="py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={async () => {
-                              try {
-                                await generateBillPdf({
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-gray-50 border-b border-gray-200">
+                  {[
+                    "DATE",
+                    "BILL #",
+                    "ORDER #",
+                    "VENDOR",
+                    "STATUS",
+                    "3-WAY MATCH",
+                    "DUE DATE",
+                    "TOTAL AMOUNT",
+                    "PAYMENT MADE",
+                    "BALANCE DUE",
+                    "ACTIONS",
+                  ].map((heading) => (
+                    <th
+                      key={heading}
+                      className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider whitespace-nowrap"
+                    >
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredBills.map((bill) => {
+                  const computedTotal = getBillTotals(bill).total;
+                  const total = computedTotal > 0 ? computedTotal : (bill.serverGrandTotal || 0);
+                  const balanceDue = Math.max(total - (bill.paymentMade || 0), 0);
+                  return (
+                    <tr
+                      key={bill.id}
+                      className="border-b border-gray-200 hover:bg-gray-50/50 cursor-pointer"
+                      onClick={() => navigate(`/transactions/purchase/bills/${bill.id}`)}
+                    >
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{bill.billDate}</td>
+                      <td className="px-4 py-3 text-sm">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/transactions/purchase/bills/${bill.id}`);
+                          }}
+                          className="text-blue-600 hover:underline font-semibold"
+                        >
+                          {bill.billNumber}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{bill.orderNumber || "—"}</td>
+                      <td className="px-4 py-3 text-sm text-gray-900 font-medium">{bill.vendorName}</td>
+                      <td className="px-4 py-3 text-sm">
+                        <Badge className={`text-xs font-semibold ${STATUS_STYLE[bill.status]}`} variant="outline">{bill.status}</Badge>
+                      </td>
+                      <td className="px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                        <ThreeWayMatchBadge
+                          billId={bill.id}
+                          billNumber={bill.billNumber}
+                          initialMatch={bill.threeWayMatch ?? null}
+                          hasPoLink={Boolean(bill.sourcePurchaseOrderId || bill.orderNumber)}
+                          compact
+                          onMatchUpdated={(result) => handleMatchUpdated(bill.id, result)}
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{bill.dueDate}</td>
+                      <td className="px-4 py-3 text-sm font-medium text-gray-900 whitespace-nowrap">{money(total)}</td>
+                      <td className="px-4 py-3 text-sm font-medium text-emerald-700 whitespace-nowrap">{money(bill.paymentMade || 0)}</td>
+                      <td className="px-4 py-3 text-sm font-semibold text-gray-900 whitespace-nowrap">{money(balanceDue)}</td>
+                      <td className="px-4 py-3 text-sm" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              title="Actions"
+                              className="p-1.5 hover:bg-gray-100 rounded"
+                            >
+                              <MoreVertical size={16} className="text-gray-600" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-52">
+                            <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${bill.id}`)}>
+                              <Eye className="mr-2 h-4 w-4" /> View Details
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${bill.id}/edit`)}>
+                              <Pencil className="mr-2 h-4 w-4" /> Edit Bill
+                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                              <DropdownMenuSubTrigger>Update Status</DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent>
+                                <DropdownMenuItem onSelect={() => updateBillStatus(bill, "DRAFT")}>
+                                  Draft
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => updateBillStatus(bill, "PENDING")}>
+                                  Pending
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => updateBillStatus(bill, "PAID")}>
+                                  Paid
+                                </DropdownMenuItem>
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                void generateBillPdf({
                                   billNumber: bill.billNumber,
                                   orderNumber: bill.orderNumber,
                                   referenceNumber: bill.referenceNumber,
@@ -2637,91 +2838,37 @@ export default function BillsPage() {
                                   billDate: bill.billDate,
                                   dueDate: bill.dueDate,
                                   paymentTerms: bill.paymentTerms,
+                                  reverseCharge: bill.reverseCharge,
+                                  status: bill.status,
                                   notes: bill.notes,
                                   paymentMade: bill.paymentMade,
                                   adjustment: bill.adjustment,
                                   items: bill.items,
-                                });
-                              } catch { toast({ title: "PDF failed" }); }
-                            }}
-                            title="Download PDF"
-                            className="inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-red-50 text-red-500 hover:text-red-700 transition-colors"
-                          >
-                            <Download size={14} />
-                          </button>
-                        </TableCell>
-                        <TableCell className="py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <button
-                                type="button"
-                                title="Actions"
-                                className="inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors"
-                              >
-                                <Ellipsis size={15} />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-48">
-                              <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>Update Status</DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                  <DropdownMenuItem onSelect={() => updateBillStatus(bill, "DRAFT")}>
-                                    Draft
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => updateBillStatus(bill, "PENDING")}>
-                                    Pending
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => updateBillStatus(bill, "PAID")}>
-                                    Paid
-                                  </DropdownMenuItem>
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
-                              <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${bill.id}/edit`)}>
-                                <Pencil className="mr-2 h-3.5 w-3.5" /> Edit Bill
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  void generateBillPdf({
-                                    billNumber: bill.billNumber,
-                                    orderNumber: bill.orderNumber,
-                                    referenceNumber: bill.referenceNumber,
-                                    vendorName: bill.vendorName,
-                                    vendorAddress: bill.vendorAddress,
-                                    billDate: bill.billDate,
-                                    dueDate: bill.dueDate,
-                                    paymentTerms: bill.paymentTerms,
-                                    reverseCharge: bill.reverseCharge,
-                                    status: bill.status,
-                                    notes: bill.notes,
-                                    paymentMade: bill.paymentMade,
-                                    adjustment: bill.adjustment,
-                                    items: bill.items,
-                                  }).catch(() => toast({ title: "PDF failed" }));
-                                }}
-                              >
-                                <Download className="mr-2 h-3.5 w-3.5" /> Download PDF
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => void handleSendBillToVendor(bill)}>
-                                <Mail className="mr-2 h-3.5 w-3.5" /> Send to Vendor
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => void handleDeleteBill(bill)}
-                                className="text-red-600 focus:text-red-600"
-                              >
-                                Delete Bill
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+                                }).catch(() => toast({ title: "PDF failed" }));
+                              }}
+                            >
+                              <Download className="mr-2 h-4 w-4" /> Download PDF
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void handleSendBillToVendor(bill)}>
+                              <Mail className="mr-2 h-4 w-4" /> Send to Vendor
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => void handleDeleteBill(bill)}
+                              className="text-red-600 focus:text-red-600"
+                            >
+                              <Trash2 className="mr-2 h-4 w-4" /> Delete Bill
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
