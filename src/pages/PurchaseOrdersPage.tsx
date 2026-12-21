@@ -52,7 +52,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
 import { getEffectiveVendorTaxPct, getHsnCodes, getProductCategoryTaxMap } from "@/lib/taxEngine";
 import { DIGITAL_PRODUCT_HEADERS, getDocumentProductPresentation, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
-import { generateManualPOPdf, downloadPOPdf, PO_INSTRUCTIONS } from "@/lib/generatePO";
+import { generateManualPOPdf, generatePOPdfBase64, downloadPOPdf, PO_INSTRUCTIONS } from "@/lib/generatePO";
 import { numberToWords } from "@/lib/quotePdfGenerator";
 import { createApprovalRequest, getApprovalRequest } from "@/lib/approvalEngine";
 import { getUsers } from "@/lib/nidoUsersStore";
@@ -77,7 +77,6 @@ import {
   Save,
   Search,
   Send,
-  Share2,
   ShieldAlert,
   Trash2,
   Truck,
@@ -143,6 +142,7 @@ export interface PurchaseOrderEntry {
   termsAndConditions: string;
   attachmentType: string;
   attachedFiles?: POAttachment[];
+  emailSentAt?: string;
   items: PurchaseOrderItem[];
 }
 
@@ -378,6 +378,7 @@ function storedPOToManualEntry(po: HydratedStoredPO): PurchaseOrderEntry {
     termsAndConditions: String(meta.termsAndConditions ?? ""),
     attachmentType: String(meta.attachmentType ?? "Upload File"),
     attachedFiles: Array.isArray(meta.attachedFiles) ? (meta.attachedFiles as POAttachment[]) : [],
+    emailSentAt: typeof meta.emailSentAt === "string" ? meta.emailSentAt : undefined,
     items: items.length > 0 ? items : [newItem(`${po.poNumber}-1`)],
   };
 }
@@ -482,6 +483,7 @@ function manualEntryToStoredPO(order: PurchaseOrderEntry, vendorId: string): Sto
       termsAndConditions: order.termsAndConditions,
       attachmentType: order.attachmentType,
       attachedFiles: order.attachedFiles || [],
+      emailSentAt: order.emailSentAt || null,
       billedStatus: order.billedStatus,
       receiveStatus: order.receiveStatus,
       approvalRequestId: order.approvalRequestId || null,
@@ -682,6 +684,7 @@ export default function PurchaseOrdersPage() {
   const clients = useMemo(() => getClients() ?? [], []);
   const [hydratedDetailOrder, setHydratedDetailOrder] = useState<PurchaseOrderEntry | null>(null);
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [sentPoNumbers, setSentPoNumbers] = useState<Set<string>>(() => new Set());
 
   // Set page meta
   const selectedManual = useMemo(
@@ -760,8 +763,18 @@ export default function PurchaseOrdersPage() {
         manualOrders.find((o) => o.id === params.id || o.poNumber === params.id) ||
         (selectedSystem && (selectedSystem.dbPoId === params.id || selectedSystem.poNumber === params.id)
           ? storedPOToManualEntry(selectedSystem)
+          : null) ||
+        (hydratedDetailOrder && (hydratedDetailOrder.id === params.id || hydratedDetailOrder.poNumber === params.id)
+          ? hydratedDetailOrder
           : null);
-      if (!target) return;
+      if (!target) {
+        void loadPurchaseOrderByNumberFromSupabase(params.id)
+          .then((po) => {
+            if (po) setHydratedDetailOrder(storedPOToManualEntry(po));
+          })
+          .catch(() => undefined);
+        return;
+      }
       setEditingId(target.id);
       setForm({
         vendorName: target.vendorName,
@@ -772,6 +785,7 @@ export default function PurchaseOrdersPage() {
         deliveryAddress: target.deliveryAddress,
         deliveryGstin: target.deliveryGstin || "",
         deliveryLegalName: target.deliveryLegalName || "",
+        sourcePoNumber: target.poNumber,
         referenceNumber: target.referenceNumber,
         date: indianToIso(target.date),
         deliveryDate: indianToIso(target.deliveryDate),
@@ -791,7 +805,7 @@ export default function PurchaseOrdersPage() {
         items: target.items.map((i) => ({ ...i })),
       });
     }
-  }, [createMode, editMode, params.id, manualOrders, selectedSystem, location.state]);
+  }, [createMode, editMode, params.id, manualOrders, selectedSystem, hydratedDetailOrder, location.state]);
 
   // Reset confirm states when navigating away
   useEffect(() => { setConfirmCancel(false); setConfirmDeleteDraft(false); setConfirmConvert(false); }, [params.id]);
@@ -899,7 +913,13 @@ export default function PurchaseOrdersPage() {
       const cleanedItems = form.items.filter((i) => i.itemName.trim());
 
       if (editingId) {
-        const existing = manualOrders.find((o) => o.id === editingId || o.poNumber === editingId);
+        const systemAsManual = systemOrders.map(storedPOToManualEntry);
+        const existing =
+          manualOrders.find((o) => o.id === editingId || o.poNumber === editingId) ||
+          systemAsManual.find((o) => o.id === editingId || o.poNumber === editingId) ||
+          (hydratedDetailOrder && (hydratedDetailOrder.id === editingId || hydratedDetailOrder.poNumber === editingId)
+            ? hydratedDetailOrder
+            : undefined);
         if (!existing) {
           throw new Error("Purchase Order could not be found in Supabase.");
         }
@@ -933,7 +953,7 @@ export default function PurchaseOrdersPage() {
           items: cleanedItems,
           status: send ? "ISSUED" : existing.status,
         };
-        if (send) {
+        if (send && existing.status === "DRAFT") {
           const approval = await requestApprovalIfNeeded(updatedOrder, "PO modification");
           if (approval) {
             updatedOrder.status = "PENDING_APPROVAL";
@@ -941,14 +961,15 @@ export default function PurchaseOrdersPage() {
           }
         }
         await savePOToSupabase(manualEntryToStoredPO(updatedOrder, matchedVendor.id));
-        const reloaded = await syncPOsFromSupabase();
+        const reloaded = await syncPOsFromSupabase(true);
         const savedRecord = reloaded.find((po) => po.poNumber === updatedOrder.poNumber);
+        setHydratedDetailOrder(savedRecord ? storedPOToManualEntry(savedRecord) : updatedOrder);
         toast({
           title: send
-            ? (updatedOrder.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order updated and issued")
-            : "Purchase order updated",
+            ? (updatedOrder.status === "PENDING_APPROVAL" ? "Purchase order submitted for approval" : "Purchase order saved")
+            : "Purchase order saved",
         });
-        navigate(`/transactions/purchase/purchase-orders/${savedRecord?.dbPoId || updatedOrder.id}`, { replace: true });
+        navigate(`/transactions/purchase/purchase-orders/${updatedOrder.poNumber}`, { replace: true });
       } else {
         const poNumber = await resolveAuthoritativeDocumentNumber(
           "PO",
@@ -1255,32 +1276,42 @@ export default function PurchaseOrdersPage() {
     setSendingEmail(true);
     try {
       const totals = getTotals(targetPo);
+      const vendorId = resolveVendorIdForManualOrder(targetPo) || matchedVendor?.id || "";
+      const adaptedPo = manualEntryToStoredPO(targetPo, vendorId);
+      const dataUrl = await generatePOPdfBase64(adaptedPo);
+      const pdfBase64 = dataUrl.includes(",") ? dataUrl.slice(dataUrl.indexOf(",") + 1) : dataUrl;
       await dispatchPlatformEmail({
+        category: "purchase_order_notification",
         to: [vendorEmail],
         subject: `Purchase Order ${targetPo.poNumber}`,
-        htmlBody: `<p>Hello ${targetPo.vendorName},</p><p>Please find Purchase Order <strong>${targetPo.poNumber}</strong> dated ${targetPo.date} for <strong>${money(totals.total)}</strong>.</p>`,
+        htmlBody: `<p>Hello ${targetPo.vendorName},</p><p>Please find attached Purchase Order <strong>${targetPo.poNumber}</strong> dated ${targetPo.date} for <strong>${money(totals.total)}</strong>.</p>`,
         textBody: `Purchase Order ${targetPo.poNumber} dated ${targetPo.date} for ${money(totals.total)}.`,
-        eventType: "purchase_order_sent",
+        attachments: pdfBase64
+          ? [{ filename: `${targetPo.poNumber}.pdf`, content: pdfBase64, contentType: "application/pdf" }]
+          : undefined,
         referenceType: "purchase_order",
         referenceId: targetPo.poNumber,
       });
-      if (targetPo.status === "DRAFT") {
-        await markAsIssued();
+      const sentTimestamp = new Date().toISOString();
+      setSentPoNumbers((prev) => new Set(prev).add(targetPo.poNumber));
+      if (vendorId && isSupabaseUuid(vendorId)) {
+        const nextEntry: PurchaseOrderEntry = {
+          ...targetPo,
+          status: targetPo.status === "DRAFT" ? "ISSUED" : targetPo.status,
+          emailSentAt: sentTimestamp,
+        };
+        await savePOToSupabase(manualEntryToStoredPO(nextEntry, vendorId));
+        const refreshed = await syncPOsFromSupabase(true);
+        const updated = refreshed.find((p) => p.poNumber === targetPo.poNumber);
+        setHydratedDetailOrder(updated ? storedPOToManualEntry(updated) : nextEntry);
+      } else {
+        setHydratedDetailOrder((prev) => (prev ? { ...prev, emailSentAt: sentTimestamp } : prev));
       }
-      toast({ title: "Purchase Order emailed", description: `Sent to ${vendorEmail}` });
+      toast({ title: `Mail sent to ${targetPo.vendorName}`, description: `Purchase Order ${targetPo.poNumber} sent to ${vendorEmail}` });
     } catch (err: any) {
       toast({ variant: "destructive", title: "Email failed", description: err?.message || "Could not send Purchase Order email." });
     } finally {
       setSendingEmail(false);
-    }
-  };
-
-  const handleSharePo = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      toast({ title: "Link copied", description: "Purchase Order link copied to clipboard." });
-    } catch {
-      toast({ title: "Share link ready", description: window.location.href });
     }
   };
 
@@ -1372,6 +1403,11 @@ export default function PurchaseOrdersPage() {
 
   // ── FORM PAGE ──────────────────────────────────────────────────────────────
   if (isFormMode) {
+    const editingPoObj = editingId
+      ? manualOrders.find((o) => o.id === editingId || o.poNumber === editingId) ||
+        systemOrders.map(storedPOToManualEntry).find((o) => o.id === editingId || o.poNumber === editingId) ||
+        (hydratedDetailOrder && (hydratedDetailOrder.id === editingId || hydratedDetailOrder.poNumber === editingId) ? hydratedDetailOrder : null)
+      : null;
     return (
       <div className="min-h-screen bg-gray-50">
         {/* Sticky toolbar */}
@@ -1383,20 +1419,34 @@ export default function PurchaseOrdersPage() {
               </button>
               <span className="text-gray-300">|</span>
               <h1 className="text-sm font-bold text-gray-900 truncate">
-                {editingId ? `Edit ${manualOrders.find((o) => o.id === editingId)?.poNumber || "Purchase Order"}` : "New Purchase Order"}
+                {editingId ? `Edit ${editingPoObj?.poNumber || "Purchase Order"}` : "New Purchase Order"}
               </h1>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button type="button" onClick={backToList} className="px-4 py-2 text-sm font-medium text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors">
                 Cancel
               </button>
-              <button type="button" onClick={() => saveOrder(false)} disabled={saving} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50">
-                Save as Draft
-              </button>
-              <button type="button" onClick={() => saveOrder(true)} disabled={saving} className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50">
-                <Save size={14} />
-                {saving ? "Saving…" : "Save & Issue"}
-              </button>
+              {editingId ? (
+                <button
+                  type="button"
+                  onClick={() => saveOrder(editingPoObj?.status === "ISSUED" || editingPoObj?.status === "APPROVED")}
+                  disabled={saving}
+                  className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50"
+                >
+                  <Save size={14} />
+                  {saving ? "Saving…" : "Save"}
+                </button>
+              ) : (
+                <>
+                  <button type="button" onClick={() => saveOrder(false)} disabled={saving} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50">
+                    Save as Draft
+                  </button>
+                  <button type="button" onClick={() => saveOrder(true)} disabled={saving} className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50">
+                    <Save size={14} />
+                    {saving ? "Saving…" : "Save & Issue"}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1433,7 +1483,7 @@ export default function PurchaseOrdersPage() {
               </div>
               <div>
                 <FieldLabel>Purchase Order #</FieldLabel>
-                <input type="text" className={inp} value={editingId ? (manualOrders.find((o) => o.id === editingId)?.poNumber ?? "") : "Auto Generated on Save"} disabled />
+                <input type="text" className={inp} value={editingId ? (editingPoObj?.poNumber ?? "") : "Auto Generated on Save"} disabled />
               </div>
               <div>
                 <FieldLabel>PO Number (Copy from Vendor Order)</FieldLabel>
@@ -1788,7 +1838,7 @@ export default function PurchaseOrdersPage() {
                 size="sm"
                 variant="ghost"
                 className="h-8 text-xs text-gray-700 hover:bg-gray-100"
-                onClick={() => navigate(`/transactions/purchase/purchase-orders/${activeOrder.id}/edit`)}
+                onClick={() => navigate(`/transactions/purchase/purchase-orders/${activeOrder.poNumber}/edit`)}
               >
                 <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
               </Button>
@@ -1799,15 +1849,12 @@ export default function PurchaseOrdersPage() {
                 disabled={sendingEmail}
                 onClick={() => void handleSendPoEmail()}
               >
-                <Mail className="mr-1.5 h-3.5 w-3.5" /> {sendingEmail ? "Sending…" : "Send Email"}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 text-xs text-gray-700 hover:bg-gray-100"
-                onClick={() => void handleSharePo()}
-              >
-                <Share2 className="mr-1.5 h-3.5 w-3.5" /> Share
+                <Mail className="mr-1.5 h-3.5 w-3.5" />{" "}
+                {sendingEmail
+                  ? "Sending…"
+                  : (activeOrder.emailSentAt || sentPoNumbers.has(activeOrder.poNumber))
+                    ? "Resend Mail"
+                    : "Send Email"}
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
