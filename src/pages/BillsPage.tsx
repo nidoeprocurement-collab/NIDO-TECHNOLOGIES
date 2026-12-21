@@ -1892,28 +1892,8 @@ export default function BillsPage() {
 
           {/* Section 2 — Line Items */}
           <Section title="Line Items" icon={FileText}>
-            <div className="flex flex-wrap items-center gap-3 mb-4">
-              <select
-                aria-label="Tax Mode"
-                className={sel + " w-44"}
-                value={form.taxMode}
-                onChange={(e) => setF("taxMode", e.target.value === "inclusive" ? "inclusive" : "exclusive")}
-              >
-                <option value="exclusive">Tax Exclusive</option>
-                <option value="inclusive">Tax Inclusive</option>
-              </select>
-              <select
-                aria-label="Discount Level"
-                className={sel + " w-48"}
-                value={form.discountLevel}
-                onChange={(e) => setF("discountLevel", e.target.value === "line" ? "line" : "transaction")}
-              >
-                <option value="transaction">At Transaction Level</option>
-                <option value="line">At Line Item Level</option>
-              </select>
-            </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[1140px]">
+              <table className="w-full text-sm min-w-[1000px]">
                 <thead>
                   <tr className="bg-gray-50 border border-gray-200">
                     <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-10">#</th>
@@ -1932,7 +1912,6 @@ export default function BillsPage() {
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Taxable</th>
                     <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">GST Rate</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">GST</th>
-                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-40">Customer Details</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Net Amount</th>
                     <th className="w-10" />
                   </tr>
@@ -2010,18 +1989,6 @@ export default function BillsPage() {
                           </select>
                         </td>
                         <td className="px-2 py-2 text-right text-gray-700">{gst.toFixed(2)}</td>
-                        <td className="px-2 py-2">
-                          <select
-                            className={sel}
-                            value={item.customerName || ""}
-                            onChange={(e) => handleItemChange(item.id, "customerName", e.target.value)}
-                          >
-                            <option value="">Select Customer</option>
-                            {clients.map((cl) => (
-                              <option key={cl.id || cl.name} value={cl.name}>{cl.name}</option>
-                            ))}
-                          </select>
-                        </td>
                         <td className="px-2 py-2 text-right font-semibold text-gray-900">{netAmount.toFixed(2)}</td>
                         <td className="px-2 py-2 text-center">
                           <button type="button" onClick={() => handleRemoveRow(item.id)} className="text-gray-300 hover:text-red-500 transition-colors"><X size={14} /></button>
