@@ -9,7 +9,7 @@ import { getClients } from "@/lib/clientStore";
 import { getAllPOs, getPOByNumber, replacePOsFromSupabase, updatePO, type StoredPO } from "@/lib/purchaseOrderStore";
 import { loadPurchaseOrderByNumberFromSupabase, loadPurchaseOrdersFromSupabase } from "@/lib/purchaseOrdersApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
-import { getPrefix } from "@/lib/configService";
+import { loadConfig, getPrefix, type AddressDetails } from "@/lib/configService";
 import { safeReadJson } from "@/lib/utils";
 import { generateBillPdf, generateBillPdfBase64 } from "@/lib/billPdf";
 import { supabase } from "@/lib/supabase";
@@ -87,14 +87,34 @@ interface BillItem {
   };
 }
 
+interface BillAttachment {
+  name: string;
+  size: number;
+  type: string;
+}
+
 interface BillEntry {
   id: string;
   billNumber: string;
   orderNumber: string;
   sourcePurchaseOrderId?: string;
   referenceNumber: string;
+  vendorId?: string;
   vendorName: string;
   vendorAddress: string;
+  vendorBillingAddress?: string;
+  vendorShippingAddress?: string;
+  gstTreatment?: string;
+  vendorGstin?: string;
+  sourceOfSupply?: string;
+  destinationOfSupply?: string;
+  deliveryTarget?: "organization" | "customer";
+  deliveryCustomerId?: string;
+  deliveryAddress?: string;
+  deliveryGstin?: string;
+  deliveryLegalName?: string;
+  taxMode?: "exclusive" | "inclusive";
+  discountLevel?: "transaction" | "line";
   billDate: string;
   dueDate: string;
   paymentTerms: string;
@@ -102,9 +122,11 @@ interface BillEntry {
   status: BillStatus;
   notes: string;
   attachmentType: string;
+  attachedFiles?: BillAttachment[];
   paymentMade: number;
   items: BillItem[];
   tdsType: "TDS" | "TCS";
+  tdsPercent?: number;
   adjustment: number;
   threeWayMatch?: ThreeWayMatchResult | null;
   serverGrandTotal?: number;
@@ -113,6 +135,19 @@ interface BillEntry {
 interface BillForm {
   vendorName: string;
   vendorAddress: string;
+  vendorBillingAddress: string;
+  vendorShippingAddress: string;
+  gstTreatment: string;
+  vendorGstin: string;
+  sourceOfSupply: string;
+  destinationOfSupply: string;
+  deliveryTarget: "organization" | "customer";
+  deliveryCustomerId: string;
+  deliveryAddress: string;
+  deliveryGstin: string;
+  deliveryLegalName: string;
+  taxMode: "exclusive" | "inclusive";
+  discountLevel: "transaction" | "line";
   billNumber: string;
   orderNumber: string;
   sourcePurchaseOrderId?: string;
@@ -123,8 +158,10 @@ interface BillForm {
   reverseCharge: boolean;
   notes: string;
   attachmentType: string;
+  attachedFiles: BillAttachment[];
   items: BillItem[];
   tdsType: "TDS" | "TCS";
+  tdsPercent: number;
   adjustment: number;
   threeWayMatch?: ThreeWayMatchResult | null;
   serverGrandTotal?: number;
@@ -143,6 +180,116 @@ const STATUS_STYLE: Record<BillStatus, string> = {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const toNumber = (v: unknown, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
 const normalizeLookup = (v: unknown) => String(v || "").trim().toLowerCase();
+
+const INDIAN_SUPPLY_STATES: Array<{ code: string; gstCode: string; name: string; label: string }> = [
+  { code: "KA", gstCode: "29", name: "Karnataka", label: "[KA] - Karnataka" },
+  { code: "MH", gstCode: "27", name: "Maharashtra", label: "[MH] - Maharashtra" },
+  { code: "DL", gstCode: "07", name: "Delhi", label: "[DL] - Delhi" },
+  { code: "TN", gstCode: "33", name: "Tamil Nadu", label: "[TN] - Tamil Nadu" },
+  { code: "TS", gstCode: "36", name: "Telangana", label: "[TS] - Telangana" },
+  { code: "AP", gstCode: "37", name: "Andhra Pradesh", label: "[AP] - Andhra Pradesh" },
+  { code: "GJ", gstCode: "24", name: "Gujarat", label: "[GJ] - Gujarat" },
+  { code: "KL", gstCode: "32", name: "Kerala", label: "[KL] - Kerala" },
+  { code: "WB", gstCode: "19", name: "West Bengal", label: "[WB] - West Bengal" },
+  { code: "UP", gstCode: "09", name: "Uttar Pradesh", label: "[UP] - Uttar Pradesh" },
+  { code: "RJ", gstCode: "08", name: "Rajasthan", label: "[RJ] - Rajasthan" },
+  { code: "HR", gstCode: "06", name: "Haryana", label: "[HR] - Haryana" },
+  { code: "PB", gstCode: "03", name: "Punjab", label: "[PB] - Punjab" },
+  { code: "MP", gstCode: "23", name: "Madhya Pradesh", label: "[MP] - Madhya Pradesh" },
+  { code: "OR", gstCode: "21", name: "Odisha", label: "[OR] - Odisha" },
+];
+
+const BILL_ACCOUNTS = [
+  "Cost of Goods Sold",
+  "Purchases",
+  "Materials",
+  "Subcontractor",
+  "Office Supplies",
+  "IT & Software",
+  "Freight & Shipping",
+];
+
+const resolveSupplyState = (stateOrGst?: string | null, fallback = "[KA] - Karnataka"): string => {
+  const raw = String(stateOrGst || "").trim();
+  if (!raw) return fallback;
+  const gstPrefix = raw.slice(0, 2);
+  const byGst = INDIAN_SUPPLY_STATES.find((s) => s.gstCode === gstPrefix);
+  if (byGst) return byGst.label;
+  const lower = raw.toLowerCase();
+  const byName = INDIAN_SUPPLY_STATES.find(
+    (s) => s.label.toLowerCase() === lower || s.name.toLowerCase() === lower || s.code.toLowerCase() === lower,
+  );
+  return byName ? byName.label : fallback;
+};
+
+const formatAddressBlock = (details?: Partial<AddressDetails> | null, fallbackText?: string): string => {
+  if (details) {
+    const cityStateZip = [details.city, details.state, details.pincode].filter(Boolean).join(", ");
+    const lines = [details.street1, details.street2, cityStateZip, details.country].filter(Boolean);
+    if (lines.length > 0) return lines.join("\n");
+  }
+  return String(fallbackText || "").trim();
+};
+
+const formatVendorBillingAddress = (vendor?: Partial<StoredVendor> | null): string => {
+  if (!vendor) return "";
+  const line1 = vendor.billingAddressLine1 || vendor.addressLine1 || "";
+  const line2 = vendor.billingAddressLine2 || vendor.addressLine2 || "";
+  const cityStateZip = [
+    vendor.billingCity || vendor.city || "",
+    vendor.billingState || vendor.state || "",
+    vendor.billingZip || vendor.zipCode || "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const country = vendor.billingCountry || vendor.country || "";
+  const formatted = [line1, line2, cityStateZip, country].filter(Boolean).join("\n");
+  return formatted || formatVendorAddress(vendor);
+};
+
+const formatVendorShippingAddress = (vendor?: Partial<StoredVendor> | null): string => {
+  if (!vendor) return "";
+  const line1 = vendor.shippingAddressLine1 || "";
+  const line2 = vendor.shippingAddressLine2 || "";
+  const cityStateZip = [
+    vendor.shippingCity || "",
+    vendor.shippingState || "",
+    vendor.shippingZip || "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const country = vendor.shippingCountry || "";
+  const formatted = [line1, line2, cityStateZip, country].filter(Boolean).join("\n");
+  return formatted || formatVendorBillingAddress(vendor);
+};
+
+const getDefaultOrgDeliveryInfo = () => {
+  try {
+    const cfg = loadConfig();
+    const org = cfg.organization;
+    const addr = formatAddressBlock(
+      org.shippingAddressDetails,
+      formatAddressBlock(org.billingAddressDetails, org.registeredAddress || org.billingAddress),
+    );
+    const phoneLine = org.phone ? `\n${org.phone}` : "";
+    return {
+      deliveryAddress: `${org.displayName || org.companyName || "Nido Technologies"}${addr ? `\n${addr}` : ""}${phoneLine}`,
+      deliveryGstin: org.gstNumber || "",
+      deliveryLegalName: org.companyName || org.displayName || "Nido Technologies",
+      destinationOfSupply: resolveSupplyState(
+        org.shippingAddressDetails?.state || org.billingAddressDetails?.state || org.gstNumber,
+        "[KA] - Karnataka",
+      ),
+    };
+  } catch {
+    return {
+      deliveryAddress: "Nido Technologies",
+      deliveryGstin: "",
+      deliveryLegalName: "Nido Technologies",
+      destinationOfSupply: "[KA] - Karnataka",
+    };
+  }
+};
 
 const formatVendorAddress = (vendor?: Partial<StoredVendor> | null): string => {
   if (!vendor) return "";
@@ -194,35 +341,48 @@ const toIsoDate = (v: string | undefined): string => {
 const isoToIndian = toIndianDate;
 const indianToIso = toIsoDate;
 
-const getBillTotals = (entry: Pick<BillEntry, "items" | "adjustment">) => {
-  const grossSubtotal = entry.items.reduce((sum, item) => sum + item.quantity * item.rate, 0);
-  const totalDiscount = entry.items.reduce((sum, item) => {
-    const base = item.quantity * item.rate;
-    return sum + (base * item.discount) / 100;
-  }, 0);
-  const totalTaxableValue = grossSubtotal - totalDiscount;
-
-  // GST slab breakdown (grouped by rate, same as invoice)
+const getBillTotals = (
+  entry: Pick<BillEntry, "items" | "adjustment" | "tdsType" | "tdsPercent" | "taxMode">,
+) => {
+  const isInclusive = entry.taxMode === "inclusive";
+  const totalQuantity = entry.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  let grossSubtotal = 0;
+  let totalDiscount = 0;
   const slabMap: Record<number, { taxable: number; cgst: number; sgst: number }> = {};
+
   entry.items.forEach((item) => {
-    const base = item.quantity * item.rate;
-    const disc = (base * item.discount) / 100;
-    const taxable = base - disc;
-    const rate = item.taxPercent;
+    const rawBase = item.quantity * item.rate;
+    const rawDisc = (rawBase * item.discount) / 100;
+    const afterDisc = rawBase - rawDisc;
+    const rate = item.taxPercent || 0;
+    const divisor = isInclusive && rate > 0 ? 1 + rate / 100 : 1;
+    const itemGross = rawBase / divisor;
+    const itemDisc = rawDisc / divisor;
+    const taxable = afterDisc / divisor;
+    grossSubtotal += itemGross;
+    totalDiscount += itemDisc;
     if (!slabMap[rate]) slabMap[rate] = { taxable: 0, cgst: 0, sgst: 0 };
     slabMap[rate].taxable += taxable;
-    slabMap[rate].cgst += taxable * (rate / 2) / 100;
-    slabMap[rate].sgst += taxable * (rate / 2) / 100;
+    slabMap[rate].cgst += (taxable * (rate / 2)) / 100;
+    slabMap[rate].sgst += (taxable * (rate / 2)) / 100;
   });
+
+  const totalTaxableValue = grossSubtotal - totalDiscount;
   const gstSlabs = Object.entries(slabMap)
     .filter(([, v]) => v.taxable > 0)
     .map(([rate, v]) => ({ rate: Number(rate), ...v }))
     .sort((a, b) => a.rate - b.rate);
 
   const totalGst = gstSlabs.reduce((s, sl) => s + sl.cgst + sl.sgst, 0);
-  const total = totalTaxableValue + totalGst + entry.adjustment;
+  const tdsPercent = Number(entry.tdsPercent) || 0;
+  const tdsSignedAmount =
+    tdsPercent > 0
+      ? ((totalTaxableValue * tdsPercent) / 100) * (entry.tdsType === "TCS" ? 1 : -1)
+      : 0;
+  const total = totalTaxableValue + totalGst + tdsSignedAmount + entry.adjustment;
 
   return {
+    totalQuantity,
     grossSubtotal,
     totalDiscount,
     subtotal: totalTaxableValue,
@@ -230,6 +390,8 @@ const getBillTotals = (entry: Pick<BillEntry, "items" | "adjustment">) => {
     cgst: totalGst / 2,
     sgst: totalGst / 2,
     gstSlabs,
+    tdsAmount: Math.abs(tdsSignedAmount),
+    tdsSignedAmount,
     total,
   };
 };
@@ -347,8 +509,22 @@ const normalizeBill = (raw: Record<string, unknown>): BillEntry => {
     orderNumber: String(raw.orderNumber ?? raw.order_number ?? ""),
     sourcePurchaseOrderId: raw.sourcePurchaseOrderId != null ? String(raw.sourcePurchaseOrderId) : undefined,
     referenceNumber: String(raw.referenceNumber ?? raw.reference_number ?? ""),
+    vendorId: raw.vendorId != null ? String(raw.vendorId) : undefined,
     vendorName: String(raw.vendorName ?? raw.vendor_name ?? ""),
     vendorAddress: String(raw.vendorAddress ?? raw.vendor_address ?? ""),
+    vendorBillingAddress: raw.vendorBillingAddress != null ? String(raw.vendorBillingAddress) : undefined,
+    vendorShippingAddress: raw.vendorShippingAddress != null ? String(raw.vendorShippingAddress) : undefined,
+    gstTreatment: raw.gstTreatment != null ? String(raw.gstTreatment) : undefined,
+    vendorGstin: raw.vendorGstin != null ? String(raw.vendorGstin) : undefined,
+    sourceOfSupply: raw.sourceOfSupply != null ? String(raw.sourceOfSupply) : undefined,
+    destinationOfSupply: raw.destinationOfSupply != null ? String(raw.destinationOfSupply) : undefined,
+    deliveryTarget: raw.deliveryTarget === "customer" ? "customer" : "organization",
+    deliveryCustomerId: raw.deliveryCustomerId != null ? String(raw.deliveryCustomerId) : undefined,
+    deliveryAddress: raw.deliveryAddress != null ? String(raw.deliveryAddress) : undefined,
+    deliveryGstin: raw.deliveryGstin != null ? String(raw.deliveryGstin) : undefined,
+    deliveryLegalName: raw.deliveryLegalName != null ? String(raw.deliveryLegalName) : undefined,
+    taxMode: raw.taxMode === "inclusive" ? "inclusive" : "exclusive",
+    discountLevel: raw.discountLevel === "line" ? "line" : "transaction",
     billDate: toIndianDate(String(raw.billDate ?? raw.bill_date ?? raw.date ?? "")),
     dueDate: toIndianDate(String(raw.dueDate ?? raw.due_date ?? "")),
     paymentTerms: String(raw.paymentTerms ?? raw.payment_terms ?? "Due on Receipt"),
@@ -356,9 +532,11 @@ const normalizeBill = (raw: Record<string, unknown>): BillEntry => {
     status,
     notes: String(raw.notes ?? ""),
     attachmentType: String(raw.attachmentType ?? raw.attachment_type ?? "Upload File"),
+    attachedFiles: Array.isArray(raw.attachedFiles) ? (raw.attachedFiles as BillAttachment[]) : [],
     paymentMade: toNumber(raw.paymentMade ?? raw.payment_made, 0),
     items: items.length ? items : [newItem(`item-${Date.now()}`)],
     tdsType: raw.tdsType === "TCS" ? "TCS" : "TDS",
+    tdsPercent: toNumber(raw.tdsPercent, 0),
     adjustment: toNumber(raw.adjustment, 0),
     threeWayMatch:
       raw.threeWayMatch && typeof raw.threeWayMatch === "object"
@@ -377,22 +555,40 @@ const readBills = (): BillEntry[] => {
   return normalized;
 };
 
-const blankForm = (): BillForm => ({
-  vendorName: "",
-  vendorAddress: "",
-  billNumber: "",
-  orderNumber: "",
-  referenceNumber: "",
-  billDate: todayIso(),
-  dueDate: todayIso(),
-  paymentTerms: "Due on Receipt",
-  reverseCharge: false,
-  notes: "",
-  attachmentType: "Upload File",
-  tdsType: "TDS",
-  adjustment: 0,
-  items: [newItem(`tmp-${Date.now()}`)],
-});
+const blankForm = (): BillForm => {
+  const orgDelivery = getDefaultOrgDeliveryInfo();
+  return {
+    vendorName: "",
+    vendorAddress: "",
+    vendorBillingAddress: "",
+    vendorShippingAddress: "",
+    gstTreatment: "Registered Business - Regular",
+    vendorGstin: "",
+    sourceOfSupply: "[KA] - Karnataka",
+    destinationOfSupply: orgDelivery.destinationOfSupply,
+    deliveryTarget: "organization",
+    deliveryCustomerId: "",
+    deliveryAddress: orgDelivery.deliveryAddress,
+    deliveryGstin: orgDelivery.deliveryGstin,
+    deliveryLegalName: orgDelivery.deliveryLegalName,
+    taxMode: "exclusive",
+    discountLevel: "transaction",
+    billNumber: "",
+    orderNumber: "",
+    referenceNumber: "",
+    billDate: todayIso(),
+    dueDate: todayIso(),
+    paymentTerms: "Due on Receipt",
+    reverseCharge: false,
+    notes: "",
+    attachmentType: "Upload File",
+    attachedFiles: [],
+    tdsType: "TDS",
+    tdsPercent: 0,
+    adjustment: 0,
+    items: [newItem(`tmp-${Date.now()}`)],
+  };
+};
 
 // ── Style tokens (matches PurchaseOrdersPage) ─────────────────────────────────
 const inp = "w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 bg-white placeholder-gray-400 transition-colors";
@@ -597,15 +793,30 @@ export default function BillsPage() {
           orderNumber: row.po_number || "",
           sourcePurchaseOrderId: row.purchase_order_id || row.po_number || undefined,
           referenceNumber: row.vendor_invoice_number || row.internal_reference || "",
+          vendorId: row.vendor_id || undefined,
           vendorName: String(row.vendor_name || "Vendor"),
-          vendorAddress: "",
+          vendorAddress: String(rawMeta.vendor_address || ""),
+          vendorBillingAddress: rawMeta.vendor_billing_address ? String(rawMeta.vendor_billing_address) : undefined,
+          vendorShippingAddress: rawMeta.vendor_shipping_address ? String(rawMeta.vendor_shipping_address) : undefined,
+          gstTreatment: rawMeta.gst_treatment ? String(rawMeta.gst_treatment) : undefined,
+          vendorGstin: rawMeta.vendor_gstin ? String(rawMeta.vendor_gstin) : undefined,
+          sourceOfSupply: rawMeta.source_of_supply ? String(rawMeta.source_of_supply) : undefined,
+          destinationOfSupply: rawMeta.destination_of_supply ? String(rawMeta.destination_of_supply) : undefined,
+          deliveryTarget: rawMeta.delivery_target === "customer" ? "customer" : "organization",
+          deliveryCustomerId: rawMeta.delivery_customer_id ? String(rawMeta.delivery_customer_id) : undefined,
+          deliveryAddress: rawMeta.delivery_address ? String(rawMeta.delivery_address) : undefined,
+          deliveryGstin: rawMeta.delivery_gstin ? String(rawMeta.delivery_gstin) : undefined,
+          deliveryLegalName: rawMeta.delivery_legal_name ? String(rawMeta.delivery_legal_name) : undefined,
+          taxMode: rawMeta.tax_mode === "inclusive" ? "inclusive" : "exclusive",
+          discountLevel: rawMeta.discount_level === "line" ? "line" : "transaction",
           billDate: toIndianDate(row.bill_date),
           dueDate: toIndianDate(row.due_date || row.bill_date),
           paymentTerms: row.payment_terms || "Due on Receipt",
-          reverseCharge: false,
+          reverseCharge: Boolean(rawMeta.reverse_charge),
           status,
           notes: row.notes || "",
           attachmentType: "Upload File",
+          attachedFiles: Array.isArray(row.attachments) ? (row.attachments as BillAttachment[]) : [],
           paymentMade: Number(row.amount_paid) || 0,
           items: dbItems.length
             ? dbItems.map((it, idx) => {
@@ -614,21 +825,23 @@ export default function BillsPage() {
                 const base = qty * unitPrice;
                 const discAmt = Number(it.discount) || 0;
                 const discPct = base > 0 && discAmt > 0 ? Math.round((discAmt / base) * 10000) / 100 : 0;
+                const itemMeta = (it as { metadata?: Record<string, unknown> }).metadata || {};
                 return {
                   id: String(it.id ?? `${row.id}-item-${idx}`),
                   itemDetails: String(it.description ?? ""),
-                  account: "",
+                  account: String(itemMeta.account ?? ""),
                   hsnSac: String(it.hsn_sac ?? ""),
                   quantity: qty,
                   rate: unitPrice,
                   discount: discPct,
                   taxPercent: Number(it.gst_rate) || 0,
-                  customerName: "",
+                  customerName: String(itemMeta.customerName ?? ""),
                 };
               })
             : [newItem(`item-${row.id}`)],
-          tdsType: "TDS",
-          adjustment: 0,
+          tdsType: rawMeta.tds_type === "TCS" ? "TCS" : "TDS",
+          tdsPercent: Number(rawMeta.tds_percent) || 0,
+          adjustment: Number(rawMeta.adjustment) || 0,
           threeWayMatch: storedMatch,
           serverGrandTotal: Number(row.grand_total) || 0,
         };
@@ -737,9 +950,23 @@ export default function BillsPage() {
     if (createMode) { setEditingId(null); setForm({ ...blankForm(), billNumber: nextBillNumber(bills) }); return; }
     if (editMode && selectedBill) {
       setEditingId(selectedBill.id);
+      const orgDelivery = getDefaultOrgDeliveryInfo();
       setForm({
         vendorName: selectedBill.vendorName,
         vendorAddress: selectedBill.vendorAddress,
+        vendorBillingAddress: selectedBill.vendorBillingAddress || selectedBill.vendorAddress,
+        vendorShippingAddress: selectedBill.vendorShippingAddress || selectedBill.vendorAddress,
+        gstTreatment: selectedBill.gstTreatment || "Registered Business - Regular",
+        vendorGstin: selectedBill.vendorGstin || "",
+        sourceOfSupply: selectedBill.sourceOfSupply || "[KA] - Karnataka",
+        destinationOfSupply: selectedBill.destinationOfSupply || orgDelivery.destinationOfSupply,
+        deliveryTarget: selectedBill.deliveryTarget || "organization",
+        deliveryCustomerId: selectedBill.deliveryCustomerId || "",
+        deliveryAddress: selectedBill.deliveryAddress || orgDelivery.deliveryAddress,
+        deliveryGstin: selectedBill.deliveryGstin || orgDelivery.deliveryGstin,
+        deliveryLegalName: selectedBill.deliveryLegalName || orgDelivery.deliveryLegalName,
+        taxMode: selectedBill.taxMode || "exclusive",
+        discountLevel: selectedBill.discountLevel || "transaction",
         billNumber: selectedBill.billNumber,
         orderNumber: selectedBill.orderNumber,
         sourcePurchaseOrderId: selectedBill.sourcePurchaseOrderId,
@@ -750,8 +977,10 @@ export default function BillsPage() {
         reverseCharge: selectedBill.reverseCharge,
         notes: selectedBill.notes,
         attachmentType: selectedBill.attachmentType,
+        attachedFiles: selectedBill.attachedFiles || [],
         items: selectedBill.items.map((item) => ({ ...item })),
         tdsType: selectedBill.tdsType,
+        tdsPercent: selectedBill.tdsPercent || 0,
         adjustment: selectedBill.adjustment,
       });
     }
@@ -778,21 +1007,28 @@ export default function BillsPage() {
               .map((it) => {
                 const qty = Math.max(0.001, Number(it.quantity) || 1);
                 const unitPrice = Math.max(0, Number(it.rate) || 0);
-                const base = qty * unitPrice;
+                const isInclusive = target.taxMode === "inclusive";
+                const gstRate = Math.max(0, Number(it.taxPercent) || 0);
+                const divisor = isInclusive && gstRate > 0 ? 1 + gstRate / 100 : 1;
+                const effectiveUnitPrice = unitPrice / divisor;
+                const base = qty * effectiveUnitPrice;
                 const discAmount = Math.round(((base * (Number(it.discount) || 0)) / 100) * 100) / 100;
                 const taxable = Math.max(0, base - discAmount);
-                const gstRate = Math.max(0, Number(it.taxPercent) || 0);
                 const gstAmount = Math.round((taxable * gstRate) / 100 * 100) / 100;
                 return {
                   description: String(it.itemDetails || "").trim() || "Item",
                   hsn_sac: it.hsnSac || null,
                   quantity: qty,
-                  unit_price: Math.round(unitPrice * 100) / 100,
+                  unit_price: Math.round(effectiveUnitPrice * 100) / 100,
                   discount: discAmount,
                   gst_rate: gstRate,
                   cgst_amount: Math.round((gstAmount / 2) * 100) / 100,
                   sgst_amount: Math.round((gstAmount / 2) * 100) / 100,
                   line_total: Math.round((taxable + gstAmount) * 100) / 100,
+                  metadata: {
+                    account: it.account || "",
+                    customerName: it.customerName || "",
+                  },
                 };
               });
             void saveVendorBillInSupabase(
@@ -821,8 +1057,31 @@ export default function BillsPage() {
                 cgst_amount: Math.round(totals.cgst * 100) / 100,
                 sgst_amount: Math.round(totals.sgst * 100) / 100,
                 total_tax: Math.round(totals.tax * 100) / 100,
+                tds_amount: Math.round(totals.tdsAmount * 100) / 100,
                 grand_total: Math.round(totals.total * 100) / 100,
                 amount_paid: Math.round((Number(target.paymentMade) || 0) * 100) / 100,
+                attachments: target.attachedFiles || [],
+                metadata: {
+                  vendor_address: target.vendorAddress,
+                  vendor_billing_address: target.vendorBillingAddress,
+                  vendor_shipping_address: target.vendorShippingAddress,
+                  gst_treatment: target.gstTreatment,
+                  vendor_gstin: target.vendorGstin,
+                  source_of_supply: target.sourceOfSupply,
+                  destination_of_supply: target.destinationOfSupply,
+                  delivery_target: target.deliveryTarget,
+                  delivery_customer_id: target.deliveryCustomerId,
+                  delivery_address: target.deliveryAddress,
+                  delivery_gstin: target.deliveryGstin,
+                  delivery_legal_name: target.deliveryLegalName,
+                  tax_mode: target.taxMode,
+                  discount_level: target.discountLevel,
+                  reverse_charge: target.reverseCharge,
+                  tds_type: target.tdsType,
+                  tds_percent: target.tdsPercent || 0,
+                  adjustment: target.adjustment,
+                  ...(target.threeWayMatch ? { three_way_match: target.threeWayMatch } : {}),
+                },
               },
               mappedItems,
             )
@@ -957,13 +1216,27 @@ export default function BillsPage() {
           ? {
             ...existingEntry,
             vendorName: form.vendorName, vendorAddress: form.vendorAddress,
+            vendorBillingAddress: form.vendorBillingAddress,
+            vendorShippingAddress: form.vendorShippingAddress,
+            gstTreatment: form.gstTreatment,
+            vendorGstin: form.vendorGstin,
+            sourceOfSupply: form.sourceOfSupply,
+            destinationOfSupply: form.destinationOfSupply,
+            deliveryTarget: form.deliveryTarget,
+            deliveryCustomerId: form.deliveryCustomerId,
+            deliveryAddress: form.deliveryAddress,
+            deliveryGstin: form.deliveryGstin,
+            deliveryLegalName: form.deliveryLegalName,
+            taxMode: form.taxMode,
+            discountLevel: form.discountLevel,
             billNumber: form.billNumber, orderNumber: form.orderNumber,
             sourcePurchaseOrderId: form.sourcePurchaseOrderId,
             referenceNumber: form.referenceNumber,
             billDate: isoToIndian(form.billDate), dueDate: isoToIndian(form.dueDate),
             paymentTerms: form.paymentTerms, reverseCharge: form.reverseCharge,
             status, notes: form.notes, attachmentType: form.attachmentType,
-            items: form.items, tdsType: form.tdsType, adjustment: form.adjustment,
+            attachedFiles: form.attachedFiles,
+            items: form.items, tdsType: form.tdsType, tdsPercent: form.tdsPercent, adjustment: form.adjustment,
           }
           : null;
         const updated = bills.map((entry) =>
@@ -983,6 +1256,19 @@ export default function BillsPage() {
           referenceNumber: form.referenceNumber,
           vendorName: form.vendorName,
           vendorAddress: form.vendorAddress,
+          vendorBillingAddress: form.vendorBillingAddress,
+          vendorShippingAddress: form.vendorShippingAddress,
+          gstTreatment: form.gstTreatment,
+          vendorGstin: form.vendorGstin,
+          sourceOfSupply: form.sourceOfSupply,
+          destinationOfSupply: form.destinationOfSupply,
+          deliveryTarget: form.deliveryTarget,
+          deliveryCustomerId: form.deliveryCustomerId,
+          deliveryAddress: form.deliveryAddress,
+          deliveryGstin: form.deliveryGstin,
+          deliveryLegalName: form.deliveryLegalName,
+          taxMode: form.taxMode,
+          discountLevel: form.discountLevel,
           billDate: isoToIndian(form.billDate),
           dueDate: isoToIndian(form.dueDate),
           paymentTerms: form.paymentTerms,
@@ -990,9 +1276,11 @@ export default function BillsPage() {
           status,
           notes: form.notes,
           attachmentType: form.attachmentType,
-          paymentMade: status === "PAID" ? getBillTotals({ items: form.items, adjustment: form.adjustment }).total : 0,
+          attachedFiles: form.attachedFiles,
+          paymentMade: status === "PAID" ? getBillTotals({ items: form.items, adjustment: form.adjustment, tdsType: form.tdsType, tdsPercent: form.tdsPercent, taxMode: form.taxMode }).total : 0,
           items: form.items,
           tdsType: form.tdsType,
+          tdsPercent: form.tdsPercent,
           adjustment: form.adjustment,
         };
         persist([created, ...bills], created);
@@ -1163,7 +1451,13 @@ export default function BillsPage() {
     }
   };
 
-  const formTotals = getBillTotals({ items: form.items, adjustment: form.adjustment });
+  const formTotals = getBillTotals({
+    items: form.items,
+    adjustment: form.adjustment,
+    tdsType: form.tdsType,
+    tdsPercent: form.tdsPercent,
+    taxMode: form.taxMode,
+  });
   const hasDigitalFormItems = form.items.some(isDigitalDocumentProduct);
   const hasPhysicalFormItems = form.items.some((item) => !isDigitalDocumentProduct(item));
 
@@ -1213,10 +1507,25 @@ export default function BillsPage() {
                     const v = e.target.value;
                     const vendor = vendors.find((vd) => vd.name === v);
                     const address = formatVendorAddress(vendor);
+                    const billingAddr = formatVendorBillingAddress(vendor);
+                    const shippingAddr = formatVendorShippingAddress(vendor);
+                    const vendorGst = String(vendor?.taxId || vendor?.gstin || "").trim();
+                    const vendorState = resolveSupplyState(
+                      vendor?.billingState || vendor?.state || vendorGst,
+                      form.sourceOfSupply || "[KA] - Karnataka",
+                    );
+                    const gstTreat =
+                      vendor?.vendorType ||
+                      (vendorGst ? "Registered Business - Regular" : "Unregistered Business");
                     setForm((current) => ({
                       ...current,
                       vendorName: v,
                       vendorAddress: address,
+                      vendorBillingAddress: billingAddr,
+                      vendorShippingAddress: shippingAddr,
+                      gstTreatment: gstTreat,
+                      vendorGstin: vendorGst,
+                      sourceOfSupply: vendorState,
                       paymentTerms: vendor?.paymentTerms || current.paymentTerms,
                       orderNumber: "",
                       sourcePurchaseOrderId: undefined,
@@ -1226,12 +1535,27 @@ export default function BillsPage() {
                         .then((detailed) => {
                           if (!detailed) return;
                           const detailedAddress = formatVendorAddress(detailed);
+                          const detailedBilling = formatVendorBillingAddress(detailed);
+                          const detailedShipping = formatVendorShippingAddress(detailed);
+                          const detailedGst = String(detailed.taxId || detailed.gstin || "").trim();
+                          const detailedState = resolveSupplyState(
+                            detailed.billingState || detailed.state || detailedGst,
+                            "[KA] - Karnataka",
+                          );
+                          const detailedTreat =
+                            detailed.vendorType ||
+                            (detailedGst ? "Registered Business - Regular" : "Unregistered Business");
                           setVendors((prev) => prev.map((item) => (item.id === detailed.id ? detailed : item)));
                           setForm((current) =>
                             current.vendorName === v
                               ? {
                                 ...current,
                                 vendorAddress: detailedAddress || current.vendorAddress,
+                                vendorBillingAddress: detailedBilling || current.vendorBillingAddress,
+                                vendorShippingAddress: detailedShipping || current.vendorShippingAddress,
+                                gstTreatment: detailedTreat || current.gstTreatment,
+                                vendorGstin: detailedGst || current.vendorGstin,
+                                sourceOfSupply: detailedState || current.sourceOfSupply,
                                 paymentTerms: detailed.paymentTerms || current.paymentTerms,
                               }
                               : current,
@@ -1349,16 +1673,252 @@ export default function BillsPage() {
                 <label htmlFor="reverseCharge" className="text-sm text-gray-600 cursor-pointer">This transaction is applicable for reverse charge</label>
               </div>
             </div>
+
+            {/* Vendor Billing / Shipping, GST Treatment & Supply States */}
+            <div className="mt-5 pt-5 border-t border-gray-100 space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div>
+                  <FieldLabel>Vendor Billing Address</FieldLabel>
+                  <textarea
+                    className={textareaClass}
+                    rows={3}
+                    value={form.vendorBillingAddress}
+                    onChange={(e) => setF("vendorBillingAddress", e.target.value)}
+                    placeholder="Auto-populated from selected vendor"
+                  />
+                </div>
+                <div>
+                  <FieldLabel>Vendor Shipping Address</FieldLabel>
+                  <textarea
+                    className={textareaClass}
+                    rows={3}
+                    value={form.vendorShippingAddress}
+                    onChange={(e) => setF("vendorShippingAddress", e.target.value)}
+                    placeholder="Auto-populated from selected vendor"
+                  />
+                </div>
+                <div>
+                  <FieldLabel>GST Treatment</FieldLabel>
+                  <select
+                    className={sel}
+                    value={form.gstTreatment}
+                    onChange={(e) => setF("gstTreatment", e.target.value)}
+                  >
+                    <option value="Registered Business - Regular">Registered Business - Regular</option>
+                    <option value="Registered Business - Composition">Registered Business - Composition</option>
+                    <option value="Unregistered Business">Unregistered Business</option>
+                    <option value="Overseas">Overseas</option>
+                    <option value="Special Economic Zone">Special Economic Zone</option>
+                  </select>
+                </div>
+                <div>
+                  <FieldLabel>Vendor GSTIN</FieldLabel>
+                  <input
+                    type="text"
+                    className={inp}
+                    value={form.vendorGstin}
+                    onChange={(e) => setF("vendorGstin", e.target.value.toUpperCase())}
+                    placeholder="e.g. 29AABCU9603R1ZM"
+                  />
+                </div>
+                <div>
+                  <FieldLabel required>Source of Supply</FieldLabel>
+                  <select
+                    className={sel}
+                    value={form.sourceOfSupply}
+                    onChange={(e) => setF("sourceOfSupply", e.target.value)}
+                  >
+                    {INDIAN_SUPPLY_STATES.map((st) => (
+                      <option key={`src-${st.code}`} value={st.label}>{st.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <FieldLabel required>Destination of Supply</FieldLabel>
+                  <select
+                    className={sel}
+                    value={form.destinationOfSupply}
+                    onChange={(e) => setF("destinationOfSupply", e.target.value)}
+                  >
+                    {INDIAN_SUPPLY_STATES.map((st) => (
+                      <option key={`dst-${st.code}`} value={st.label}>{st.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Delivery Address & Recipient GST Details */}
+              <div className="pt-4 border-t border-gray-100">
+                <div className="flex flex-wrap items-center gap-6 mb-3">
+                  <FieldLabel required>Delivery Address</FieldLabel>
+                  <div className="flex items-center gap-4 text-sm">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-gray-700">
+                      <input
+                        type="radio"
+                        name="billDeliveryTarget"
+                        className="accent-blue-600"
+                        checked={form.deliveryTarget === "organization"}
+                        onChange={() => {
+                          const orgDelivery = getDefaultOrgDeliveryInfo();
+                          setForm((c) => ({
+                            ...c,
+                            deliveryTarget: "organization",
+                            deliveryCustomerId: "",
+                            deliveryAddress: orgDelivery.deliveryAddress,
+                            deliveryGstin: orgDelivery.deliveryGstin,
+                            deliveryLegalName: orgDelivery.deliveryLegalName,
+                            destinationOfSupply: orgDelivery.destinationOfSupply,
+                          }));
+                        }}
+                      />
+                      Organization
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-gray-700">
+                      <input
+                        type="radio"
+                        name="billDeliveryTarget"
+                        className="accent-blue-600"
+                        checked={form.deliveryTarget === "customer"}
+                        onChange={() =>
+                          setForm((c) => ({
+                            ...c,
+                            deliveryTarget: "customer",
+                            deliveryCustomerId: "",
+                            deliveryAddress: "",
+                            deliveryGstin: "",
+                            deliveryLegalName: "",
+                          }))
+                        }
+                      />
+                      Customer
+                    </label>
+                  </div>
+                  {form.deliveryTarget === "customer" && (
+                    <div className="w-full sm:w-72">
+                      <select
+                        className={sel}
+                        value={form.deliveryCustomerId}
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          const client = clients.find((cl) => String(cl.id) === cid || cl.name === cid);
+                          if (!client) {
+                            setForm((c) => ({
+                              ...c,
+                              deliveryCustomerId: "",
+                              deliveryAddress: "",
+                              deliveryGstin: "",
+                              deliveryLegalName: "",
+                            }));
+                            return;
+                          }
+                          const addrParts = [
+                            client.name,
+                            client.shippingAddress || client.billingAddress,
+                            [
+                              client.shippingCity || client.billingCity,
+                              client.shippingState || client.billingState,
+                              client.shippingPincode || client.billingPincode,
+                            ]
+                              .filter(Boolean)
+                              .join(", "),
+                            client.phone || client.mobile,
+                          ]
+                            .filter(Boolean)
+                            .join("\n");
+                          const clientGst = String(client.gstin || client.taxId || "").trim();
+                          setForm((c) => ({
+                            ...c,
+                            deliveryCustomerId: String(client.id || client.name),
+                            deliveryAddress: addrParts,
+                            deliveryGstin: clientGst,
+                            deliveryLegalName: String(client.legalName || client.name || ""),
+                            destinationOfSupply: resolveSupplyState(
+                              client.shippingState || client.billingState || clientGst,
+                              c.destinationOfSupply,
+                            ),
+                          }));
+                        }}
+                      >
+                        <option value="">Select a Customer</option>
+                        {clients.map((cl) => (
+                          <option key={cl.id || cl.name} value={cl.id || cl.name}>
+                            {cl.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div>
+                    <textarea
+                      className={textareaClass}
+                      rows={4}
+                      value={form.deliveryAddress}
+                      onChange={(e) => setF("deliveryAddress", e.target.value)}
+                      placeholder="Delivery address"
+                    />
+                  </div>
+                  <div className="bg-gray-50/70 border border-gray-200 rounded-lg p-3.5 space-y-2.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                      Delivery Recipient GST Details
+                    </p>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">GSTIN</label>
+                      <input
+                        type="text"
+                        className={inp}
+                        value={form.deliveryGstin}
+                        onChange={(e) => setF("deliveryGstin", e.target.value.toUpperCase())}
+                        placeholder="Recipient GSTIN"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-500 mb-1">Business Legal Name</label>
+                      <input
+                        type="text"
+                        className={inp}
+                        value={form.deliveryLegalName}
+                        onChange={(e) => setF("deliveryLegalName", e.target.value)}
+                        placeholder="Business legal name"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </Section>
 
           {/* Section 2 — Line Items */}
           <Section title="Line Items" icon={FileText}>
+            <div className="flex flex-wrap items-center gap-3 mb-4">
+              <select
+                aria-label="Tax Mode"
+                className={sel + " w-44"}
+                value={form.taxMode}
+                onChange={(e) => setF("taxMode", e.target.value === "inclusive" ? "inclusive" : "exclusive")}
+              >
+                <option value="exclusive">Tax Exclusive</option>
+                <option value="inclusive">Tax Inclusive</option>
+              </select>
+              <select
+                aria-label="Discount Level"
+                className={sel + " w-48"}
+                value={form.discountLevel}
+                onChange={(e) => setF("discountLevel", e.target.value === "line" ? "line" : "transaction")}
+              >
+                <option value="transaction">At Transaction Level</option>
+                <option value="line">At Line Item Level</option>
+              </select>
+            </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[900px]">
+              <table className="w-full text-sm min-w-[1140px]">
                 <thead>
                   <tr className="bg-gray-50 border border-gray-200">
                     <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-10">#</th>
                     <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Item / Specification</th>
+                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-40">Account</th>
                     <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">HSN/SAC</th>
                     {hasPhysicalFormItems && <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-20">Qty</th>}
                     {hasPhysicalFormItems && (
@@ -1368,9 +1928,11 @@ export default function BillsPage() {
                       </>
                     )}
                     {hasDigitalFormItems && <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">{DIGITAL_PRODUCT_HEADERS.provisioning}</th>}
+                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-32">Order Details</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Taxable</th>
                     <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">GST Rate</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">GST</th>
+                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-40">Customer Details</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Net Amount</th>
                     <th className="w-10" />
                   </tr>
@@ -1378,7 +1940,8 @@ export default function BillsPage() {
                 <tbody>
                   {form.items.map((item, rowIdx) => {
                     const digital = isDigitalDocumentProduct(item);
-                    const base = item.quantity * item.rate;
+                    const divisor = form.taxMode === "inclusive" && item.taxPercent > 0 ? 1 + item.taxPercent / 100 : 1;
+                    const base = (item.quantity * item.rate) / divisor;
                     const discountAmount = (base * item.discount) / 100;
                     const taxable = base - discountAmount;
                     const gst = (taxable * item.taxPercent) / 100;
@@ -1388,6 +1951,21 @@ export default function BillsPage() {
                         <td className="px-2 py-2 text-center text-gray-400 text-xs">{rowIdx + 1}</td>
                         <td className="px-2 py-2">
                           <input className={inp} value={item.itemDetails} onChange={(e) => handleItemChange(item.id, "itemDetails", e.target.value)} placeholder="Item name / specification" />
+                        </td>
+                        <td className="px-2 py-2">
+                          <select
+                            className={sel}
+                            value={item.account || ""}
+                            onChange={(e) => handleItemChange(item.id, "account", e.target.value)}
+                          >
+                            <option value="">Select Account</option>
+                            {BILL_ACCOUNTS.map((acc) => (
+                              <option key={acc} value={acc}>{acc}</option>
+                            ))}
+                            {item.account && !BILL_ACCOUNTS.includes(item.account) && (
+                              <option value={item.account}>{item.account}</option>
+                            )}
+                          </select>
                         </td>
                         <td className="px-2 py-2">
                           <input className={inp + " text-center"} value={item.hsnSac} onChange={(e) => handleItemChange(item.id, "hsnSac", e.target.value)} placeholder="HSN/SAC" />
@@ -1415,6 +1993,16 @@ export default function BillsPage() {
                           </>
                         ))}
                         {hasDigitalFormItems && <td className="px-2 py-2 text-center text-xs text-gray-600">{digital ? getDocumentProductPresentation(item, { quantity: item.quantity }).provisioningTime : "—"}</td>}
+                        <td className="px-2 py-2 text-xs text-gray-600">
+                          {form.orderNumber ? (
+                            <div className="leading-tight">
+                              <div className="font-medium text-gray-800">PO#: {form.orderNumber}</div>
+                              <div className="text-[11px] text-gray-400">Qty: {item.quantity}</div>
+                            </div>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
                         <td className="px-2 py-2 text-right text-gray-700 font-medium">{taxable.toFixed(2)}</td>
                         <td className="px-2 py-2">
                           <select className={sel + " text-center"} value={String(item.taxPercent)} onChange={(e) => handleItemChange(item.id, "taxPercent", e.target.value)}>
@@ -1422,6 +2010,18 @@ export default function BillsPage() {
                           </select>
                         </td>
                         <td className="px-2 py-2 text-right text-gray-700">{gst.toFixed(2)}</td>
+                        <td className="px-2 py-2">
+                          <select
+                            className={sel}
+                            value={item.customerName || ""}
+                            onChange={(e) => handleItemChange(item.id, "customerName", e.target.value)}
+                          >
+                            <option value="">Select Customer</option>
+                            {clients.map((cl) => (
+                              <option key={cl.id || cl.name} value={cl.name}>{cl.name}</option>
+                            ))}
+                          </select>
+                        </td>
                         <td className="px-2 py-2 text-right font-semibold text-gray-900">{netAmount.toFixed(2)}</td>
                         <td className="px-2 py-2 text-center">
                           <button type="button" onClick={() => handleRemoveRow(item.id)} className="text-gray-300 hover:text-red-500 transition-colors"><X size={14} /></button>
@@ -1439,16 +2039,73 @@ export default function BillsPage() {
             </div>
 
             {/* Totals */}
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-[1fr_300px] gap-5">
-              <div>
-                <FieldLabel>Notes to Vendor</FieldLabel>
-                <textarea className={textareaClass} rows={4} value={form.notes} onChange={(e) => setF("notes", e.target.value)} placeholder="Add notes" />
+            <div className="mt-5 grid grid-cols-1 md:grid-cols-[1fr_360px] gap-5">
+              <div className="space-y-4">
+                <div>
+                  <FieldLabel>Notes to Vendor</FieldLabel>
+                  <textarea className={textareaClass} rows={4} value={form.notes} onChange={(e) => setF("notes", e.target.value)} placeholder="Add notes" />
+                </div>
+                <div className="border border-dashed border-gray-300 rounded-lg p-3.5 bg-gray-50/50">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <FieldLabel>Attach File(s) to Bill</FieldLabel>
+                      <p className="text-[11px] text-gray-400">You can upload a maximum of 5 files, 25MB each</p>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 cursor-pointer transition-colors">
+                      <span>Upload File</span>
+                      <input
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const picked = Array.from(e.target.files || []);
+                          if (!picked.length) return;
+                          const valid = picked
+                            .filter((file) => file.size <= 25 * 1024 * 1024)
+                            .map((file) => ({ name: file.name, size: file.size, type: file.type }));
+                          setForm((c) => ({
+                            ...c,
+                            attachedFiles: [...c.attachedFiles, ...valid].slice(0, 5),
+                          }));
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {form.attachedFiles.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {form.attachedFiles.map((file, idx) => (
+                        <span
+                          key={`${file.name}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-white border border-gray-200 rounded-md text-gray-700"
+                        >
+                          <span className="max-w-[180px] truncate">{file.name}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((c) => ({
+                                ...c,
+                                attachedFiles: c.attachedFiles.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="text-gray-400 hover:text-red-500"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="border border-gray-200 rounded-lg overflow-hidden text-sm">
                 <table className="w-full">
                   <tbody>
                     <tr className="border-b border-gray-100">
-                      <td className="px-4 py-2.5 text-gray-600">Gross Subtotal</td>
+                      <td className="px-4 py-2.5 text-gray-600">
+                        <div>Gross Subtotal</div>
+                        <div className="text-[11px] text-gray-400">Total Quantity : {formTotals.totalQuantity}</div>
+                      </td>
                       <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.grossSubtotal)}</td>
                     </tr>
                     <tr className="border-b border-gray-100">
@@ -1477,6 +2134,52 @@ export default function BillsPage() {
                         <td className="px-4 py-2.5 text-right text-gray-700">{money(0)}</td>
                       </tr>
                     )}
+                    <tr className="border-b border-gray-100 bg-gray-50/50">
+                      <td className="px-4 py-2 text-gray-700 font-medium">Total Tax Amount</td>
+                      <td className="px-4 py-2 text-right font-medium text-gray-900">{money(formTotals.tax)}</td>
+                    </tr>
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2 text-gray-600">
+                        <div className="flex items-center gap-3 mb-1">
+                          <label className="inline-flex items-center gap-1 text-xs cursor-pointer">
+                            <input
+                              type="radio"
+                              name="billTdsType"
+                              className="accent-blue-600"
+                              checked={form.tdsType === "TDS"}
+                              onChange={() => setF("tdsType", "TDS")}
+                            />
+                            TDS
+                          </label>
+                          <label className="inline-flex items-center gap-1 text-xs cursor-pointer">
+                            <input
+                              type="radio"
+                              name="billTdsType"
+                              className="accent-blue-600"
+                              checked={form.tdsType === "TCS"}
+                              onChange={() => setF("tdsType", "TCS")}
+                            />
+                            TCS
+                          </label>
+                        </div>
+                        <select
+                          aria-label="TDS or TCS Tax Rate"
+                          className="w-full px-2 py-1 text-xs border border-gray-200 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400"
+                          value={String(form.tdsPercent)}
+                          onChange={(e) => setF("tdsPercent", toNumber(e.target.value))}
+                        >
+                          <option value="0">Select a Tax (0%)</option>
+                          <option value="1">1%</option>
+                          <option value="2">2%</option>
+                          <option value="5">5%</option>
+                          <option value="10">10%</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-2 text-right text-gray-700 align-bottom">
+                        {form.tdsType === "TDS" ? "− " : "+ "}
+                        {money(formTotals.tdsAmount)}
+                      </td>
+                    </tr>
                     <tr className="border-b border-gray-100">
                       <td className="px-4 py-2.5 text-gray-600">Adjustment</td>
                       <td className="px-4 py-2 text-right">
