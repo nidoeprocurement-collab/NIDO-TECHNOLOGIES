@@ -13,6 +13,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -44,6 +45,8 @@ import type { StoredVendor } from "@/lib/vendorDataStore";
 import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { getVendorProducts, type VendorProduct } from "@/lib/vendorStore";
+import { getClients } from "@/lib/clientStore";
+import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { loadConfig } from "@/lib/configService";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatCurrency } from "@/lib/formatters";
@@ -55,17 +58,25 @@ import { getUsers } from "@/lib/nidoUsersStore";
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
+  Copy,
   Download,
   Ellipsis,
   FileText,
   Link2,
   Mail,
+  MessageSquare,
+  MoreVertical,
+  Paperclip,
   Pencil,
   Plus,
+  Printer,
   ReceiptText,
   RefreshCw,
   Save,
   Search,
+  Send,
+  Share2,
   ShieldAlert,
   Trash2,
   Truck,
@@ -92,6 +103,12 @@ export interface PurchaseOrderItem {
   fulfillmentType?: string;
 }
 
+export interface POAttachment {
+  name: string;
+  size: number;
+  type: string;
+}
+
 export interface PurchaseOrderEntry {
   id: string;
   poNumber: string;
@@ -100,47 +117,114 @@ export interface PurchaseOrderEntry {
   vendorId?: string;
   vendorName: string;
   vendorAddress: string;
+  vendorGstin?: string;
   deliveryAddressType: "Organization" | "Customer";
+  deliveryCustomerId?: string;
   deliveryAddress: string;
+  deliveryGstin?: string;
+  deliveryLegalName?: string;
   date: string;
   deliveryDate: string;
   paymentTerms: string;
   shipmentPreference: string;
   includeInterStateGst: boolean;
+  reverseCharge?: boolean;
   status: PurchaseOrderStatus;
   approvalRequestId?: string;
   billedStatus: BilledStatus;
   receiveStatus: ReceiveStatus;
   discountPercent: number;
+  tdsType?: "TDS" | "TCS";
+  tdsPercent?: number;
   shippingCharges: number;
   adjustment: number;
   notes: string;
   termsAndConditions: string;
   attachmentType: string;
+  attachedFiles?: POAttachment[];
   items: PurchaseOrderItem[];
 }
 
 interface PurchaseOrderForm {
   vendorName: string;
   vendorAddress: string;
+  vendorGstin: string;
   deliveryAddressType: "Organization" | "Customer";
+  deliveryCustomerId: string;
   deliveryAddress: string;
+  deliveryGstin: string;
+  deliveryLegalName: string;
   referenceNumber: string;
   date: string;
   deliveryDate: string;
   paymentTerms: string;
   shipmentPreference: string;
   includeInterStateGst: boolean;
+  reverseCharge: boolean;
   discountPercent: number;
+  tdsType: "TDS" | "TCS";
+  tdsPercent: number;
   shippingCharges: number;
   adjustment: number;
   notes: string;
   termsAndConditions: string;
   attachmentType: string;
+  attachedFiles: POAttachment[];
   items: PurchaseOrderItem[];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+const PO_ACCOUNTS = [
+  "Cost of Goods Sold",
+  "Purchases",
+  "Materials",
+  "Subcontractor",
+  "Office Supplies",
+  "IT & Software",
+  "Freight & Shipping",
+];
+
+const PO_SHIPMENT_PREFERENCES = [
+  "Any",
+  "Standard Delivery",
+  "Express Courier",
+  "Self Pickup",
+  "Vendor Managed",
+  "FedEx",
+  "BlueDart",
+  "DTDC",
+];
+
+const getOrgDeliveryDefaults = () => {
+  try {
+    const org = loadConfig().organization;
+    const ship = org.shippingAddressDetails || org.billingAddressDetails;
+    const addr = ship
+      ? [
+          org.displayName || org.companyName,
+          ship.street1,
+          ship.street2,
+          [ship.city, ship.state, ship.pincode].filter(Boolean).join(", "),
+          ship.country,
+          org.phone,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : org.registeredAddress || org.billingAddress || "No. 41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bangalore 560027";
+    return {
+      deliveryAddress: addr,
+      deliveryGstin: org.gstNumber || "",
+      deliveryLegalName: org.companyName || org.displayName || "Nido Technologies",
+    };
+  } catch {
+    return {
+      deliveryAddress: "No. 41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bangalore 560027",
+      deliveryGstin: "",
+      deliveryLegalName: "Nido Technologies",
+    };
+  }
+};
+
 const toNumber = (v: unknown, fallback = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
 
 const money = (v: number) => formatCurrency(v);
@@ -187,8 +271,13 @@ const getTotals = (entry: Pick<PurchaseOrderEntry, "items" | "discountPercent" |
 
   const taxAmount = gstSlabs.reduce((s, sl) => s + sl.cgst + sl.sgst, 0);
   const shipping = entry.shippingCharges ?? 0;
-  const total = taxableBase + taxAmount + shipping + entry.adjustment;
-  return { subtotal, taxAmount, discountAmount, taxableBase, gstSlabs, cgst: taxAmount / 2, sgst: taxAmount / 2, total };
+  const tdsPercent = Number(entry.tdsPercent) || 0;
+  const tdsSigned =
+    tdsPercent > 0
+      ? ((taxableBase * tdsPercent) / 100) * (entry.tdsType === "TCS" ? 1 : -1)
+      : 0;
+  const total = taxableBase + taxAmount + shipping + tdsSigned + entry.adjustment;
+  return { subtotal, taxAmount, discountAmount, taxableBase, gstSlabs, cgst: taxAmount / 2, sgst: taxAmount / 2, tdsAmount: Math.abs(tdsSigned), tdsSigned, total };
 };
 
 const getOverdueDays = (deliveryDate: string) => {
@@ -262,23 +351,31 @@ function storedPOToManualEntry(po: HydratedStoredPO): PurchaseOrderEntry {
     vendorId: po.vendorId,
     vendorName: po.vendorName,
     vendorAddress: po.vendorAddress || "",
+    vendorGstin: po.vendorGstin || (meta.vendorGstin ? String(meta.vendorGstin) : undefined),
     deliveryAddressType: meta.deliveryAddressType === "Customer" ? "Customer" : "Organization",
-    deliveryAddress: String(meta.deliveryAddress ?? ""),
+    deliveryCustomerId: meta.deliveryCustomerId ? String(meta.deliveryCustomerId) : undefined,
+    deliveryAddress: String(meta.deliveryAddress ?? getOrgDeliveryDefaults().deliveryAddress),
+    deliveryGstin: meta.deliveryGstin ? String(meta.deliveryGstin) : getOrgDeliveryDefaults().deliveryGstin,
+    deliveryLegalName: meta.deliveryLegalName ? String(meta.deliveryLegalName) : getOrgDeliveryDefaults().deliveryLegalName,
     date: dateStr,
     deliveryDate: po.requestedDelivery || "",
     paymentTerms: po.paymentTerms || "Due on Receipt",
     shipmentPreference: String(meta.shipmentPreference ?? "Any"),
     includeInterStateGst: Boolean(meta.includeInterStateGst),
+    reverseCharge: Boolean(meta.reverseCharge),
     status,
     approvalRequestId: typeof meta.approvalRequestId === "string" ? meta.approvalRequestId : undefined,
     billedStatus: meta.billedStatus === "BILLED" ? "BILLED" : "YET TO BE BILLED",
     receiveStatus: meta.receiveStatus === "RECEIVED" ? "RECEIVED" : "YET TO BE RECEIVED",
     discountPercent: toNumber(meta.discountPercent, 0),
+    tdsType: meta.tdsType === "TCS" ? "TCS" : "TDS",
+    tdsPercent: toNumber(meta.tdsPercent, 0),
     shippingCharges: toNumber(meta.shippingCharges, 0),
     adjustment: toNumber(meta.adjustment, 0),
     notes: String(meta.notes ?? ""),
     termsAndConditions: String(meta.termsAndConditions ?? ""),
     attachmentType: String(meta.attachmentType ?? "Upload File"),
+    attachedFiles: Array.isArray(meta.attachedFiles) ? (meta.attachedFiles as POAttachment[]) : [],
     items: items.length > 0 ? items : [newItem(`${po.poNumber}-1`)],
   };
 }
@@ -365,16 +462,24 @@ function manualEntryToStoredPO(order: PurchaseOrderEntry, vendorId: string): Sto
     metadata: {
       source: "manual",
       manualStatus: order.status,
+      vendorGstin: order.vendorGstin || "",
       deliveryAddressType: order.deliveryAddressType,
+      deliveryCustomerId: order.deliveryCustomerId || "",
       deliveryAddress: order.deliveryAddress,
+      deliveryGstin: order.deliveryGstin || "",
+      deliveryLegalName: order.deliveryLegalName || "",
       shipmentPreference: order.shipmentPreference,
       includeInterStateGst: order.includeInterStateGst,
+      reverseCharge: Boolean(order.reverseCharge),
       discountPercent: order.discountPercent,
+      tdsType: order.tdsType || "TDS",
+      tdsPercent: order.tdsPercent || 0,
       shippingCharges: order.shippingCharges,
       adjustment: order.adjustment,
       notes: order.notes,
       termsAndConditions: order.termsAndConditions,
       attachmentType: order.attachmentType,
+      attachedFiles: order.attachedFiles || [],
       billedStatus: order.billedStatus,
       receiveStatus: order.receiveStatus,
       approvalRequestId: order.approvalRequestId || null,
@@ -402,25 +507,36 @@ const nextBillNumberFromList = (entries: Array<{ bill_number?: string }>) => {
   return `${prefix}${String(max + 1).padStart(5, "0")}`;
 };
 
-const emptyForm = (): PurchaseOrderForm => ({
-  vendorName: "",
-  vendorAddress: "",
-  deliveryAddressType: "Organization",
-  deliveryAddress: "No. 41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bangalore 560027",
-  referenceNumber: "",
-  date: todayIso(),
-  deliveryDate: "",
-  paymentTerms: "Due on Receipt",
-  shipmentPreference: "Any",
-  includeInterStateGst: false,
-  discountPercent: 0,
-  shippingCharges: 0,
-  adjustment: 0,
-  notes: "",
-  termsAndConditions: "1. Payment terms will be released post approval at this PO.\n2. Packaging and Shipping are managed as actual cost.",
-  attachmentType: "Upload File",
-  items: [newItem(`tmp-${Date.now()}`)],
-});
+const emptyForm = (): PurchaseOrderForm => {
+  const orgDefaults = getOrgDeliveryDefaults();
+  return {
+    vendorName: "",
+    vendorAddress: "",
+    vendorGstin: "",
+    deliveryAddressType: "Organization",
+    deliveryCustomerId: "",
+    deliveryAddress: orgDefaults.deliveryAddress,
+    deliveryGstin: orgDefaults.deliveryGstin,
+    deliveryLegalName: orgDefaults.deliveryLegalName,
+    referenceNumber: "",
+    date: todayIso(),
+    deliveryDate: "",
+    paymentTerms: "Due on Receipt",
+    shipmentPreference: "Any",
+    includeInterStateGst: false,
+    reverseCharge: false,
+    discountPercent: 0,
+    tdsType: "TDS",
+    tdsPercent: 0,
+    shippingCharges: 0,
+    adjustment: 0,
+    notes: "",
+    termsAndConditions: "1. Payment terms will be released post approval at this PO.\n2. Packaging and Shipping are managed as actual cost.",
+    attachmentType: "Upload File",
+    attachedFiles: [],
+    items: [newItem(`tmp-${Date.now()}`)],
+  };
+};
 
 // ── Status styles ─────────────────────────────────────────────────────────────
 const MANUAL_STATUS_STYLE: Record<PurchaseOrderStatus, string> = {
@@ -560,46 +676,119 @@ export default function PurchaseOrdersPage() {
       });
   }, []);
 
+  const clients = useMemo(() => getClients() ?? [], []);
+  const [hydratedDetailOrder, setHydratedDetailOrder] = useState<PurchaseOrderEntry | null>(null);
+  const [sendingEmail, setSendingEmail] = useState(false);
+
   // Set page meta
   const selectedManual = useMemo(
     () => manualOrders.find((o) => o.id === detailId || o.poNumber === detailId) || null,
     [manualOrders, detailId],
   );
-  const selectedSystem = useMemo(() => systemOrders.find((o) => o.poNumber === detailId) || null, [systemOrders, detailId]);
+  const selectedSystem = useMemo(
+    () => systemOrders.find((o) => o.dbPoId === detailId || o.poNumber === detailId) || null,
+    [systemOrders, detailId],
+  );
+  const activeOrder = useMemo<PurchaseOrderEntry | null>(() => {
+    if (selectedManual) return selectedManual;
+    if (selectedSystem) return storedPOToManualEntry(selectedSystem);
+    if (hydratedDetailOrder && (hydratedDetailOrder.id === detailId || hydratedDetailOrder.poNumber === detailId)) {
+      return hydratedDetailOrder;
+    }
+    return null;
+  }, [selectedManual, selectedSystem, hydratedDetailOrder, detailId]);
 
   useEffect(() => {
-    setMeta({ title: selectedManual?.poNumber || selectedSystem?.poNumber || "Purchase Orders" });
+    if (!detailId || selectedManual || selectedSystem) return;
+    let active = true;
+    void loadPurchaseOrderByNumberFromSupabase(detailId)
+      .then((po) => {
+        if (active && po) setHydratedDetailOrder(storedPOToManualEntry(po));
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [detailId, selectedManual, selectedSystem]);
+
+  useEffect(() => {
+    setMeta({ title: activeOrder?.poNumber || "Purchase Orders" });
     return () => setMeta({});
-  }, [selectedManual, selectedSystem]);
+  }, [activeOrder]);
 
   // Populate form on create/edit
   useEffect(() => {
-    if (createMode) { setEditingId(null); setForm(emptyForm()); return; }
+    if (createMode) {
+      const cloneFrom = (location.state as { cloneFrom?: PurchaseOrderEntry } | null)?.cloneFrom;
+      setEditingId(null);
+      if (cloneFrom) {
+        setForm({
+          vendorName: cloneFrom.vendorName,
+          vendorAddress: cloneFrom.vendorAddress,
+          vendorGstin: cloneFrom.vendorGstin || "",
+          deliveryAddressType: cloneFrom.deliveryAddressType,
+          deliveryCustomerId: cloneFrom.deliveryCustomerId || "",
+          deliveryAddress: cloneFrom.deliveryAddress,
+          deliveryGstin: cloneFrom.deliveryGstin || "",
+          deliveryLegalName: cloneFrom.deliveryLegalName || "",
+          referenceNumber: cloneFrom.referenceNumber,
+          date: todayIso(),
+          deliveryDate: indianToIso(cloneFrom.deliveryDate),
+          paymentTerms: cloneFrom.paymentTerms,
+          shipmentPreference: cloneFrom.shipmentPreference,
+          includeInterStateGst: cloneFrom.includeInterStateGst,
+          reverseCharge: Boolean(cloneFrom.reverseCharge),
+          discountPercent: cloneFrom.discountPercent,
+          tdsType: cloneFrom.tdsType || "TDS",
+          tdsPercent: cloneFrom.tdsPercent || 0,
+          shippingCharges: cloneFrom.shippingCharges,
+          adjustment: cloneFrom.adjustment,
+          notes: cloneFrom.notes,
+          termsAndConditions: cloneFrom.termsAndConditions,
+          attachmentType: cloneFrom.attachmentType,
+          attachedFiles: cloneFrom.attachedFiles || [],
+          items: cloneFrom.items.map((i, idx) => ({ ...i, id: `clone-${Date.now()}-${idx}` })),
+        });
+      } else {
+        setForm(emptyForm());
+      }
+      return;
+    }
     if (editMode && params.id) {
-      const target = manualOrders.find((o) => o.id === params.id || o.poNumber === params.id);
+      const target =
+        manualOrders.find((o) => o.id === params.id || o.poNumber === params.id) ||
+        (selectedSystem && (selectedSystem.dbPoId === params.id || selectedSystem.poNumber === params.id)
+          ? storedPOToManualEntry(selectedSystem)
+          : null);
       if (!target) return;
       setEditingId(target.id);
       setForm({
         vendorName: target.vendorName,
         vendorAddress: target.vendorAddress,
+        vendorGstin: target.vendorGstin || "",
         deliveryAddressType: target.deliveryAddressType,
+        deliveryCustomerId: target.deliveryCustomerId || "",
         deliveryAddress: target.deliveryAddress,
+        deliveryGstin: target.deliveryGstin || "",
+        deliveryLegalName: target.deliveryLegalName || "",
         referenceNumber: target.referenceNumber,
         date: indianToIso(target.date),
         deliveryDate: indianToIso(target.deliveryDate),
         paymentTerms: target.paymentTerms,
         shipmentPreference: target.shipmentPreference,
         includeInterStateGst: target.includeInterStateGst,
+        reverseCharge: Boolean(target.reverseCharge),
         discountPercent: target.discountPercent,
+        tdsType: target.tdsType || "TDS",
+        tdsPercent: target.tdsPercent || 0,
         shippingCharges: target.shippingCharges,
         adjustment: target.adjustment,
         notes: target.notes,
         termsAndConditions: target.termsAndConditions,
         attachmentType: target.attachmentType,
+        attachedFiles: target.attachedFiles || [],
         items: target.items.map((i) => ({ ...i })),
       });
     }
-  }, [createMode, editMode, params.id, manualOrders]);
+  }, [createMode, editMode, params.id, manualOrders, selectedSystem, location.state]);
 
   // Reset confirm states when navigating away
   useEffect(() => { setConfirmCancel(false); setConfirmDeleteDraft(false); setConfirmConvert(false); }, [params.id]);
@@ -716,20 +905,28 @@ export default function PurchaseOrdersPage() {
           vendorId: matchedVendor.id,
           vendorName: form.vendorName,
           vendorAddress: form.vendorAddress,
+          vendorGstin: form.vendorGstin || matchedVendor.taxId || "",
           deliveryAddressType: form.deliveryAddressType,
+          deliveryCustomerId: form.deliveryCustomerId,
           deliveryAddress: form.deliveryAddress,
+          deliveryGstin: form.deliveryGstin,
+          deliveryLegalName: form.deliveryLegalName,
           referenceNumber: form.referenceNumber,
           date: isoToIndian(form.date),
           deliveryDate: isoToIndian(form.deliveryDate),
           paymentTerms: form.paymentTerms,
           shipmentPreference: form.shipmentPreference,
           includeInterStateGst: form.includeInterStateGst,
+          reverseCharge: form.reverseCharge,
           discountPercent: form.discountPercent,
+          tdsType: form.tdsType,
+          tdsPercent: form.tdsPercent,
           shippingCharges: form.shippingCharges,
           adjustment: form.adjustment,
           notes: form.notes,
           termsAndConditions: form.termsAndConditions,
           attachmentType: form.attachmentType,
+          attachedFiles: form.attachedFiles,
           items: cleanedItems,
           status: send ? "ISSUED" : existing.status,
         };
@@ -761,22 +958,30 @@ export default function PurchaseOrdersPage() {
           vendorId: matchedVendor.id,
           vendorName: form.vendorName,
           vendorAddress: form.vendorAddress,
+          vendorGstin: form.vendorGstin || matchedVendor.taxId || "",
           deliveryAddressType: form.deliveryAddressType,
+          deliveryCustomerId: form.deliveryCustomerId,
           deliveryAddress: form.deliveryAddress,
+          deliveryGstin: form.deliveryGstin,
+          deliveryLegalName: form.deliveryLegalName,
           date: isoToIndian(form.date),
           deliveryDate: isoToIndian(form.deliveryDate),
           paymentTerms: form.paymentTerms,
           shipmentPreference: form.shipmentPreference,
           includeInterStateGst: form.includeInterStateGst,
+          reverseCharge: form.reverseCharge,
           status: send ? "ISSUED" : "DRAFT",
           billedStatus: "YET TO BE BILLED",
           receiveStatus: "YET TO BE RECEIVED",
           discountPercent: form.discountPercent,
+          tdsType: form.tdsType,
+          tdsPercent: form.tdsPercent,
           shippingCharges: form.shippingCharges,
           adjustment: form.adjustment,
           notes: form.notes,
           termsAndConditions: form.termsAndConditions,
           attachmentType: form.attachmentType,
+          attachedFiles: form.attachedFiles,
           items: cleanedItems,
         };
         if (send) {
@@ -808,12 +1013,13 @@ export default function PurchaseOrdersPage() {
   };
 
   const convertToBill = async () => {
-    if (!selectedManual) return;
-    if (selectedManual.status === "CANCELLED") {
+    const targetPo = activeOrder;
+    if (!targetPo) return;
+    if (targetPo.status === "CANCELLED") {
       toast({ title: "Cannot convert", description: "Cancelled POs cannot be converted to bills." });
       return;
     }
-    if (selectedManual.status === "PENDING_APPROVAL") {
+    if (targetPo.status === "PENDING_APPROVAL") {
       toast({ title: "Approval required", description: "This purchase order must be approved before it can be converted to a bill." });
       return;
     }
@@ -834,12 +1040,12 @@ export default function PurchaseOrdersPage() {
 
       const existingBills = await loadVendorBillsFromSupabase();
       const already = existingBills.find(
-        (b) => b.po_number === selectedManual.poNumber || b.purchase_order_id === selectedManual.id,
+        (b) => b.po_number === targetPo.poNumber || b.purchase_order_id === targetPo.id,
       );
       if (already) {
-        const vendorId = resolveVendorIdForManualOrder(selectedManual);
-        if (vendorId && selectedManual.billedStatus !== "BILLED") {
-          await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, billedStatus: "BILLED" }, vendorId));
+        const vendorId = resolveVendorIdForManualOrder(targetPo);
+        if (vendorId && targetPo.billedStatus !== "BILLED") {
+          await savePOToSupabase(manualEntryToStoredPO({ ...targetPo, billedStatus: "BILLED" }, vendorId));
           await syncPOsFromSupabase();
         }
         toast({ title: "Bill already exists. Opening linked bill." });
@@ -849,43 +1055,43 @@ export default function PurchaseOrdersPage() {
 
       const billNo = await resolveAuthoritativeDocumentNumber("BILL", () => nextBillNumberFromList(existingBills));
 
-      const subtotal = selectedManual.items.reduce(
+      const subtotal = targetPo.items.reduce(
         (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.rate) || 0),
         0,
       );
-      const totalDiscount = (subtotal * (Number(selectedManual.discountPercent) || 0)) / 100;
+      const totalDiscount = (subtotal * (Number(targetPo.discountPercent) || 0)) / 100;
       const taxableAmount = Math.max(0, subtotal - totalDiscount);
-      const totalTax = selectedManual.items.reduce((sum, item) => {
+      const totalTax = targetPo.items.reduce((sum, item) => {
         const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
-        const lineAfterDisc = lineSub * (1 - (Number(selectedManual.discountPercent) || 0) / 100);
+        const lineAfterDisc = lineSub * (1 - (Number(targetPo.discountPercent) || 0) / 100);
         return sum + (lineAfterDisc * (Number(item.taxPercent) || 0)) / 100;
       }, 0);
-      const grandTotal = Math.round((taxableAmount + totalTax + (Number(selectedManual.adjustment) || 0)) * 100) / 100;
+      const grandTotal = Math.round((taxableAmount + totalTax + (Number(targetPo.adjustment) || 0)) * 100) / 100;
 
-      const resolvedVendorId = resolveVendorIdForManualOrder(selectedManual);
+      const resolvedVendorId = resolveVendorIdForManualOrder(targetPo);
       const saved = await saveVendorBillInSupabase(
         {
           bill_number: billNo,
           vendor_id: resolvedVendorId || undefined,
-          vendor_name: selectedManual.vendorName,
-          vendor_invoice_number: selectedManual.referenceNumber || undefined,
-          po_number: selectedManual.poNumber,
-          purchase_order_id: isSupabaseUuid(selectedManual.id) ? selectedManual.id : undefined,
-          bill_date: toIso(selectedManual.date),
-          due_date: toIso(selectedManual.deliveryDate || selectedManual.date),
-          payment_terms: selectedManual.paymentTerms,
-          notes: selectedManual.notes,
+          vendor_name: targetPo.vendorName,
+          vendor_invoice_number: targetPo.referenceNumber || undefined,
+          po_number: targetPo.poNumber,
+          purchase_order_id: isSupabaseUuid(targetPo.id) ? targetPo.id : undefined,
+          bill_date: toIso(targetPo.date),
+          due_date: toIso(targetPo.deliveryDate || targetPo.date),
+          payment_terms: targetPo.paymentTerms,
+          notes: targetPo.notes,
           status: "Pending Approval",
           subtotal: Math.round(subtotal * 100) / 100,
           total_discount: Math.round(totalDiscount * 100) / 100,
           taxable_amount: Math.round(taxableAmount * 100) / 100,
           total_tax: Math.round(totalTax * 100) / 100,
-          additional_charges: Number(selectedManual.adjustment) || 0,
+          additional_charges: Number(targetPo.adjustment) || 0,
           grand_total: grandTotal,
         },
-        selectedManual.items.map((item) => {
+        targetPo.items.map((item) => {
           const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
-          const lineDisc = (lineSub * (Number(selectedManual.discountPercent) || 0)) / 100;
+          const lineDisc = (lineSub * (Number(targetPo.discountPercent) || 0)) / 100;
           const lineTax = ((lineSub - lineDisc) * (Number(item.taxPercent) || 0)) / 100;
           return {
             description: `${item.itemName}${item.description ? ` — ${item.description}` : ""}`,
@@ -901,7 +1107,7 @@ export default function PurchaseOrdersPage() {
       );
 
       if (resolvedVendorId) {
-        await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, billedStatus: "BILLED" }, resolvedVendorId));
+        await savePOToSupabase(manualEntryToStoredPO({ ...targetPo, billedStatus: "BILLED" }, resolvedVendorId));
         await syncPOsFromSupabase();
       }
       toast({ title: "Converted to bill", description: `Bill ${billNo} created with status Pending Approval.` });
@@ -918,15 +1124,18 @@ export default function PurchaseOrdersPage() {
   };
 
   const cancelOrder = async () => {
-    if (!selectedManual) return;
+    const targetPo = activeOrder;
+    if (!targetPo) return;
     setSaving(true);
     try {
       const authenticated = await hasAuthenticatedSupabaseSession();
       if (!authenticated) {
         throw new Error("You must be signed in to cancel a Purchase Order.");
       }
-      await cancelPOInSupabase(selectedManual.poNumber, "Cancelled by user");
-      await syncPOsFromSupabase();
+      await cancelPOInSupabase(targetPo.poNumber, "Cancelled by user");
+      const refreshed = await syncPOsFromSupabase();
+      const updated = refreshed.find((p) => p.poNumber === targetPo.poNumber);
+      if (updated) setHydratedDetailOrder(storedPOToManualEntry(updated));
       toast({ title: "Purchase order cancelled" });
       setConfirmCancel(false);
     } catch (error: any) {
@@ -941,14 +1150,15 @@ export default function PurchaseOrdersPage() {
   };
 
   const deleteDraftOrder = async () => {
-    if (!selectedManual || selectedManual.status !== "DRAFT") return;
+    const targetPo = activeOrder;
+    if (!targetPo || targetPo.status !== "DRAFT") return;
     setSaving(true);
     try {
       const authenticated = await hasAuthenticatedSupabaseSession();
       if (!authenticated) {
         throw new Error("You must be signed in to delete a Draft Purchase Order.");
       }
-      await deleteDraftPOInSupabase(selectedManual.poNumber);
+      await deleteDraftPOInSupabase(targetPo.poNumber);
       await syncPOsFromSupabase();
       toast({ title: "Draft purchase order deleted" });
       setConfirmDeleteDraft(false);
@@ -965,16 +1175,115 @@ export default function PurchaseOrdersPage() {
   };
 
   const handleDownloadPdf = async () => {
-    if (!selectedManual) return;
+    const targetPo = activeOrder;
+    if (!targetPo) return;
     setPdfLoading(true);
     try {
-      await generateManualPOPdf(selectedManual);
+      await generateManualPOPdf(targetPo);
     } catch (err) {
       console.error(err);
       toast({ title: "PDF generation failed", description: String(err) });
     } finally {
       setPdfLoading(false);
     }
+  };
+
+  const markAsIssued = async () => {
+    const targetPo = activeOrder;
+    if (!targetPo || targetPo.status === "ISSUED" || targetPo.status === "CANCELLED") return;
+    const vendorId = resolveVendorIdForManualOrder(targetPo);
+    if (!vendorId) {
+      toast({ variant: "destructive", title: "Vendor not found", description: "Unable to resolve vendor for this Purchase Order." });
+      return;
+    }
+    setSaving(true);
+    try {
+      const nextEntry: PurchaseOrderEntry = { ...targetPo, status: "ISSUED" };
+      await savePOToSupabase(manualEntryToStoredPO(nextEntry, vendorId));
+      const refreshed = await syncPOsFromSupabase(true);
+      const updated = refreshed.find((p) => p.poNumber === targetPo.poNumber);
+      setHydratedDetailOrder(updated ? storedPOToManualEntry(updated) : nextEntry);
+      toast({ title: "Purchase Order marked as Issued" });
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Failed to mark as issued", description: err?.message || "Unable to update PO status." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const markAsReceived = async () => {
+    const targetPo = activeOrder;
+    if (!targetPo || targetPo.status === "CANCELLED") return;
+    const vendorId = resolveVendorIdForManualOrder(targetPo);
+    if (!vendorId) {
+      toast({ variant: "destructive", title: "Vendor not found", description: "Unable to resolve vendor for this Purchase Order." });
+      return;
+    }
+    setSaving(true);
+    try {
+      const nextEntry: PurchaseOrderEntry = { ...targetPo, receiveStatus: "RECEIVED" };
+      await savePOToSupabase(manualEntryToStoredPO(nextEntry, vendorId));
+      const refreshed = await syncPOsFromSupabase(true);
+      const updated = refreshed.find((p) => p.poNumber === targetPo.poNumber);
+      setHydratedDetailOrder(updated ? storedPOToManualEntry(updated) : nextEntry);
+      toast({ title: "Purchase Order marked as Received" });
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Failed to mark as received", description: err?.message || "Unable to update receive status." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSendPoEmail = async () => {
+    const targetPo = activeOrder;
+    if (!targetPo) return;
+    const matchedVendor = liveVendors.find(
+      (v) => v.id === targetPo.vendorId || v.name.trim().toLowerCase() === targetPo.vendorName.trim().toLowerCase(),
+    );
+    const vendorEmail = String(matchedVendor?.email || "").trim();
+    if (!vendorEmail) {
+      toast({
+        variant: "destructive",
+        title: "Vendor email missing",
+        description: `No email address is configured for ${targetPo.vendorName}.`,
+      });
+      return;
+    }
+    setSendingEmail(true);
+    try {
+      const totals = getTotals(targetPo);
+      await dispatchPlatformEmail({
+        to: [vendorEmail],
+        subject: `Purchase Order ${targetPo.poNumber}`,
+        htmlBody: `<p>Hello ${targetPo.vendorName},</p><p>Please find Purchase Order <strong>${targetPo.poNumber}</strong> dated ${targetPo.date} for <strong>${money(totals.total)}</strong>.</p>`,
+        textBody: `Purchase Order ${targetPo.poNumber} dated ${targetPo.date} for ${money(totals.total)}.`,
+        eventType: "purchase_order_sent",
+        referenceType: "purchase_order",
+        referenceId: targetPo.poNumber,
+      });
+      if (targetPo.status === "DRAFT") {
+        await markAsIssued();
+      }
+      toast({ title: "Purchase Order emailed", description: `Sent to ${vendorEmail}` });
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Email failed", description: err?.message || "Could not send Purchase Order email." });
+    } finally {
+      setSendingEmail(false);
+    }
+  };
+
+  const handleSharePo = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast({ title: "Link copied", description: "Purchase Order link copied to clipboard." });
+    } catch {
+      toast({ title: "Share link ready", description: window.location.href });
+    }
+  };
+
+  const handleClonePo = () => {
+    if (!activeOrder) return;
+    navigate("/transactions/purchase/purchase-orders/create", { state: { cloneFrom: activeOrder } });
   };
 
   const handleDownloadSystemPdf = async (po: StoredPO) => {
@@ -1035,7 +1344,7 @@ export default function PurchaseOrdersPage() {
     ));
   };
 
-  const formTotals = getTotals({ items: form.items, discountPercent: form.discountPercent, shippingCharges: form.shippingCharges, adjustment: form.adjustment });
+  const formTotals = getTotals({ items: form.items, discountPercent: form.discountPercent, shippingCharges: form.shippingCharges, tdsType: form.tdsType, tdsPercent: form.tdsPercent, adjustment: form.adjustment });
 
   // ── FORM PAGE ──────────────────────────────────────────────────────────────
   if (isFormMode) {
@@ -1081,8 +1390,13 @@ export default function PurchaseOrdersPage() {
                     value={form.vendorName}
                     onChange={(e) => {
                       const v = e.target.value;
-                      setF("vendorName", v);
-                      setF("vendorAddress", getVendorAddressFromList(liveVendors, v));
+                      const matched = liveVendors.find((vd) => vd.name === v);
+                      setForm((c) => ({
+                        ...c,
+                        vendorName: v,
+                        vendorAddress: getVendorAddressFromList(liveVendors, v),
+                        vendorGstin: matched?.taxId || matched?.gstin || "",
+                      }));
                     }}
                   >
                     <option value="">Select a Vendor</option>
@@ -1103,15 +1417,83 @@ export default function PurchaseOrdersPage() {
               </div>
               <div>
                 <FieldLabel>Delivery Address</FieldLabel>
-                <div className="flex items-center gap-6 mb-2">
+                <div className="flex flex-wrap items-center gap-6 mb-2">
                   {(["Organization", "Customer"] as const).map((t) => (
                     <label key={t} className="flex items-center gap-2 text-sm cursor-pointer">
-                      <input type="radio" className="accent-blue-600" checked={form.deliveryAddressType === t} onChange={() => setF("deliveryAddressType", t)} />
+                      <input
+                        type="radio"
+                        className="accent-blue-600"
+                        checked={form.deliveryAddressType === t}
+                        onChange={() => {
+                          if (t === "Organization") {
+                            const orgDefaults = getOrgDeliveryDefaults();
+                            setForm((c) => ({
+                              ...c,
+                              deliveryAddressType: "Organization",
+                              deliveryCustomerId: "",
+                              deliveryAddress: orgDefaults.deliveryAddress,
+                              deliveryGstin: orgDefaults.deliveryGstin,
+                              deliveryLegalName: orgDefaults.deliveryLegalName,
+                            }));
+                          } else {
+                            setForm((c) => ({
+                              ...c,
+                              deliveryAddressType: "Customer",
+                              deliveryCustomerId: "",
+                              deliveryAddress: "",
+                              deliveryGstin: "",
+                              deliveryLegalName: "",
+                            }));
+                          }
+                        }}
+                      />
                       {t}
                     </label>
                   ))}
+                  {form.deliveryAddressType === "Customer" && (
+                    <select
+                      className={sel + " sm:w-64"}
+                      value={form.deliveryCustomerId}
+                      onChange={(e) => {
+                        const cid = e.target.value;
+                        const client = clients.find((cl) => String(cl.id) === cid || cl.name === cid);
+                        if (!client) {
+                          setForm((c) => ({ ...c, deliveryCustomerId: "", deliveryAddress: "", deliveryGstin: "", deliveryLegalName: "" }));
+                          return;
+                        }
+                        const addr = [
+                          client.name,
+                          client.shippingAddress || client.billingAddress,
+                          [client.shippingCity || client.billingCity, client.shippingState || client.billingState, client.shippingPincode || client.billingPincode].filter(Boolean).join(", "),
+                          client.phone || client.mobile,
+                        ].filter(Boolean).join("\n");
+                        setForm((c) => ({
+                          ...c,
+                          deliveryCustomerId: String(client.id || client.name),
+                          deliveryAddress: addr,
+                          deliveryGstin: String(client.gstin || client.taxId || ""),
+                          deliveryLegalName: String(client.legalName || client.name || ""),
+                        }));
+                      }}
+                    >
+                      <option value="">Select a Customer</option>
+                      {clients.map((cl) => (
+                        <option key={cl.id || cl.name} value={cl.id || cl.name}>{cl.name}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
-                <textarea className={textareaClass} rows={4} value={form.deliveryAddress} onChange={(e) => setF("deliveryAddress", e.target.value)} />
+                <textarea className={textareaClass} rows={3} value={form.deliveryAddress} onChange={(e) => setF("deliveryAddress", e.target.value)} />
+                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-gray-50/70 border border-gray-200 rounded-lg p-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Recipient GSTIN</label>
+                    <input type="text" className={inp} value={form.deliveryGstin} onChange={(e) => setF("deliveryGstin", e.target.value.toUpperCase())} placeholder="Delivery GSTIN" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Business Legal Name</label>
+                    <input type="text" className={inp} value={form.deliveryLegalName} onChange={(e) => setF("deliveryLegalName", e.target.value)} placeholder="Legal name" />
+                  </div>
+                </div>
               </div>
               <div>
                 <FieldLabel>Reference #</FieldLabel>
@@ -1137,11 +1519,24 @@ export default function PurchaseOrdersPage() {
               </div>
               <div>
                 <FieldLabel>Shipment Preference</FieldLabel>
-                <input type="text" className={inp} value={form.shipmentPreference} onChange={(e) => setF("shipmentPreference", e.target.value)} placeholder="e.g. Any, FedEx, etc." />
-                <label className="mt-2 flex items-center gap-2 text-sm cursor-pointer select-none">
-                  <input type="checkbox" className="accent-blue-600 w-4 h-4" checked={form.includeInterStateGst} onChange={(e) => setF("includeInterStateGst", e.target.checked)} />
-                  This tax rate is applicable for intra-state usage
-                </label>
+                <select className={sel} value={form.shipmentPreference} onChange={(e) => setF("shipmentPreference", e.target.value)}>
+                  {PO_SHIPMENT_PREFERENCES.map((pref) => (
+                    <option key={pref} value={pref}>{pref}</option>
+                  ))}
+                  {form.shipmentPreference && !PO_SHIPMENT_PREFERENCES.includes(form.shipmentPreference) && (
+                    <option value={form.shipmentPreference}>{form.shipmentPreference}</option>
+                  )}
+                </select>
+                <div className="mt-2.5 space-y-1.5">
+                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                    <input type="checkbox" className="accent-blue-600 w-4 h-4" checked={form.includeInterStateGst} onChange={(e) => setF("includeInterStateGst", e.target.checked)} />
+                    This tax rate is applicable for intra-state usage
+                  </label>
+                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                    <input type="checkbox" className="accent-blue-600 w-4 h-4" checked={form.reverseCharge} onChange={(e) => setF("reverseCharge", e.target.checked)} />
+                    This transaction is applicable for reverse charge
+                  </label>
+                </div>
               </div>
             </div>
           </Section>
@@ -1153,7 +1548,8 @@ export default function PurchaseOrdersPage() {
                 <thead>
                   <tr className="bg-gray-50 border border-gray-200 rounded-lg">
                     <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Item & Description</th>
-                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-36">Account</th>
+                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-40">Account</th>
+                    <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">HSN/SAC</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">Qty</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Rate</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-20">Tax %</th>
@@ -1184,7 +1580,18 @@ export default function PurchaseOrdersPage() {
                           <input className={inp + " mb-1"} value={item.itemName} onChange={(e) => handleItemChange(item.id, "itemName", e.target.value)} placeholder="Item name" />
                           <input className={inp} value={item.description} onChange={(e) => handleItemChange(item.id, "description", e.target.value)} placeholder="Description" />
                         </td>
-                        <td className="px-2 py-2"><input className={inp} value={item.account} onChange={(e) => handleItemChange(item.id, "account", e.target.value)} placeholder="Account" /></td>
+                        <td className="px-2 py-2">
+                          <select className={sel} value={item.account} onChange={(e) => handleItemChange(item.id, "account", e.target.value)}>
+                            <option value="">Select an account</option>
+                            {PO_ACCOUNTS.map((acc) => (
+                              <option key={acc} value={acc}>{acc}</option>
+                            ))}
+                            {item.account && !PO_ACCOUNTS.includes(item.account) && (
+                              <option value={item.account}>{item.account}</option>
+                            )}
+                          </select>
+                        </td>
+                        <td className="px-2 py-2"><input className={inp + " text-center"} value={item.hsnSac} onChange={(e) => handleItemChange(item.id, "hsnSac", e.target.value)} placeholder="HSN/SAC" /></td>
                         <td className="px-2 py-2"><input className={inp + " text-right"} value={String(item.quantity)} onChange={(e) => handleItemChange(item.id, "quantity", e.target.value)} /></td>
                         <td className="px-2 py-2"><input className={inp + " text-right"} value={String(item.rate)} onChange={(e) => handleItemChange(item.id, "rate", e.target.value)} /></td>
                         <td className="px-2 py-2">
@@ -1240,6 +1647,36 @@ export default function PurchaseOrdersPage() {
                       <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.taxAmount)}</td>
                     </tr>
                     <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2 text-gray-600">
+                        <div className="flex items-center gap-3 mb-1">
+                          <label className="inline-flex items-center gap-1 text-xs cursor-pointer">
+                            <input type="radio" name="poTdsType" className="accent-blue-600" checked={form.tdsType === "TDS"} onChange={() => setF("tdsType", "TDS")} />
+                            TDS
+                          </label>
+                          <label className="inline-flex items-center gap-1 text-xs cursor-pointer">
+                            <input type="radio" name="poTdsType" className="accent-blue-600" checked={form.tdsType === "TCS"} onChange={() => setF("tdsType", "TCS")} />
+                            TCS
+                          </label>
+                        </div>
+                        <select
+                          aria-label="PO TDS or TCS Rate"
+                          className="w-full px-2 py-1 text-xs border border-gray-200 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400"
+                          value={String(form.tdsPercent)}
+                          onChange={(e) => setF("tdsPercent", toNumber(e.target.value))}
+                        >
+                          <option value="0">Select a Tax (0%)</option>
+                          <option value="1">1%</option>
+                          <option value="2">2%</option>
+                          <option value="5">5%</option>
+                          <option value="10">10%</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-2 text-right text-gray-700 align-bottom">
+                        {form.tdsType === "TDS" ? "− " : "+ "}
+                        {money(formTotals.tdsAmount)}
+                      </td>
+                    </tr>
+                    <tr className="border-b border-gray-100">
                       <td className="px-4 py-2.5 text-gray-600">Shipping &amp; Handling Charges</td>
                       <td className="px-4 py-2 text-right">
                         <input type="number" min={0} className="w-28 px-2 py-1 text-right text-sm border border-gray-200 rounded focus:outline-none focus:border-blue-400 bg-white" value={form.shippingCharges} onChange={(e) => setF("shippingCharges", toNumber(e.target.value))} />
@@ -1261,11 +1698,50 @@ export default function PurchaseOrdersPage() {
             </div>
           </Section>
 
-          {/* Section 3 — Terms */}
+          {/* Section 3 — Terms & Attachments */}
           <Section title="Terms & Conditions">
-            <div>
-              <FieldLabel>Terms & Conditions</FieldLabel>
-              <textarea className={textareaClass} rows={5} value={form.termsAndConditions} onChange={(e) => setF("termsAndConditions", e.target.value)} />
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_340px] gap-5">
+              <div>
+                <FieldLabel>Terms & Conditions</FieldLabel>
+                <textarea className={textareaClass} rows={5} value={form.termsAndConditions} onChange={(e) => setF("termsAndConditions", e.target.value)} />
+              </div>
+              <div className="border border-dashed border-gray-300 rounded-lg p-4 bg-gray-50/50 self-start">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <FieldLabel>Attach File(s) to Purchase Order</FieldLabel>
+                    <p className="text-[11px] text-gray-400">You can upload a maximum of 10 files, 10MB each</p>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 cursor-pointer transition-colors">
+                    <span>Upload File</span>
+                    <input
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        const picked = Array.from(e.target.files || []);
+                        if (!picked.length) return;
+                        const valid = picked
+                          .filter((f) => f.size <= 10 * 1024 * 1024)
+                          .map((f) => ({ name: f.name, size: f.size, type: f.type }));
+                        setForm((c) => ({ ...c, attachedFiles: [...c.attachedFiles, ...valid].slice(0, 10) }));
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+                {form.attachedFiles.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {form.attachedFiles.map((file, idx) => (
+                      <span key={`${file.name}-${idx}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-white border border-gray-200 rounded-md text-gray-700">
+                        <span className="max-w-[180px] truncate">{file.name}</span>
+                        <button type="button" onClick={() => setForm((c) => ({ ...c, attachedFiles: c.attachedFiles.filter((_, i) => i !== idx) }))} className="text-gray-400 hover:text-red-500">
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </Section>
 
@@ -1284,9 +1760,10 @@ export default function PurchaseOrdersPage() {
     );
   }
 
-  // ── DETAIL PAGE (manual PO) ────────────────────────────────────────────────
-  if (detailId && selectedManual) {
-    const totals = getTotals(selectedManual);
+  // ── DETAIL PAGE (manual & system POs) ──────────────────────────────────────
+  if (detailId && activeOrder) {
+    const totals = getTotals(activeOrder);
+    const isDraft = activeOrder.status === "DRAFT";
     return (
       <div className="min-h-screen bg-gray-50">
         <div className="w-full space-y-5 p-6">
@@ -1298,10 +1775,10 @@ export default function PurchaseOrdersPage() {
                   <ReceiptText className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-gray-900">Convert {selectedManual.poNumber} to a Bill?</p>
+                  <p className="text-sm font-bold text-gray-900">Convert {activeOrder.poNumber} to a Bill?</p>
                   <p className="text-xs text-gray-500 mt-0.5">A new bill will be created from this purchase order and you'll be taken to it immediately.</p>
                   <div className="flex gap-3 mt-4">
-                    <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white" onClick={() => { setConfirmConvert(false); convertToBill(); }}>Yes, Convert to Bill</Button>
+                    <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white" onClick={() => { setConfirmConvert(false); void convertToBill(); }}>Yes, Convert to Bill</Button>
                     <Button variant="outline" size="sm" onClick={() => setConfirmConvert(false)}>Cancel</Button>
                   </div>
                 </div>
@@ -1317,7 +1794,7 @@ export default function PurchaseOrdersPage() {
                   <ShieldAlert className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-gray-900">Cancel {selectedManual.poNumber}?</p>
+                  <p className="text-sm font-bold text-gray-900">Cancel {activeOrder.poNumber}?</p>
                   <p className="text-xs text-gray-500 mt-0.5">This will stop further billing actions. The record is preserved in history.</p>
                   <div className="flex gap-3 mt-4">
                     <Button variant="destructive" size="sm" disabled={saving} onClick={() => void cancelOrder()}>Confirm Cancel</Button>
@@ -1333,7 +1810,7 @@ export default function PurchaseOrdersPage() {
               <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6 flex gap-4">
                 <Trash2 size={20} className="text-red-500 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm font-bold text-gray-900">Delete Draft {selectedManual.poNumber}?</p>
+                  <p className="text-sm font-bold text-gray-900">Delete Draft {activeOrder.poNumber}?</p>
                   <p className="text-xs text-gray-500 mt-0.5">This permanently removes the Draft Purchase Order from Supabase. Confirmed POs cannot be deleted.</p>
                   <div className="flex gap-3 mt-4">
                     <Button variant="destructive" size="sm" disabled={saving} onClick={() => void deleteDraftOrder()}>Delete Draft</Button>
@@ -1344,69 +1821,153 @@ export default function PurchaseOrdersPage() {
             </div>
           )}
 
-          {/* Action toolbar */}
-          <Card className="border-gray-200 shadow-sm">
-            <CardContent className="px-6 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button onClick={backToList} className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-900 transition-colors mr-1">
-                    <ArrowLeft size={15} /> Back
-                  </button>
-                  {!["CANCELLED", "DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(selectedManual.status) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 text-xs"
-                      onClick={() => setGrnModalOpen(true)}
-                    >
-                      Record GRN / Inspect
-                    </Button>
-                  )}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" size="icon" className="h-8 w-8"><Ellipsis className="h-4 w-4" /></Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={handleDownloadPdf} disabled={pdfLoading}>
-                        <Download size={13} className="mr-2" />{pdfLoading ? "Generating…" : "Download PDF"}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setConfirmConvert(true)} disabled={selectedManual.status === "CANCELLED"}>
-                        <ReceiptText size={13} className="mr-2" /> Convert to Bill
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => setConfirmCancel(true)} disabled={selectedManual.status === "CANCELLED"} className="text-red-600 focus:text-red-600">
-                        Cancel Purchase Order
-                      </DropdownMenuItem>
-                      {selectedManual.status === "DRAFT" && (
-                        <DropdownMenuItem onSelect={() => setConfirmDeleteDraft(true)} className="text-red-600 focus:text-red-600">
-                          <Trash2 size={13} className="mr-2" /> Delete Draft
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-                <button onClick={backToList} className="text-gray-400 hover:text-gray-700 transition-colors"><X className="h-4 w-4" /></button>
+          {/* Top Header + Action Toolbar (matches attached Image 2) */}
+          <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-200">
+              <div className="flex items-center gap-3">
+                <button onClick={backToList} className="p-1.5 hover:bg-gray-100 rounded-md text-gray-500 hover:text-gray-900" title="Back to Purchase Orders">
+                  <ArrowLeft size={18} />
+                </button>
+                <h1 className="text-lg font-bold text-gray-900">{activeOrder.poNumber}</h1>
+                <Badge className={`text-xs font-semibold ${MANUAL_STATUS_STYLE[activeOrder.status]}`} variant="outline">
+                  {activeOrder.status.replace("_", " ")}
+                </Badge>
               </div>
-            </CardContent>
-          </Card>
+              <div className="flex items-center gap-2">
+                {activeOrder.attachedFiles && activeOrder.attachedFiles.length > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-600 bg-gray-100 rounded" title="Attachments">
+                    <Paperclip size={13} /> {activeOrder.attachedFiles.length}
+                  </span>
+                )}
+                {activeOrder.notes && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-gray-600 bg-gray-100 rounded" title="Notes present">
+                    <MessageSquare size={13} />
+                  </span>
+                )}
+                <button onClick={backToList} className="p-1.5 text-gray-400 hover:text-gray-700 rounded-md hover:bg-gray-100" title="Close">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
-          {/* "What's next" prompt */}
+            <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 bg-gray-50/60">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs text-gray-700 hover:bg-gray-100"
+                onClick={() => navigate(`/transactions/purchase/purchase-orders/${activeOrder.id}/edit`)}
+              >
+                <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs text-gray-700 hover:bg-gray-100"
+                disabled={sendingEmail}
+                onClick={() => void handleSendPoEmail()}
+              >
+                <Mail className="mr-1.5 h-3.5 w-3.5" /> {sendingEmail ? "Sending…" : "Send Email"}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs text-gray-700 hover:bg-gray-100"
+                onClick={() => void handleSharePo()}
+              >
+                <Share2 className="mr-1.5 h-3.5 w-3.5" /> Share
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="ghost" className="h-8 text-xs text-gray-700 hover:bg-gray-100" disabled={pdfLoading}>
+                    <Download className="mr-1.5 h-3.5 w-3.5" /> {pdfLoading ? "Generating…" : "PDF/Print"}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => void handleDownloadPdf()}>
+                    <Download className="mr-2 h-3.5 w-3.5" /> Download PDF
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => window.print()}>
+                    <Printer className="mr-2 h-3.5 w-3.5" /> Print
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {isDraft && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 text-xs text-gray-700 hover:bg-gray-100"
+                  disabled={saving}
+                  onClick={() => void markAsIssued()}
+                >
+                  <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> Mark as Issued
+                </Button>
+              )}
+              {!["CANCELLED", "DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(activeOrder.status) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 text-xs text-gray-700 hover:bg-gray-100"
+                  onClick={() => setGrnModalOpen(true)}
+                >
+                  Record GRN / Inspect
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon" className="h-8 w-8 ml-1" aria-label="More PO actions">
+                    <MoreVertical className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-48">
+                  {isDraft && (
+                    <DropdownMenuItem onSelect={() => void markAsIssued()}>
+                      <CheckCircle2 className="mr-2 h-3.5 w-3.5" /> Mark as Issued
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => setConfirmConvert(true)} disabled={activeOrder.status === "CANCELLED"}>
+                    <ReceiptText className="mr-2 h-3.5 w-3.5" /> Convert to Bill
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={handleClonePo}>
+                    <Copy className="mr-2 h-3.5 w-3.5" /> Clone
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => void markAsReceived()}
+                    disabled={activeOrder.status === "CANCELLED" || activeOrder.receiveStatus === "RECEIVED"}
+                  >
+                    <CheckCircle2 className="mr-2 h-3.5 w-3.5" /> Mark as Received
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {isDraft ? (
+                    <DropdownMenuItem onSelect={() => setConfirmDeleteDraft(true)} className="text-red-600 focus:text-red-600">
+                      <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem onSelect={() => setConfirmCancel(true)} disabled={activeOrder.status === "CANCELLED"} className="text-red-600 focus:text-red-600">
+                      <Trash2 className="mr-2 h-3.5 w-3.5" /> Cancel PO
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+
           <GrnInspectionModal
             open={grnModalOpen}
             onOpenChange={setGrnModalOpen}
-            poNumber={selectedManual.poNumber}
-            vendorName={selectedManual.vendorName}
+            poNumber={activeOrder.poNumber}
+            vendorName={activeOrder.vendorName}
             receivedBy={user?.name || user?.email || "Warehouse Team"}
-            lines={selectedManual.items.map((it, idx) => ({
-              subOrderId: `${selectedManual.poNumber}-${idx + 1}`,
+            lines={activeOrder.items.map((it, idx) => ({
+              subOrderId: `${activeOrder.poNumber}-${idx + 1}`,
               itemName: it.itemName || `Item ${idx + 1}`,
               orderedQty: Math.max(1, Number(it.quantity) || 1),
             }))}
             onSuccess={async (grn) => {
               const nextReceive: ReceiveStatus = grn.status === "Received" ? "RECEIVED" : "YET TO BE RECEIVED";
-              const vendorId = resolveVendorIdForManualOrder(selectedManual);
+              const vendorId = resolveVendorIdForManualOrder(activeOrder);
               if (!vendorId) return;
               try {
-                await savePOToSupabase(manualEntryToStoredPO({ ...selectedManual, receiveStatus: nextReceive }, vendorId));
+                await savePOToSupabase(manualEntryToStoredPO({ ...activeOrder, receiveStatus: nextReceive }, vendorId));
                 await syncPOsFromSupabase();
               } catch (err: any) {
                 toast({
@@ -1417,24 +1978,40 @@ export default function PurchaseOrdersPage() {
               }
             }}
           />
-          {!["CANCELLED", "PENDING_APPROVAL", "REJECTED"].includes(selectedManual.status) && selectedManual.billedStatus === "YET TO BE BILLED" && (
-            <div className="flex items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3.5">
-              <p className="text-sm font-medium text-emerald-800">WHAT'S NEXT? Convert this to a bill to complete your purchase.</p>
-              <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8" onClick={convertToBill}>Convert to Bill</Button>
+
+          {/* WHAT'S NEXT? banner */}
+          {isDraft ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-gray-200 rounded-xl px-5 py-3.5 shadow-sm">
+              <p className="text-sm text-gray-700">
+                <span className="font-semibold text-blue-600 mr-1.5">✦ WHAT'S NEXT?</span>
+                Send this purchase order to your vendor or mark it as issued.
+              </p>
+              <div className="flex items-center gap-2">
+                <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8" disabled={sendingEmail} onClick={() => void handleSendPoEmail()}>
+                  <Send className="mr-1.5 h-3.5 w-3.5" /> {sendingEmail ? "Sending…" : "Send Purchase Order"}
+                </Button>
+                <Button size="sm" variant="outline" className="text-xs h-8" disabled={saving} onClick={() => void markAsIssued()}>
+                  Mark as Issued
+                </Button>
+              </div>
             </div>
-          )}
+          ) : !["CANCELLED", "PENDING_APPROVAL", "REJECTED"].includes(activeOrder.status) && activeOrder.billedStatus === "YET TO BE BILLED" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3.5">
+              <p className="text-sm font-medium text-emerald-800">WHAT'S NEXT? Convert this to a bill to complete your purchase.</p>
+              <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8" onClick={() => void convertToBill()}>Convert to Bill</Button>
+            </div>
+          ) : null}
 
           {/* Status bar + view toggle */}
           <Card className="border-gray-200 shadow-sm">
             <CardContent className="px-6 py-4">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-                <div className="flex items-center gap-4 text-sm">
-                  <span className="text-gray-500">Receive Status: <span className="text-gray-800 font-medium">{selectedManual.receiveStatus}</span></span>
+                <div className="flex flex-wrap items-center gap-4 text-sm">
+                  <span className="text-gray-500">Bill Status : <span className="text-gray-800 font-semibold">{activeOrder.billedStatus}</span></span>
                   <span className="text-gray-300">|</span>
-                  <span className="text-gray-500">Bill Status: <span className="text-gray-800 font-medium">{selectedManual.billedStatus}</span></span>
-                  <Badge className={`text-xs font-semibold ${MANUAL_STATUS_STYLE[selectedManual.status]}`} variant="outline">{selectedManual.status.replace("_", " ")}</Badge>
-                  {selectedManual.approvalRequestId && (
-                    <Button size="sm" variant="outline" onClick={() => navigate(`/configuration/workflows?request=${selectedManual.approvalRequestId}`)}>
+                  <span className="text-gray-500">Receive Status : <span className="text-gray-800 font-semibold">{activeOrder.receiveStatus}</span></span>
+                  {activeOrder.approvalRequestId && (
+                    <Button size="sm" variant="outline" onClick={() => navigate(`/configuration/workflows?request=${activeOrder.approvalRequestId}`)}>
                       View Approval
                     </Button>
                   )}
@@ -1452,13 +2029,13 @@ export default function PurchaseOrdersPage() {
               </div>
 
               {showPdfView ? (
-                <PurchaseOrderPdfView order={selectedManual} />
+                <PurchaseOrderPdfView order={activeOrder} />
               ) : (
                 <div className="grid gap-4 md:grid-cols-4">
                   {[
                     { label: "Subtotal", value: money(totals.subtotal), color: "text-gray-900" },
                     { label: "Tax", value: money(totals.taxAmount), color: "text-gray-900" },
-                    { label: "Adjustment", value: money(selectedManual.adjustment), color: "text-gray-900" },
+                    { label: "Adjustment", value: money(activeOrder.adjustment), color: "text-gray-900" },
                     { label: "Total", value: money(totals.total), color: "text-blue-700" },
                   ].map((item) => (
                     <div key={item.label} className="bg-gradient-to-br from-gray-50 to-blue-50/30 border border-gray-200 rounded-xl p-4">
@@ -1512,7 +2089,7 @@ export default function PurchaseOrdersPage() {
         amount: totals.total,
         deliveryDate: o.deliveryDate || "—",
         overdueDays: getOverdueDays(o.deliveryDate),
-        onClick: () => undefined,
+        onClick: () => navigate(`/transactions/purchase/purchase-orders/${o.poNumber}`),
         onDownload: async () => { try { await generateManualPOPdf(o); } catch (e) { toast({ title: "PDF failed" }); } },
       };
     }),
@@ -1530,7 +2107,7 @@ export default function PurchaseOrdersPage() {
       amount: o.grandTotal,
       deliveryDate: o.requestedDelivery ? fmtDate(o.requestedDelivery) : "—",
       overdueDays: 0,
-      onClick: () => undefined,
+      onClick: () => navigate(`/transactions/purchase/purchase-orders/${o.poNumber}`),
       onDownload: o.status !== "Draft"
         ? async () => {
           try {
@@ -1618,11 +2195,24 @@ export default function PurchaseOrdersPage() {
                   </TableRow>
                 ) : (
                   pageList.map((o) => (
-                    <TableRow key={o.key} className="border-gray-100 hover:bg-gray-50/70 transition-colors">
-                      <TableCell className="pl-2"><Checkbox checked={false} /></TableCell>
+                    <TableRow
+                      key={o.key}
+                      onClick={o.onClick}
+                      className="border-gray-100 hover:bg-gray-50/70 transition-colors cursor-pointer"
+                    >
+                      <TableCell className="pl-2" onClick={(e) => e.stopPropagation()}><Checkbox checked={false} /></TableCell>
                       <TableCell className="text-sm text-gray-600 whitespace-nowrap py-3.5">{o.date}</TableCell>
                       <TableCell className="py-3.5">
-                        <span className="text-sm font-semibold text-gray-800">{o.poNumber}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            o.onClick();
+                          }}
+                          className="text-sm font-semibold text-blue-600 hover:underline"
+                        >
+                          {o.poNumber}
+                        </button>
                         {o.source === "system" && <span className="ml-1.5 text-xs bg-purple-100 text-purple-600 px-1.5 py-0.5 rounded-full">Order</span>}
                       </TableCell>
                       <TableCell className="text-sm text-gray-700 py-3.5">{o.sourceOrderNumber}</TableCell>
@@ -1691,7 +2281,12 @@ function PurchaseOrderPdfView({ order }: { order: PurchaseOrderEntry }) {
   const digitalItems = order.items.filter(isDigitalPOItem);
 
   return (
-    <div className="mx-auto max-w-[900px] border border-gray-200 bg-white rounded-xl p-8 shadow-sm text-gray-900">
+    <div className="relative mx-auto max-w-[900px] border border-gray-200 bg-white rounded-xl p-8 shadow-sm text-gray-900 overflow-hidden">
+      {order.status === "DRAFT" && (
+        <div className="pointer-events-none absolute -left-10 top-5 -rotate-45 bg-gray-500 px-12 py-1 text-xs font-semibold uppercase tracking-wider text-white shadow-sm">
+          Draft
+        </div>
+      )}
       {/* Header */}
       <div className="flex items-start justify-between mb-6">
         <div className="flex items-center gap-4">
@@ -1712,9 +2307,10 @@ function PurchaseOrderPdfView({ order }: { order: PurchaseOrderEntry }) {
 
       <div className="grid grid-cols-2 gap-6 mb-6">
         <div>
-          <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Vendor</p>
+          <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Vendor Address</p>
           <p className="text-sm font-semibold text-blue-700">{order.vendorName}</p>
           <p className="text-xs text-gray-600 whitespace-pre-line mt-1">{order.vendorAddress}</p>
+          {order.vendorGstin && <p className="text-xs text-gray-600 mt-1">GSTIN {order.vendorGstin}</p>}
         </div>
         <div className="space-y-1">
           {[["Purchase Order #", order.poNumber], ["Date", order.date], ["Delivery Date", order.deliveryDate || "—"], ["Payment Terms", order.paymentTerms]].map(([l, v]) => (
@@ -1728,7 +2324,9 @@ function PurchaseOrderPdfView({ order }: { order: PurchaseOrderEntry }) {
 
       <div className="mb-6">
         <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">Deliver To</p>
+        {order.deliveryLegalName && <p className="text-sm font-semibold text-gray-800">{order.deliveryLegalName}</p>}
         <p className="text-sm text-gray-600 whitespace-pre-line">{order.deliveryAddress}</p>
+        {order.deliveryGstin && <p className="text-xs text-gray-600 mt-1">GSTIN {order.deliveryGstin}</p>}
       </div>
 
       {/* Keep physical and digital rows under their own commercial headers. */}
@@ -1802,6 +2400,12 @@ function PurchaseOrderPdfView({ order }: { order: PurchaseOrderEntry }) {
                 <tr className="border-b border-gray-100">
                   <td className="px-4 py-2 text-gray-600">Shipping &amp; Handling Charges</td>
                   <td className="px-4 py-2 text-right text-gray-900">{money(order.shippingCharges ?? 0)}</td>
+                </tr>
+              )}
+              {totals.tdsAmount > 0 && (
+                <tr className="border-b border-gray-100">
+                  <td className="px-4 py-2 text-gray-600">{order.tdsType || "TDS"} ({order.tdsPercent || 0}%)</td>
+                  <td className="px-4 py-2 text-right text-gray-900">{order.tdsType === "TCS" ? "+" : "−"} {money(totals.tdsAmount)}</td>
                 </tr>
               )}
               {order.adjustment !== 0 && (
