@@ -201,15 +201,15 @@ const getOrgDeliveryDefaults = () => {
     const ship = org.shippingAddressDetails || org.billingAddressDetails;
     const addr = ship
       ? [
-          org.displayName || org.companyName,
-          ship.street1,
-          ship.street2,
-          [ship.city, ship.state, ship.pincode].filter(Boolean).join(", "),
-          ship.country,
-          org.phone,
-        ]
-          .filter(Boolean)
-          .join("\n")
+        org.displayName || org.companyName,
+        ship.street1,
+        ship.street2,
+        [ship.city, ship.state, ship.pincode].filter(Boolean).join(", "),
+        ship.country,
+        org.phone,
+      ]
+        .filter(Boolean)
+        .join("\n")
       : org.registeredAddress || org.billingAddress || "No. 41/1, 2nd Floor, 10th Cross, 11th Main, Wilson Garden, Bangalore 560027";
     return {
       deliveryAddress: addr,
@@ -1417,83 +1417,15 @@ export default function PurchaseOrdersPage() {
               </div>
               <div>
                 <FieldLabel>Delivery Address</FieldLabel>
-                <div className="flex flex-wrap items-center gap-6 mb-2">
+                <div className="flex items-center gap-6 mb-2">
                   {(["Organization", "Customer"] as const).map((t) => (
                     <label key={t} className="flex items-center gap-2 text-sm cursor-pointer">
-                      <input
-                        type="radio"
-                        className="accent-blue-600"
-                        checked={form.deliveryAddressType === t}
-                        onChange={() => {
-                          if (t === "Organization") {
-                            const orgDefaults = getOrgDeliveryDefaults();
-                            setForm((c) => ({
-                              ...c,
-                              deliveryAddressType: "Organization",
-                              deliveryCustomerId: "",
-                              deliveryAddress: orgDefaults.deliveryAddress,
-                              deliveryGstin: orgDefaults.deliveryGstin,
-                              deliveryLegalName: orgDefaults.deliveryLegalName,
-                            }));
-                          } else {
-                            setForm((c) => ({
-                              ...c,
-                              deliveryAddressType: "Customer",
-                              deliveryCustomerId: "",
-                              deliveryAddress: "",
-                              deliveryGstin: "",
-                              deliveryLegalName: "",
-                            }));
-                          }
-                        }}
-                      />
+                      <input type="radio" className="accent-blue-600" checked={form.deliveryAddressType === t} onChange={() => setF("deliveryAddressType", t)} />
                       {t}
                     </label>
                   ))}
-                  {form.deliveryAddressType === "Customer" && (
-                    <select
-                      className={sel + " sm:w-64"}
-                      value={form.deliveryCustomerId}
-                      onChange={(e) => {
-                        const cid = e.target.value;
-                        const client = clients.find((cl) => String(cl.id) === cid || cl.name === cid);
-                        if (!client) {
-                          setForm((c) => ({ ...c, deliveryCustomerId: "", deliveryAddress: "", deliveryGstin: "", deliveryLegalName: "" }));
-                          return;
-                        }
-                        const addr = [
-                          client.name,
-                          client.shippingAddress || client.billingAddress,
-                          [client.shippingCity || client.billingCity, client.shippingState || client.billingState, client.shippingPincode || client.billingPincode].filter(Boolean).join(", "),
-                          client.phone || client.mobile,
-                        ].filter(Boolean).join("\n");
-                        setForm((c) => ({
-                          ...c,
-                          deliveryCustomerId: String(client.id || client.name),
-                          deliveryAddress: addr,
-                          deliveryGstin: String(client.gstin || client.taxId || ""),
-                          deliveryLegalName: String(client.legalName || client.name || ""),
-                        }));
-                      }}
-                    >
-                      <option value="">Select a Customer</option>
-                      {clients.map((cl) => (
-                        <option key={cl.id || cl.name} value={cl.id || cl.name}>{cl.name}</option>
-                      ))}
-                    </select>
-                  )}
                 </div>
-                <textarea className={textareaClass} rows={3} value={form.deliveryAddress} onChange={(e) => setF("deliveryAddress", e.target.value)} />
-                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-gray-50/70 border border-gray-200 rounded-lg p-2.5">
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Recipient GSTIN</label>
-                    <input type="text" className={inp} value={form.deliveryGstin} onChange={(e) => setF("deliveryGstin", e.target.value.toUpperCase())} placeholder="Delivery GSTIN" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Business Legal Name</label>
-                    <input type="text" className={inp} value={form.deliveryLegalName} onChange={(e) => setF("deliveryLegalName", e.target.value)} placeholder="Legal name" />
-                  </div>
-                </div>
+                <textarea className={textareaClass} rows={4} value={form.deliveryAddress} onChange={(e) => setF("deliveryAddress", e.target.value)} />
               </div>
               <div>
                 <FieldLabel>Reference #</FieldLabel>
@@ -1519,24 +1451,11 @@ export default function PurchaseOrdersPage() {
               </div>
               <div>
                 <FieldLabel>Shipment Preference</FieldLabel>
-                <select className={sel} value={form.shipmentPreference} onChange={(e) => setF("shipmentPreference", e.target.value)}>
-                  {PO_SHIPMENT_PREFERENCES.map((pref) => (
-                    <option key={pref} value={pref}>{pref}</option>
-                  ))}
-                  {form.shipmentPreference && !PO_SHIPMENT_PREFERENCES.includes(form.shipmentPreference) && (
-                    <option value={form.shipmentPreference}>{form.shipmentPreference}</option>
-                  )}
-                </select>
-                <div className="mt-2.5 space-y-1.5">
-                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                    <input type="checkbox" className="accent-blue-600 w-4 h-4" checked={form.includeInterStateGst} onChange={(e) => setF("includeInterStateGst", e.target.checked)} />
-                    This tax rate is applicable for intra-state usage
-                  </label>
-                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                    <input type="checkbox" className="accent-blue-600 w-4 h-4" checked={form.reverseCharge} onChange={(e) => setF("reverseCharge", e.target.checked)} />
-                    This transaction is applicable for reverse charge
-                  </label>
-                </div>
+                <input type="text" className={inp} value={form.shipmentPreference} onChange={(e) => setF("shipmentPreference", e.target.value)} placeholder="e.g. Any, FedEx, etc." />
+                <label className="mt-2 flex items-center gap-2 text-sm cursor-pointer select-none">
+                  <input type="checkbox" className="accent-blue-600 w-4 h-4" checked={form.includeInterStateGst} onChange={(e) => setF("includeInterStateGst", e.target.checked)} />
+                  This tax rate is applicable for intra-state usage
+                </label>
               </div>
             </div>
           </Section>
@@ -1548,8 +1467,7 @@ export default function PurchaseOrdersPage() {
                 <thead>
                   <tr className="bg-gray-50 border border-gray-200 rounded-lg">
                     <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Item & Description</th>
-                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-40">Account</th>
-                    <th className="text-center px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">HSN/SAC</th>
+                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-36">Account</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">Qty</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Rate</th>
                     <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-20">Tax %</th>
@@ -1580,18 +1498,7 @@ export default function PurchaseOrdersPage() {
                           <input className={inp + " mb-1"} value={item.itemName} onChange={(e) => handleItemChange(item.id, "itemName", e.target.value)} placeholder="Item name" />
                           <input className={inp} value={item.description} onChange={(e) => handleItemChange(item.id, "description", e.target.value)} placeholder="Description" />
                         </td>
-                        <td className="px-2 py-2">
-                          <select className={sel} value={item.account} onChange={(e) => handleItemChange(item.id, "account", e.target.value)}>
-                            <option value="">Select an account</option>
-                            {PO_ACCOUNTS.map((acc) => (
-                              <option key={acc} value={acc}>{acc}</option>
-                            ))}
-                            {item.account && !PO_ACCOUNTS.includes(item.account) && (
-                              <option value={item.account}>{item.account}</option>
-                            )}
-                          </select>
-                        </td>
-                        <td className="px-2 py-2"><input className={inp + " text-center"} value={item.hsnSac} onChange={(e) => handleItemChange(item.id, "hsnSac", e.target.value)} placeholder="HSN/SAC" /></td>
+                        <td className="px-2 py-2"><input className={inp} value={item.account} onChange={(e) => handleItemChange(item.id, "account", e.target.value)} placeholder="Account" /></td>
                         <td className="px-2 py-2"><input className={inp + " text-right"} value={String(item.quantity)} onChange={(e) => handleItemChange(item.id, "quantity", e.target.value)} /></td>
                         <td className="px-2 py-2"><input className={inp + " text-right"} value={String(item.rate)} onChange={(e) => handleItemChange(item.id, "rate", e.target.value)} /></td>
                         <td className="px-2 py-2">
@@ -1647,36 +1554,6 @@ export default function PurchaseOrdersPage() {
                       <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.taxAmount)}</td>
                     </tr>
                     <tr className="border-b border-gray-100">
-                      <td className="px-4 py-2 text-gray-600">
-                        <div className="flex items-center gap-3 mb-1">
-                          <label className="inline-flex items-center gap-1 text-xs cursor-pointer">
-                            <input type="radio" name="poTdsType" className="accent-blue-600" checked={form.tdsType === "TDS"} onChange={() => setF("tdsType", "TDS")} />
-                            TDS
-                          </label>
-                          <label className="inline-flex items-center gap-1 text-xs cursor-pointer">
-                            <input type="radio" name="poTdsType" className="accent-blue-600" checked={form.tdsType === "TCS"} onChange={() => setF("tdsType", "TCS")} />
-                            TCS
-                          </label>
-                        </div>
-                        <select
-                          aria-label="PO TDS or TCS Rate"
-                          className="w-full px-2 py-1 text-xs border border-gray-200 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400"
-                          value={String(form.tdsPercent)}
-                          onChange={(e) => setF("tdsPercent", toNumber(e.target.value))}
-                        >
-                          <option value="0">Select a Tax (0%)</option>
-                          <option value="1">1%</option>
-                          <option value="2">2%</option>
-                          <option value="5">5%</option>
-                          <option value="10">10%</option>
-                        </select>
-                      </td>
-                      <td className="px-4 py-2 text-right text-gray-700 align-bottom">
-                        {form.tdsType === "TDS" ? "− " : "+ "}
-                        {money(formTotals.tdsAmount)}
-                      </td>
-                    </tr>
-                    <tr className="border-b border-gray-100">
                       <td className="px-4 py-2.5 text-gray-600">Shipping &amp; Handling Charges</td>
                       <td className="px-4 py-2 text-right">
                         <input type="number" min={0} className="w-28 px-2 py-1 text-right text-sm border border-gray-200 rounded focus:outline-none focus:border-blue-400 bg-white" value={form.shippingCharges} onChange={(e) => setF("shippingCharges", toNumber(e.target.value))} />
@@ -1698,50 +1575,11 @@ export default function PurchaseOrdersPage() {
             </div>
           </Section>
 
-          {/* Section 3 — Terms & Attachments */}
+          {/* Section 3 — Terms */}
           <Section title="Terms & Conditions">
-            <div className="grid grid-cols-1 md:grid-cols-[1fr_340px] gap-5">
-              <div>
-                <FieldLabel>Terms & Conditions</FieldLabel>
-                <textarea className={textareaClass} rows={5} value={form.termsAndConditions} onChange={(e) => setF("termsAndConditions", e.target.value)} />
-              </div>
-              <div className="border border-dashed border-gray-300 rounded-lg p-4 bg-gray-50/50 self-start">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <FieldLabel>Attach File(s) to Purchase Order</FieldLabel>
-                    <p className="text-[11px] text-gray-400">You can upload a maximum of 10 files, 10MB each</p>
-                  </div>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 cursor-pointer transition-colors">
-                    <span>Upload File</span>
-                    <input
-                      type="file"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        const picked = Array.from(e.target.files || []);
-                        if (!picked.length) return;
-                        const valid = picked
-                          .filter((f) => f.size <= 10 * 1024 * 1024)
-                          .map((f) => ({ name: f.name, size: f.size, type: f.type }));
-                        setForm((c) => ({ ...c, attachedFiles: [...c.attachedFiles, ...valid].slice(0, 10) }));
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                </div>
-                {form.attachedFiles.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {form.attachedFiles.map((file, idx) => (
-                      <span key={`${file.name}-${idx}`} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs bg-white border border-gray-200 rounded-md text-gray-700">
-                        <span className="max-w-[180px] truncate">{file.name}</span>
-                        <button type="button" onClick={() => setForm((c) => ({ ...c, attachedFiles: c.attachedFiles.filter((_, i) => i !== idx) }))} className="text-gray-400 hover:text-red-500">
-                          <X size={12} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
+            <div>
+              <FieldLabel>Terms & Conditions</FieldLabel>
+              <textarea className={textareaClass} rows={5} value={form.termsAndConditions} onChange={(e) => setF("termsAndConditions", e.target.value)} />
             </div>
           </Section>
 
