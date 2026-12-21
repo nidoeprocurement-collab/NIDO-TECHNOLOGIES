@@ -17,9 +17,9 @@ const hoverStyle: React.CSSProperties = {
   textDecoration: "underline",
 };
 
-export function POLink({ id, style }: { id: string; style?: React.CSSProperties }) {
+export function POLink({ id, label, style }: { id: string; label?: string; style?: React.CSSProperties }) {
   const navigate = useNavigate();
-  if (!id || id === "-") return <span style={style}>{id || "-"}</span>;
+  if (!id || id === "-") return <span style={style}>{label || id || "-"}</span>;
   return (
     <button
       style={{ ...linkStyle, ...style }}
@@ -27,7 +27,7 @@ export function POLink({ id, style }: { id: string; style?: React.CSSProperties 
       onMouseLeave={e => ((e.target as HTMLElement).style.textDecoration = "none")}
       onClick={e => { e.stopPropagation(); navigate(`/vendor-orders/${id}`); }}
     >
-      {id}
+      {label || id}
     </button>
   );
 }

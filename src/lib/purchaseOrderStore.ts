@@ -825,3 +825,16 @@ export function generatePoNumber(): string {
   localStorage.setItem(COUNTER_KEY, String(next));
   return `${prefix}${String(next).padStart(5, "0")}`;
 }
+
+/**
+ * Format a PO number as a Vendor Order number (e.g. PO-000021 -> VO-000021)
+ * for Vendor Orders and Order Details views, while keeping PO-* intact for
+ * Transactions -> Purchase Orders.
+ */
+export function formatVendorOrderNumber(poNumber?: string | null): string {
+  const raw = String(poNumber || "").trim();
+  if (!raw) return "";
+  if (/^po-/i.test(raw)) return `VO-${raw.slice(3)}`;
+  if (/^vo-/i.test(raw)) return `VO-${raw.slice(3)}`;
+  return raw;
+}

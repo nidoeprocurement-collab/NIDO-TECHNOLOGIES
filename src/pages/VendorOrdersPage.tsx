@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { countWords, enforceMaxWords, MAX_CANCELLATION_REASON_WORDS } from "@/lib/utils";
 import { useNavigate } from "react-router-dom";
 import { POLink, OrderLink } from "@/components/shared/IdLinks";
-import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePOAndPersist, type StoredPO } from "@/lib/purchaseOrderStore";
+import { getAllPOs, getPODisplayStatus, getPOByNumber, updatePOAndPersist, formatVendorOrderNumber, type StoredPO } from "@/lib/purchaseOrderStore";
 import {
   loadPurchaseOrdersPageFromSupabase,
   loadPurchaseOrderStatusCountsFromSupabase,
@@ -266,7 +266,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
         loadPurchaseOrdersPageFromSupabase({
           page,
           pageSize,
-          search,
+          search: search.trim().replace(/^vo-/i, "PO-"),
           status: activeTab === "All" ? "all" : activeTab,
           vendorId: scopedVendorId,
           vendorName: vendorFilter !== "All Vendors" ? vendorFilter : undefined,
@@ -781,7 +781,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
             <thead>
               <tr>
                 <th style={{ ...s.th, width: 48, paddingLeft: 16 }}></th>
-                {([["id", "PO Number"], ["vendor", "Vendor"], ["date", "PO Date"], ["items", "Items"], ["orderId", "Order ID"], ["status", "Status"], ["amount", "Total Amount"], ["assignedTo", "Assigned To"]] as [keyof Order, string][]).map(([col, label]) => (
+                {([["id", "VO Number"], ["vendor", "Vendor"], ["date", "Order Date"], ["items", "Items"], ["orderId", "Order ID"], ["status", "Status"], ["amount", "Total Amount"], ["assignedTo", "Assigned To"]] as [keyof Order, string][]).map(([col, label]) => (
                   <th key={col} style={s.th}>
                     <span onClick={() => handleSort(col)} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer", userSelect: "none" }}>
                       {label} <SortIcon col={col} />
@@ -803,7 +803,7 @@ export default function VendorOrderList(scope: VendorScope = {}) {
                   onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = selected.has(row.id) ? "hsl(var(--primary)/0.08)" : "transparent"; }}
                 >
                   <td style={{ ...s.td, paddingLeft: 16 }} onClick={e => e.stopPropagation()}><Checkbox checked={selected.has(row.id)} onClick={() => toggleRow(row.id)} /></td>
-                  <td style={s.td}><POLink id={row.id} /></td>
+                  <td style={s.td}><POLink id={row.id} label={formatVendorOrderNumber(row.id)} /></td>
                   <td style={s.td}>{row.vendor}</td>
                   <td style={s.td}>{row.dateStr}</td>
                   <td style={{ ...s.td, maxWidth: 220 }}>{row.items}</td>

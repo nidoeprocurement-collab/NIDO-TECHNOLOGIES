@@ -4,7 +4,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { loadNidoUsersFromSupabase } from "@/lib/nidoUsersApi";
 import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
-import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, deletePONote, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
+import { getPODisplayStatus, getPOByNumber, updatePO, updatePOAndPersist, appendPOActivity, deletePONote, getPOAggregateAfterLineCancellation, isPOConfirmed, reopenSubOrderForVendorSelection, formatVendorOrderNumber, type StoredPO, type POLineItem, type PONote } from "@/lib/purchaseOrderStore";
 import {
   loadPurchaseOrderByNumberFromSupabase,
   loadPurchaseOrderDocumentsFromSupabase,
@@ -1544,7 +1544,7 @@ export default function VendorOrderDetailPage() {
   const navigate = useNavigate();
   const { orders: masterOrders, setOrders } = useMyOrders();
 
-  const poKey = id || "PO-10034";
+  const poKey = (id || "PO-10034").replace(/^vo-/i, "PO-");
 
   const [poLoadState, setPoLoadState] = useState<"loading" | "loaded" | "missing" | "error">(() =>
     getPOByNumber(poKey) ? "loaded" : "loading",
@@ -2870,7 +2870,7 @@ export default function VendorOrderDetailPage() {
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>
-                <span style={{ color: "#374151" }}>{initialData.poNumber}</span>
+                <span style={{ color: "#374151" }}>{formatVendorOrderNumber(initialData.poNumber)}</span>
               </h1>
               <StatusPill status={vendorDisplayStatus} />
               {isPOCancelled && <span style={{ padding: "4px 11px", borderRadius: 14, fontSize: 12.5, fontWeight: 500, background: "#fef2f2", color: "#991b1b", border: "1px solid #fca5a5" }}>PO Cancelled</span>}
@@ -3077,7 +3077,7 @@ export default function VendorOrderDetailPage() {
             </InfoCard>
             <InfoCard title="Vendor Order Summary">
               {[
-                ["PO Number", initialData.poNumber],
+                ["VO Number", formatVendorOrderNumber(initialData.poNumber)],
                 ["Linked Master Order", initialData.linkedMasterOrder],
                 ["Order Status", isMasterOrderCancelled ? "Cancelled" : "Active"],
                 ["Total Items", initialData.totalItems],
