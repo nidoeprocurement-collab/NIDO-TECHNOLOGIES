@@ -155,6 +155,7 @@ interface PurchaseOrderForm {
   deliveryAddress: string;
   deliveryGstin: string;
   deliveryLegalName: string;
+  sourcePoNumber?: string;
   referenceNumber: string;
   date: string;
   deliveryDate: string;
@@ -519,6 +520,7 @@ const emptyForm = (): PurchaseOrderForm => {
     deliveryAddress: orgDefaults.deliveryAddress,
     deliveryGstin: orgDefaults.deliveryGstin,
     deliveryLegalName: orgDefaults.deliveryLegalName,
+    sourcePoNumber: "",
     referenceNumber: "",
     date: todayIso(),
     deliveryDate: "",
@@ -1308,6 +1310,27 @@ export default function PurchaseOrdersPage() {
     return getVendorProducts(vendor.id).filter((p) => p.status === "Active");
   }, [form.vendorName, liveVendors]);
 
+  // Existing POs / VOs belonging to the currently-selected vendor
+  const vendorOrdersForForm = useMemo<PurchaseOrderEntry[]>(() => {
+    if (!form.vendorName) return [];
+    const vendor = liveVendors.find((v) => v.name === form.vendorName);
+    const vendorNameLower = form.vendorName.trim().toLowerCase();
+    const combined: PurchaseOrderEntry[] = [
+      ...manualOrders,
+      ...systemOrders.map(storedPOToManualEntry),
+    ];
+    const seen = new Set<string>();
+    return combined.filter((po) => {
+      if (!po.poNumber || seen.has(po.poNumber)) return false;
+      const matchesVendor =
+        (vendor?.id && po.vendorId === vendor.id) ||
+        po.vendorName.trim().toLowerCase() === vendorNameLower;
+      if (!matchesVendor || po.status === "CANCELLED") return false;
+      seen.add(po.poNumber);
+      return true;
+    });
+  }, [form.vendorName, liveVendors, manualOrders, systemOrders]);
+
   // Build HSN lookup map by category (same logic as CartPage)
   const hsnByCategory = useMemo(() => {
     const map = new Map<string, string>();
@@ -1413,6 +1436,50 @@ export default function PurchaseOrdersPage() {
                 <input type="text" className={inp} value={editingId ? (manualOrders.find((o) => o.id === editingId)?.poNumber ?? "") : "Auto Generated on Save"} disabled />
               </div>
               <div>
+                <FieldLabel>PO Number (Copy from Vendor Order)</FieldLabel>
+                <select
+                  className={sel}
+                  value={form.sourcePoNumber || ""}
+                  disabled={!form.vendorName}
+                  onChange={(e) => {
+                    const selectedNum = e.target.value;
+                    if (!selectedNum) {
+                      setF("sourcePoNumber", "");
+                      return;
+                    }
+                    const applyPo = (po: PurchaseOrderEntry) => {
+                      setForm((c) => ({
+                        ...c,
+                        sourcePoNumber: po.poNumber,
+                        vendorAddress: c.vendorAddress || po.vendorAddress,
+                        referenceNumber: po.referenceNumber || c.referenceNumber,
+                        paymentTerms: po.paymentTerms || c.paymentTerms,
+                        deliveryDate: indianToIso(po.deliveryDate) || c.deliveryDate,
+                        notes: po.notes || c.notes,
+                        discountPercent: po.discountPercent ?? c.discountPercent,
+                        items: po.items.length
+                          ? po.items.map((it, idx) => ({ ...it, id: `po-copy-${Date.now()}-${idx}` }))
+                          : c.items,
+                      }));
+                    };
+                    const summary = vendorOrdersForForm.find((p) => p.poNumber === selectedNum);
+                    if (summary) applyPo(summary);
+                    void loadPurchaseOrderByNumberFromSupabase(selectedNum)
+                      .then((full) => {
+                        if (full) applyPo(storedPOToManualEntry(full));
+                      })
+                      .catch(() => undefined);
+                  }}
+                >
+                  <option value="">{form.vendorName ? "Select a PO Number (optional)" : "Select a vendor first"}</option>
+                  {vendorOrdersForForm.map((po) => (
+                    <option key={po.poNumber} value={po.poNumber}>
+                      {po.poNumber}{po.sourceOrderNumber ? ` (${po.sourceOrderNumber})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <FieldLabel>Vendor Address</FieldLabel>
                 <textarea className={textareaClass} rows={4} value={form.vendorAddress} onChange={(e) => setF("vendorAddress", e.target.value)} placeholder="Vendor address" />
               </div>
@@ -1461,26 +1528,36 @@ export default function PurchaseOrdersPage() {
             </div>
           </Section>
 
-          {/* Section 2 — Line Items */}
+          {/* Section 2 — Line Items (matches PO PDF columns) */}
           <Section title="Line Items" icon={FileText}>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm min-w-[1050px]">
                 <thead>
                   <tr className="bg-gray-50 border border-gray-200 rounded-lg">
-                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Item & Description</th>
-                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-36">Account</th>
-                    <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">Qty</th>
-                    <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Rate</th>
-                    <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-20">Tax %</th>
-                    <th className="text-right px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Amount</th>
+                    <th className="text-center px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-10">#</th>
+                    <th className="text-left px-3 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide">Item / Specification</th>
+                    <th className="text-left px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-32">Account</th>
+                    <th className="text-center px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">HSN/SAC</th>
+                    <th className="text-center px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-20">Qty</th>
+                    <th className="text-right px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Unit Rate</th>
+                    <th className="text-right px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-20">Disc</th>
+                    <th className="text-right px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">Taxable</th>
+                    <th className="text-center px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">GST Rate</th>
+                    <th className="text-right px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-24">GST</th>
+                    <th className="text-right px-2.5 py-2.5 text-xs font-bold text-gray-500 uppercase tracking-wide w-28">Net Amount</th>
                     <th className="w-10" />
                   </tr>
                 </thead>
                 <tbody>
-                  {form.items.map((item) => {
-                    const amount = item.quantity * item.rate;
+                  {form.items.map((item, rowIdx) => {
+                    const base = item.quantity * item.rate;
+                    const disc = (base * (form.discountPercent || 0)) / 100;
+                    const taxable = base - disc;
+                    const gst = (taxable * (item.taxPercent || 0)) / 100;
+                    const netAmount = taxable + gst;
                     return (
                       <tr key={item.id} className="border-b border-gray-100">
+                        <td className="px-2 py-2 text-center text-xs text-gray-400">{rowIdx + 1}</td>
                         <td className="px-2 py-2">
                           {vendorProducts.length > 0 && (
                             <select
@@ -1497,17 +1574,21 @@ export default function PurchaseOrdersPage() {
                             </select>
                           )}
                           <input className={inp + " mb-1"} value={item.itemName} onChange={(e) => handleItemChange(item.id, "itemName", e.target.value)} placeholder="Item name" />
-                          <input className={inp} value={item.description} onChange={(e) => handleItemChange(item.id, "description", e.target.value)} placeholder="Description" />
+                          <input className={inp} value={item.description} onChange={(e) => handleItemChange(item.id, "description", e.target.value)} placeholder="Specification / Description" />
                         </td>
                         <td className="px-2 py-2"><input className={inp} value={item.account} onChange={(e) => handleItemChange(item.id, "account", e.target.value)} placeholder="Account" /></td>
-                        <td className="px-2 py-2"><input className={inp + " text-right"} value={String(item.quantity)} onChange={(e) => handleItemChange(item.id, "quantity", e.target.value)} /></td>
+                        <td className="px-2 py-2"><input className={inp + " text-center"} value={item.hsnSac} onChange={(e) => handleItemChange(item.id, "hsnSac", e.target.value)} placeholder="HSN/SAC" /></td>
+                        <td className="px-2 py-2"><input className={inp + " text-center"} value={String(item.quantity)} onChange={(e) => handleItemChange(item.id, "quantity", e.target.value)} /></td>
                         <td className="px-2 py-2"><input className={inp + " text-right"} value={String(item.rate)} onChange={(e) => handleItemChange(item.id, "rate", e.target.value)} /></td>
+                        <td className="px-2 py-2 text-right text-gray-600">{disc.toFixed(2)}</td>
+                        <td className="px-2 py-2 text-right text-gray-700 font-medium">{taxable.toFixed(2)}</td>
                         <td className="px-2 py-2">
-                          <select className={sel} value={String(item.taxPercent)} onChange={(e) => handleItemChange(item.id, "taxPercent", e.target.value)}>
+                          <select className={sel + " text-center"} value={String(item.taxPercent)} onChange={(e) => handleItemChange(item.id, "taxPercent", e.target.value)}>
                             {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
                           </select>
                         </td>
-                        <td className="px-2 py-2 text-right font-medium text-gray-800">{amount.toFixed(2)}</td>
+                        <td className="px-2 py-2 text-right text-gray-700">{gst.toFixed(2)}</td>
+                        <td className="px-2 py-2 text-right font-semibold text-gray-900">{netAmount.toFixed(2)}</td>
                         <td className="px-2 py-2 text-center">
                           <button type="button" onClick={() => handleRemoveRow(item.id)} className="text-gray-300 hover:text-red-500 transition-colors"><X size={14} /></button>
                         </td>
@@ -1548,12 +1629,25 @@ export default function PurchaseOrdersPage() {
                       <td className="px-4 py-2.5 font-semibold text-gray-900">Total Taxable Value</td>
                       <td className="px-4 py-2.5 text-right font-semibold text-gray-900">{money(formTotals.taxableBase)}</td>
                     </tr>
-                    <tr className="border-b border-gray-100">
-                      <td className="px-4 py-2.5 text-gray-600">
-                        Total GST{formTotals.gstSlabs.length > 0 ? ` (${formTotals.gstSlabs.map(s => `${s.rate}%`).join(", ")})` : ""}
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.taxAmount)}</td>
-                    </tr>
+                    {form.includeInterStateGst ? (
+                      <tr className="border-b border-gray-100">
+                        <td className="px-4 py-2.5 text-gray-600">
+                          IGST{formTotals.gstSlabs.length > 0 ? ` (${formTotals.gstSlabs.map(s => `${s.rate}%`).join(", ")})` : ""}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.taxAmount)}</td>
+                      </tr>
+                    ) : (
+                      <>
+                        <tr className="border-b border-gray-100">
+                          <td className="px-4 py-2.5 text-gray-600">CGST</td>
+                          <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.cgst)}</td>
+                        </tr>
+                        <tr className="border-b border-gray-100">
+                          <td className="px-4 py-2.5 text-gray-600">SGST</td>
+                          <td className="px-4 py-2.5 text-right text-gray-900">{money(formTotals.sgst)}</td>
+                        </tr>
+                      </>
+                    )}
                     <tr className="border-b border-gray-100">
                       <td className="px-4 py-2.5 text-gray-600">Shipping &amp; Handling Charges</td>
                       <td className="px-4 py-2 text-right">
