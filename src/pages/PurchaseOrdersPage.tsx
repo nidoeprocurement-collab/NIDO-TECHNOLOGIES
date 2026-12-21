@@ -1512,7 +1512,7 @@ export default function PurchaseOrdersPage() {
         amount: totals.total,
         deliveryDate: o.deliveryDate || "—",
         overdueDays: getOverdueDays(o.deliveryDate),
-        onClick: () => navigate(`/transactions/purchase/purchase-orders/${o.id}`),
+        onClick: () => undefined,
         onDownload: async () => { try { await generateManualPOPdf(o); } catch (e) { toast({ title: "PDF failed" }); } },
       };
     }),
@@ -1530,7 +1530,7 @@ export default function PurchaseOrdersPage() {
       amount: o.grandTotal,
       deliveryDate: o.requestedDelivery ? fmtDate(o.requestedDelivery) : "—",
       overdueDays: 0,
-      onClick: () => navigate(`/orders/${o.orderId}`),
+      onClick: () => undefined,
       onDownload: o.status !== "Draft"
         ? async () => {
           try {
@@ -1618,14 +1618,14 @@ export default function PurchaseOrdersPage() {
                   </TableRow>
                 ) : (
                   pageList.map((o) => (
-                    <TableRow key={o.key} className="border-gray-100 cursor-pointer hover:bg-gray-50 transition-colors" onClick={o.onClick}>
-                      <TableCell className="pl-2" onClick={(e) => e.stopPropagation()}><Checkbox checked={false} /></TableCell>
+                    <TableRow key={o.key} className="border-gray-100 hover:bg-gray-50/70 transition-colors">
+                      <TableCell className="pl-2"><Checkbox checked={false} /></TableCell>
                       <TableCell className="text-sm text-gray-600 whitespace-nowrap py-3.5">{o.date}</TableCell>
                       <TableCell className="py-3.5">
-                        <span className="text-sm font-semibold text-blue-600 hover:underline cursor-pointer">{o.poNumber}</span>
+                        <span className="text-sm font-semibold text-gray-800">{o.poNumber}</span>
                         {o.source === "system" && <span className="ml-1.5 text-xs bg-purple-100 text-purple-600 px-1.5 py-0.5 rounded-full">Order</span>}
                       </TableCell>
-                      <TableCell className="text-sm text-blue-600 py-3.5 hover:underline cursor-pointer">{o.sourceOrderNumber}</TableCell>
+                      <TableCell className="text-sm text-gray-700 py-3.5">{o.sourceOrderNumber}</TableCell>
                       <TableCell className="text-sm text-gray-600 py-3.5">{o.referenceNumber}</TableCell>
                       <TableCell className="py-3.5">
                         <div className="flex items-center gap-2">

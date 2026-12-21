@@ -357,6 +357,7 @@ const NidoUserEditPage = lazy(() => import("@/pages/NidoUserEditPage"));
 const TaxSettingsPage = lazy(() => import("@/pages/TaxSettingsPage"));
 const SLASettingsPage = lazy(() => import("@/pages/SLASettingsPage"));
 const TransactionSettingsPage = lazy(() => import("@/pages/TransactionSettingsPage"));
+const TransactionsOverviewPage = lazy(() => import("@/pages/TransactionsOverviewPage"));
 const SecuritySettingsPage = lazy(() => import("@/pages/SecuritySettingsPage"));
 
 function RootRedirect() {
@@ -871,7 +872,11 @@ function AppRoutes() {
               <Route path="support/child-ticket/:childTicketId" element={<ChildTicketDetailPage />} />
               <Route
                 path="transactions"
-                element={<Navigate to="/sales/quotes" replace />}
+                element={
+                  <PageErrorBoundary title="Transactions failed to load" resetKey={location.pathname}>
+                    <TransactionsOverviewPage />
+                  </PageErrorBoundary>
+                }
               />
               <Route
                 path="transactions/sales"

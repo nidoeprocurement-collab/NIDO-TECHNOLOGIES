@@ -58,6 +58,7 @@ const adminNavigationItems: NavItem[] = [
   {
     label: 'Transactions',
     icon: <DollarSign size={20} />,
+    path: '/transactions',
     children: [
       {
         label: 'Sales',
@@ -170,6 +171,7 @@ interface NavItemProps {
 }
 
 function NavItemComponent({ item, level = 0, collapsed = false, activePath }: NavItemProps) {
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [flyoutPos, setFlyoutPos] = useState({ top: 0, left: 0 });
@@ -188,7 +190,8 @@ function NavItemComponent({ item, level = 0, collapsed = false, activePath }: Na
     return (
       <div ref={triggerRef} className="relative" onMouseEnter={openFlyout} onMouseLeave={() => setFlyoutOpen(false)}>
         <button
-          className={`relative w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-all ${hasActiveChild ? 'text-primary bg-primary/10' : 'text-sidebar-foreground hover:bg-sidebar-accent'
+          onClick={() => { if (item.path) navigate(item.path); }}
+          className={`relative w-full flex items-center justify-center px-2 py-2.5 rounded-lg transition-all ${isActive || hasActiveChild ? 'text-primary bg-primary/10' : 'text-sidebar-foreground hover:bg-sidebar-accent'
             }`}
           title={item.label}
         >
@@ -217,8 +220,11 @@ function NavItemComponent({ item, level = 0, collapsed = false, activePath }: Na
     return (
       <div className="space-y-1">
         <button
-          onClick={() => setIsOpen(!isOpen)}
-          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${hasActiveChild ? 'text-primary bg-primary/10' : 'text-sidebar-foreground hover:bg-sidebar-accent'
+          onClick={() => {
+            if (item.path) navigate(item.path);
+            setIsOpen(!isOpen);
+          }}
+          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${isActive || hasActiveChild ? 'text-primary bg-primary/10' : 'text-sidebar-foreground hover:bg-sidebar-accent'
             }`}
         >
           <span className="flex items-center gap-3">{item.icon}{item.label}</span>
@@ -401,8 +407,8 @@ export default function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) 
             ) : (
               <div className="flex items-center gap-2 min-w-0">
                 <div className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center ${isClientPortalUser
-                    ? 'bg-gradient-to-br from-purple-500 to-purple-700'
-                    : 'bg-gradient-to-br from-blue-600 to-blue-700'
+                  ? 'bg-gradient-to-br from-purple-500 to-purple-700'
+                  : 'bg-gradient-to-br from-blue-600 to-blue-700'
                   }`}>
                   <Zap size={20} className="text-white" />
                 </div>
@@ -518,8 +524,8 @@ export default function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) 
                 onClick={() => setUserMenuOpen(v => !v)}
                 title={`${displayName} — ${displayRole}`}
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold transition-transform hover:scale-105 ${isClientPortalUser
-                    ? 'bg-gradient-to-br from-purple-500 to-purple-700'
-                    : 'bg-gradient-to-br from-blue-600 to-blue-700'
+                  ? 'bg-gradient-to-br from-purple-500 to-purple-700'
+                  : 'bg-gradient-to-br from-blue-600 to-blue-700'
                   }`}
               >
                 {avatarInitial}
@@ -532,8 +538,8 @@ export default function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) 
               className="w-full p-4 flex items-center gap-3 hover:bg-sidebar-accent/50 transition-colors group"
             >
               <div className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-white text-xs font-bold ${isClientPortalUser
-                  ? 'bg-gradient-to-br from-purple-500 to-purple-700'
-                  : 'bg-gradient-to-br from-blue-600 to-blue-700'
+                ? 'bg-gradient-to-br from-purple-500 to-purple-700'
+                : 'bg-gradient-to-br from-blue-600 to-blue-700'
                 }`}>
                 {avatarInitial}
               </div>
