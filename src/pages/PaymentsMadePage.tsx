@@ -6,10 +6,12 @@ import { supabase } from "@/lib/supabase";
 import {
   hasAuthenticatedSupabaseSession,
   loadFinancialTransactionsFromSupabase,
+  loadVendorBillsFromSupabase,
   recordFinancialPaymentInSupabase,
 } from "@/lib/financeApi";
 import { getPOByNumber, updatePO } from "@/lib/purchaseOrderStore";
-import { getVendors } from "@/lib/vendorDataStore";
+import { getVendors, replaceVendorsFromSupabase, type StoredVendor } from "@/lib/vendorDataStore";
+import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { toast } from "@/hooks/use-toast";
 import { validateRequiredDocumentFields } from "@/lib/documentValidation";
 import { safeReadJson } from "@/lib/utils";
@@ -73,12 +75,16 @@ interface BillEntry {
   id: string;
   billNumber: string;
   referenceNumber: string;
+  vendorId?: string;
   vendorName: string;
   billDate: string;
   dueDate: string;
+  paymentTerms?: string;
+  notes?: string;
   status: BillStatus;
   paymentMade: number;
   adjustment: number;
+  serverTotal?: number;
   items: BillItem[];
 }
 
@@ -117,7 +123,7 @@ const toNumber = (v: string | number, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
-const billTotal = (bill: Pick<BillEntry, "items" | "adjustment">) => {
+const billTotal = (bill: Pick<BillEntry, "items" | "adjustment" | "serverTotal">) => {
   const sub = bill.items.reduce((s, i) => {
     const base = i.quantity * i.rate;
     return s + base - (base * i.discount) / 100;
@@ -127,7 +133,8 @@ const billTotal = (bill: Pick<BillEntry, "items" | "adjustment">) => {
     const taxable = base - (base * i.discount) / 100;
     return s + (taxable * i.taxPercent) / 100;
   }, 0);
-  return sub + tax + (bill.adjustment ?? 0);
+  const computed = sub + tax + (bill.adjustment ?? 0);
+  return computed > 0 ? computed : (bill.serverTotal ?? 0);
 };
 
 const nextPaymentNumber = (entries: PaymentEntry[]) => {
@@ -265,7 +272,10 @@ export default function PaymentsMadePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams<{ id?: string }>();
-  const vendors = useMemo(() => getVendors().filter((v) => !v.archived), []);
+  const [vendors, setVendors] = useState<StoredVendor[]>(() => getVendors().filter((v) => !v.archived));
+  const [liveBills, setLiveBills] = useState<BillEntry[]>(() =>
+    safeReadJson<BillEntry[]>(BILLS_STORAGE_KEY, []),
+  );
   const routeState = (location.state || {}) as { vendorName?: string };
   const isCreateMode = location.pathname.endsWith("/create");
   const detailId = !isCreateMode ? params.id : undefined;
@@ -280,6 +290,7 @@ export default function PaymentsMadePage() {
 
   const [form, setForm] = useState({
     vendorName: routeState.vendorName || "",
+    selectedBillId: "",
     paymentNumber: "",
     paymentMode: "Cash",
     paidThrough: "Petty Cash",
@@ -296,8 +307,58 @@ export default function PaymentsMadePage() {
     void (async () => {
       try {
         if (!(await hasAuthenticatedSupabaseSession())) return;
-        const rows = await loadFinancialTransactionsFromSupabase("payable");
+        const [rows, remoteVendors, remoteBills] = await Promise.all([
+          loadFinancialTransactionsFromSupabase("payable"),
+          loadVendorsFromSupabase().catch(() => null),
+          loadVendorBillsFromSupabase().catch(() => null),
+        ]);
         if (!active) return;
+        if (Array.isArray(remoteVendors) && remoteVendors.length > 0) {
+          replaceVendorsFromSupabase(remoteVendors);
+          setVendors(remoteVendors.filter((v) => !v.archived));
+        }
+        if (Array.isArray(remoteBills)) {
+          const mappedBills: BillEntry[] = remoteBills.map((rb) => {
+            const rawStatus = String(rb.status || "").toUpperCase();
+            const status: BillStatus =
+              rawStatus === "PAID" ? "PAID" : rawStatus === "DRAFT" ? "DRAFT" : "OPEN";
+            const dbItems = Array.isArray(rb.vendor_bill_items) ? rb.vendor_bill_items : [];
+            return {
+              id: rb.id,
+              billNumber: String(rb.bill_number || ""),
+              referenceNumber: rb.vendor_invoice_number || rb.po_number || rb.internal_reference || "",
+              vendorId: rb.vendor_id || undefined,
+              vendorName: String(rb.vendor_name || ""),
+              billDate: rb.bill_date || "",
+              dueDate: rb.due_date || rb.bill_date || "",
+              paymentTerms: rb.payment_terms || undefined,
+              notes: rb.notes || undefined,
+              status,
+              paymentMade: Number(rb.amount_paid) || 0,
+              adjustment: Number(rb.additional_charges) || 0,
+              serverTotal: Number(rb.grand_total) || 0,
+              items: dbItems.map((it, idx) => {
+                const qty = Number(it.quantity) || 0;
+                const rate = Number(it.unit_price) || 0;
+                const base = qty * rate;
+                const discAmt = Number(it.discount) || 0;
+                const discPct = base > 0 && discAmt > 0 ? Math.round((discAmt / base) * 10000) / 100 : 0;
+                return {
+                  id: String(it.id ?? `${rb.id}-it-${idx}`),
+                  itemDetails: String(it.description ?? ""),
+                  account: "",
+                  hsnSac: String(it.hsn_sac ?? ""),
+                  quantity: qty,
+                  rate,
+                  discount: discPct,
+                  taxPercent: Number(it.gst_rate) || 0,
+                  customerName: "",
+                };
+              }),
+            };
+          });
+          setLiveBills(mappedBills);
+        }
         const mapped: PaymentEntry[] = rows.map((row) => ({
           id: row.id,
           date: row.payment_date || new Date().toISOString().slice(0, 10),
@@ -339,6 +400,7 @@ export default function PaymentsMadePage() {
       const stored = safeReadJson<PaymentEntry[]>(PAYMENTS_STORAGE_KEY, []);
       setForm({
         vendorName: routeState.vendorName || "",
+        selectedBillId: "",
         paymentNumber: nextPaymentNumber(stored),
         paymentMode: "Cash",
         paidThrough: "Petty Cash",
@@ -366,21 +428,27 @@ export default function PaymentsMadePage() {
     [payments, detailId]
   );
 
-  const bills = useMemo(
-    () => safeReadJson<BillEntry[]>(BILLS_STORAGE_KEY, []),
-    [isCreateMode, form.vendorName]
-  );
+  const bills = liveBills;
 
   const vendorBillStats = useMemo(() => {
     if (!form.vendorName) return [];
+    const selectedVendor = vendors.find(
+      (v) => v.name.trim().toLowerCase() === form.vendorName.trim().toLowerCase(),
+    );
     return bills
-      .filter((b) => b.vendorName === form.vendorName && b.status !== "PAID")
+      .filter((b) => {
+        if (b.status === "PAID") return false;
+        const matchesVendor =
+          (selectedVendor?.id && b.vendorId === selectedVendor.id) ||
+          b.vendorName.trim().toLowerCase() === form.vendorName.trim().toLowerCase();
+        return matchesVendor;
+      })
       .map((bill) => {
         const total = billTotal(bill);
         const due = Math.max(total - bill.paymentMade, 0);
         return { bill, total, due };
       });
-  }, [bills, form.vendorName]);
+  }, [bills, vendors, form.vendorName]);
 
   const totalApplied = useMemo(
     () => Object.values(allocations).reduce((s, v) => s + toNumber(v), 0),
@@ -670,11 +738,54 @@ export default function PaymentsMadePage() {
                 <select
                   className={sel}
                   value={form.vendorName}
-                  onChange={(e) => { setF("vendorName", e.target.value); setAllocations({}); }}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, vendorName: e.target.value, selectedBillId: "", amountReceived: "", referenceNumber: "" }));
+                    setAllocations({});
+                  }}
                 >
                   <option value="">Select a Vendor</option>
                   {vendors.filter((v: any) => !v.archived).map((v: any) => (
                     <option key={v.id} value={v.name}>{v.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Vendor Bill Dropdown */}
+              <div>
+                <FieldLabel>Bill #</FieldLabel>
+                <select
+                  className={sel}
+                  value={form.selectedBillId}
+                  disabled={!form.vendorName}
+                  onChange={(e) => {
+                    const billId = e.target.value;
+                    if (!billId) {
+                      setForm((f) => ({ ...f, selectedBillId: "" }));
+                      setAllocations({});
+                      return;
+                    }
+                    const stat = vendorBillStats.find((s) => s.bill.id === billId);
+                    if (!stat) return;
+                    const { bill, due } = stat;
+                    setForm((f) => ({
+                      ...f,
+                      selectedBillId: bill.id,
+                      referenceNumber: bill.referenceNumber || f.referenceNumber,
+                      amountReceived: due > 0 ? due.toFixed(2) : f.amountReceived,
+                      notes: f.notes || bill.notes || `Payment for Bill ${bill.billNumber}`,
+                    }));
+                    setAllocations({ [bill.id]: due.toFixed(2) });
+                  }}
+                >
+                  <option value="">
+                    {form.vendorName
+                      ? (vendorBillStats.length > 0 ? "Select a Bill" : "No open bills for vendor")
+                      : "Select a vendor first"}
+                  </option>
+                  {vendorBillStats.map(({ bill, due }) => (
+                    <option key={bill.id} value={bill.id}>
+                      {bill.billNumber} — Due {money(due)}
+                    </option>
                   ))}
                 </select>
               </div>
