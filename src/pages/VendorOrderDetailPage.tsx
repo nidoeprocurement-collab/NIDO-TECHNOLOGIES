@@ -1814,7 +1814,13 @@ export default function VendorOrderDetailPage() {
         authContext.permissions?.purchase_orders?.edit ||
         authContext.permissions?.platform_vendors_orders?.edit,
       ));
-  const linkedOrderId = realPO?.orderId || initialData.orderId;
+  const linkedOrderId = String(
+    realPO?.orderId ||
+      effectiveMasterOrder?.id ||
+      initialData.orderId ||
+      (realPO ? initialData.linkedMasterOrder : "") ||
+      "",
+  ).trim();
   const syncActivityToOrderNotes = (note: {
     id?: string;
     author?: string;
@@ -2025,16 +2031,31 @@ export default function VendorOrderDetailPage() {
         })
         .catch(() => undefined);
     }
-    if (notesDropdownOpen) {
+
+    const orderRef = String(
+      po?.orderId || effectiveMasterOrder?.id || (po ? initialData.linkedMasterOrder : "") || "",
+    ).trim();
+    if (!dbPoId && !orderRef) return;
+
+    const poNumberUpper = poKey.toUpperCase();
+    const voNumberUpper = formatVendorOrderNumber(poKey).toUpperCase();
+
+    const syncNotes = () => {
       const loadHistory = dbPoId
         ? loadPurchaseOrderHistoryFromSupabase(dbPoId).catch(() => [] as PONote[])
         : Promise.resolve([] as PONote[]);
-      const orderRef = String(po?.orderId || initialData.linkedMasterOrder || "").trim();
       const loadOrderNotes = orderRef
         ? loadOrderNotesFromSupabase(orderRef).catch(() => [])
         : Promise.resolve([]);
       void Promise.all([loadHistory, loadOrderNotes]).then(([history, orderNotes]) => {
-        const mappedOrderNotes: PONote[] = (orderNotes as any[]).map((note: any) => ({
+        const scopedOrderNotes = (orderNotes as any[]).filter((note: any) => {
+          const text = String(note?.text || "");
+          const tagMatch = text.match(/^\s*\[((?:PO|VO)-[A-Za-z0-9_-]+)\]/i);
+          if (!tagMatch) return true;
+          const tagUpper = tagMatch[1].toUpperCase();
+          return tagUpper === poNumberUpper || tagUpper === voNumberUpper;
+        });
+        const mappedOrderNotes: PONote[] = scopedOrderNotes.map((note: any) => ({
           id: String(note.id || ""),
           author: String(note.author || "System"),
           initials:
@@ -2051,16 +2072,53 @@ export default function VendorOrderDetailPage() {
           visibility: note.visibility === "External Note" ? "External Note" : "Internal Note",
           kind: note.kind === "status-change" ? "status-change" : "activity",
         }));
-        const mergedIncoming = [...history, ...mappedOrderNotes].filter((n) => n.id && n.text);
+        const mergedIncoming = [...mappedOrderNotes, ...history].filter((n) => n.id && n.text);
         if (mergedIncoming.length === 0) return;
         setNotes((prev) => {
           const seenIds = new Set(prev.map((n) => n.id));
           const additions = mergedIncoming.filter((n) => !seenIds.has(n.id));
-          return additions.length > 0 ? [...prev, ...additions] : prev;
+          return additions.length > 0 ? [...additions, ...prev] : prev;
         });
       });
-    }
-  }, [poKey, docsDropdownOpen, notesDropdownOpen, documents.length, initialData.linkedMasterOrder]);
+    };
+
+    syncNotes();
+
+    const onOrderNotesUpdated = (event: Event) => {
+      const detailOrderId = String((event as CustomEvent)?.detail?.orderId || "").trim();
+      if (detailOrderId && orderRef && detailOrderId !== orderRef) return;
+      syncNotes();
+    };
+    window.addEventListener("orderNotesUpdated", onOrderNotesUpdated);
+
+    const intervalId = notesDropdownOpen
+      ? window.setInterval(syncNotes, 15000)
+      : null;
+
+    const channel =
+      orderRef && typeof (supabase as { channel?: unknown })?.channel === "function"
+        ? supabase
+            .channel(`po-order-notes-sync-${poKey}-${orderRef}`)
+            .on(
+              "postgres_changes",
+              {
+                event: "INSERT",
+                schema: "public",
+                table: "order_status_history",
+              },
+              () => {
+                syncNotes();
+              },
+            )
+            .subscribe()
+        : null;
+
+    return () => {
+      window.removeEventListener("orderNotesUpdated", onOrderNotesUpdated);
+      if (intervalId !== null) window.clearInterval(intervalId);
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [poKey, docsDropdownOpen, notesDropdownOpen, documents.length, initialData.linkedMasterOrder, effectiveMasterOrder?.id, realPO?.orderId, realPO?.dbPoId]);
 
   // Keep an already-open PO detail page in sync when the master-order page
   // updates a line's tracking or cancellation reason in the shared store.
@@ -3817,9 +3875,7 @@ export default function VendorOrderDetailPage() {
                     const displayAuthor =
                       !isAssignmentEvent &&
                         isPoAssignedNamePresent &&
-                        note.author !== "Auto Assignment" &&
-                        note.author !== "System" &&
-                        note.author !== "Vendor"
+                        (!note.author || note.author === "System Owner")
                         ? currentAssignedName
                         : note.author;
                     const displayInitials =

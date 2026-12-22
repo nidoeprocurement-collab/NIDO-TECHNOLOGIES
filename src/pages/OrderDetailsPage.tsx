@@ -2094,6 +2094,44 @@ function DocumentsNotesTab({
   }, [currentOrder?.orderNotes, orderId]);
 
   useEffect(() => {
+    if (!orderId) return;
+    if (notesOpen) {
+      void syncRemoteOrderNotes();
+    }
+    const intervalId = notesOpen
+      ? window.setInterval(() => {
+          void syncRemoteOrderNotes();
+        }, 15000)
+      : null;
+    return () => {
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId, notesOpen]);
+
+  useEffect(() => {
+    if (!orderId || typeof (supabase as { channel?: unknown })?.channel !== "function") return;
+    const channel = supabase
+      .channel(`order-notes-sync-${orderId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "order_status_history",
+        },
+        () => {
+          void syncRemoteOrderNotes();
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId]);
+
+  useEffect(() => {
     if (!licenseUploadRequest || locked || isClientPortalUser) return;
     setDocFeedback(null);
     setUploadPreset({
