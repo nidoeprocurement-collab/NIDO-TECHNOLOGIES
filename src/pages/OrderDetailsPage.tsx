@@ -40,7 +40,7 @@ import { getInvoiceById, getInvoices, hydrateInvoicesFromSupabase, isInvoicesHyd
 import { loadClientInvoiceByIdFromSupabase } from "@/lib/financeApi";
 import { autoGenerateProformaInvoiceForOrderItem } from "@/lib/autoProformaInvoice";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
-import { savePO, generatePoNumber, updatePO, updatePOAndPersist, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, formatVendorOrderNumber, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
+import { savePO, generatePoNumber, updatePO, updatePOAndPersist, appendPOActivity, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, formatVendorOrderNumber, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
 import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import {
@@ -2236,6 +2236,24 @@ function DocumentsNotesTab({
     const trimmedText = noteText.trim();
     setNotes(prev => mergeWithClientOrderNote([{ id: noteId, author, date: dateStr, text: trimmedText, visibility: noteVisibility }, ...prev]));
     setNoteText("");
+    if (!isClientPortalUser) {
+      setVisibility("Internal Note");
+      const initials = author.split(/\s+/).filter(Boolean).map((p: string) => p[0]).join("").slice(0, 2).toUpperCase() || "SO";
+      getAllPOs()
+        .filter((po) => po.orderId === orderId)
+        .forEach((po) => {
+          appendPOActivity(po.poNumber, {
+            id: noteId,
+            author,
+            initials,
+            color: "#2563eb",
+            date: dateStr,
+            text: trimmedText,
+            visibility: noteVisibility,
+            kind: "activity",
+          });
+        });
+    }
     void appendOrderNoteInSupabase({
       orderIdOrNumber: orderId,
       clientId: currentOrder?.clientId,
@@ -4515,7 +4533,7 @@ export default function MyOrderPage() {
     : !isAssignmentPending && !isProcessingLockedForCurrentUser && canCancelOrderByPO && !hasCancellationCutoffItem;
   const cancelOrderUnavailableReason = isClientPortalUser
     ? !isWithinClientCancelWindow
-      ? "Order cancellation is only available within 2 hours of placing the order."
+      ? "Order cancellation is only available within 1 hour of placing the order."
       : hasCancellationCutoffItem
         ? "This order cannot be cancelled after an item has shipped or a digital license has been provisioned."
         : hasConfirmedOrderPO
@@ -4535,7 +4553,7 @@ export default function MyOrderPage() {
   const handleCancelOrder = async (reason: string) => {
     if (isOrderCancelled || !canCancelOrder) return;
     if (isClientPortalUser && !isWithinClientCancellationWindow(order)) {
-      toast.error("Order cancellation is only available within 2 hours of placing the order.");
+      toast.error("Order cancellation is only available within 1 hour of placing the order.");
       return;
     }
     try {
@@ -5205,7 +5223,7 @@ export default function MyOrderPage() {
   const handleCancelItem = (subId: string, reason: string) => {
     if (isOrderInactive || isProcessingLockedForCurrentUser) return;
     if (isClientPortalUser && !isWithinClientCancellationWindow(order)) {
-      toast.error("Cancellation is only available within 2 hours of placing the order.");
+      toast.error("Cancellation is only available within 1 hour of placing the order.");
       return;
     }
     const target = subOrders.find(s => s.id === subId);
@@ -6723,7 +6741,7 @@ export default function MyOrderPage() {
               </div>
             </div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", justifyContent: "flex-start", gap: 8, flexShrink: 0 }}>
-            {/* Cancel Order is available before PO creation and after all POs are cancelled (and for clients within 2 hours). */}
+            {/* Cancel Order is available before PO creation and after all POs are cancelled (and for clients within 1 hour). */}
             {isOrderCancelled ? (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 16px", borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 13, fontWeight: 600, whiteSpace: "nowrap" }}>
@@ -7526,7 +7544,7 @@ export default function MyOrderPage() {
                             }
                             cancelLockReason={
                               !isWithinClientCancelWindow
-                                ? "Cancellation is only available within 2 hours of placing the order."
+                                ? "Cancellation is only available within 1 hour of placing the order."
                                 : digitalCancellationLocked
                                   ? "Cancellation unavailable after a license is provisioned."
                                   : hasShipmentStarted || ["Partially Shipped", "Shipped", "Partially Delivered", "Delivered", ...RETURN_WORKFLOW_STATUSES].includes(sub.itemStatus)
@@ -7766,147 +7784,6 @@ export default function MyOrderPage() {
                                 style={{ padding: "7px 16px", border: "1px solid #fca5a5", borderRadius: 7, background: "#fff", color: "#dc2626", cursor: "pointer", fontWeight: 600, fontSize: 12, fontFamily: "inherit" }}
                               >
                                 Reject
-                              </button>
-                              <button
-                                onClick={async () => {
-                                  setApprovalError("");
-                                    if (confirmingPoNumber === po.poNumber) return;
-                                    setConfirmingPoNumber(po.poNumber);
-                                    try {
-                                      const existingApproval = (await loadApprovalBootstrap()).requests
-                                        .filter(request =>
-                                          request.module === "Purchase Order" &&
-                                          request.reference === po.poNumber,
-                                        )
-                                        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-                                      const requests = existingApproval?.status === "Approved"
-                                        ? []
-                                        : existingApproval && ["Pending", "In Progress", "Sent Back", "Escalated"].includes(existingApproval.status)
-                                          ? [existingApproval]
-                                          : await createApprovalRequest({
-                                              module: "Purchase Order",
-                                              trigger: "PO created",
-                                              reference: po.poNumber,
-                                              amount: po.grandTotal,
-                                              requestedBy: user?.id || "system",
-                                              requestedByName: user?.name || "System",
-                                              requestedByRole: user?.role || "",
-                                              context: {
-                                                amount: po.grandTotal,
-                                                poNumber: po.poNumber,
-                                                vendor: po.vendorName,
-                                                orderId: po.orderId,
-                                              },
-                                            });
-                                      if (requests.length) {
-                                        setApprovalError(`${po.poNumber} is pending approval. Review it from Configuration → Approval Workflow.`);
-                                        setPoRefreshKey(k => k + 1);
-                                        return;
-                                      }
-                                      if (isSupabaseUuid(po.vendorId)) {
-                                        await raisePOAndConsumeStockInSupabase(po.poNumber);
-                                      } else {
-                                        (po.items || []).forEach((line: any) => {
-                                          if (line.productCode && po.vendorId && line.qty > 0 && String(line.status || "").toLowerCase() !== "cancelled") {
-                                            convertReservedToAllocated(po.vendorId, line.productCode, line.qty, po.poNumber);
-                                          }
-                                        });
-                                        const updatedLineItems = (po.items || []).map((li: any) =>
-                                          String(li.status || "").toLowerCase() === "cancelled"
-                                            ? li
-                                            : { ...li, status: isDigitalDocumentProduct(li) ? "Provisioning" : "Processing" },
-                                        );
-                                        updatePO(po.poNumber, { status: "Confirmed", items: updatedLineItems });
-                                      }
-                                      try {
-                                        const localClient = getClients().find(
-                                          (c) => (order?.clientId && c.id === order.clientId) || (order?.client && c.name === order.client),
-                                        );
-                                        const poClientTier = String(localClient?.client_tier || localClient?.tier || "Standard");
-                                        const poAssignResult = await resolveAndAssignPurchaseOrderLive({ clientTier: poClientTier });
-                                        if (poAssignResult.status === "assigned" && poAssignResult.assignedEmployeeName) {
-                                          const assignedName = poAssignResult.assignedEmployeeName;
-                                          const assignedRole = poAssignResult.assignedRole || "—";
-                                          const initials = assignedName
-                                            .split(/\s+/)
-                                            .filter(Boolean)
-                                            .map((part) => part[0])
-                                            .join("")
-                                            .slice(0, 2)
-                                            .toUpperCase() || "PO";
-                                          const nextAssignment = {
-                                            assignedTo: assignedName,
-                                            initials,
-                                            role: assignedRole,
-                                            assignedOn: new Date().toISOString().split("T")[0],
-                                            notes: "Handles vendor coordination and purchase order fulfillment.",
-                                          };
-                                          await updatePOAndPersist(po.poNumber, {
-                                            metadata: {
-                                              ...(po.metadata || {}),
-                                              assignment: nextAssignment,
-                                            },
-                                          });
-                                        }
-                                      } catch {
-                                        // Leave PO auto-assignment to VendorOrderDetailPage fallback
-                                      }
-                                      const poAllDigital = (po.items || []).length > 0 && (po.items || []).every((li: any) => isDigitalDocumentProduct(li));
-                                      const actor = getActivityActor("System Owner");
-                                      const confirmationActivity = createActivityNote(
-                                        `Purchase Order ${po.poNumber} status changed from Pending to ${poAllDigital ? "Provisioning" : "Processing"}.`,
-                                        { actor, eventType: "status-change", id: `activity_po_confirmed_${po.poNumber}_${Date.now()}` },
-                                      );
-                                      appendOrderActivity(po.orderId, confirmationActivity.text, {
-                                        actor,
-                                        eventType: "status-change",
-                                        id: confirmationActivity.id,
-                                      });
-                                      const updatedOn = new Date().toLocaleDateString("en-IN");
-                                      setSubOrders(prev => prev.map(sub =>
-                                        poCoversSubOrder(po, sub.id) &&
-                                        (sub.itemStatus === "Pending" || sub.itemStatus === "Confirmed")
-                                          ? { ...sub, itemStatus: isDigitalDocumentProduct(sub) ? "Provisioning" : "Processing", updatedOn }
-                                          : sub,
-                                      ));
-                                      setOrders(prev => prev.map(ord => {
-                                        if (ord.id !== po.orderId) return ord;
-                                        const nextCartItems = (ord.cartItems || []).map((ci, idx) => {
-                                          const subId = getOrderSubOrderId(ord.id, ci, idx);
-                                          if (
-                                            poCoversSubOrder(po, subId) &&
-                                            (!ci.itemStatus || ci.itemStatus === "Pending" || ci.itemStatus === "Confirmed")
-                                          ) {
-                                            return { ...ci, itemStatus: isDigitalDocumentProduct({ productType: ci.productType, itemName: ci.name }) ? "Provisioning" : "Processing" };
-                                          }
-                                          return ci;
-                                        });
-                                        const nextStatus = deriveMasterOrderFulfillmentStatus(
-                                          nextCartItems.map(ci => ci.itemStatus || "Pending"),
-                                          ord.status as FulfillmentStatus,
-                                        );
-                                        return { ...ord, status: nextStatus, cartItems: nextCartItems };
-                                      }));
-                                      try {
-                                        await attachPOPdfToPO(po.poNumber);
-                                        setPdfRetryPoNumber(null);
-                                      } catch (pdfError: any) {
-                                        setPdfRetryPoNumber(po.poNumber);
-                                        toast.error(`PO ${po.poNumber} confirmed, but PDF attachment failed: ${pdfError?.message || "Unknown error"}. Click Retry PDF Attachment.`);
-                                      }
-                                      setPoRefreshKey(k => k + 1);
-                                      toast.success(`Purchase Order ${po.poNumber} confirmed.`);
-                                    } catch (error: any) {
-                                      setApprovalError(error?.message || "Approval service is unavailable. The PO was not confirmed.");
-                                      toast.error(error?.message || "Unable to confirm Purchase Order.");
-                                    } finally {
-                                      setConfirmingPoNumber(null);
-                                    }
-                                }}
-                                disabled={confirmingPoNumber === po.poNumber}
-                                style={{ padding: "7px 18px", border: "none", borderRadius: 7, background: confirmingPoNumber === po.poNumber ? "#93c5fd" : "#2563eb", color: "#fff", cursor: confirmingPoNumber === po.poNumber ? "not-allowed" : "pointer", fontWeight: 700, fontSize: 12, fontFamily: "inherit" }}
-                              >
-                                {confirmingPoNumber === po.poNumber ? "Confirming..." : "Confirm PO →"}
                               </button>
                             </div>
                           )}

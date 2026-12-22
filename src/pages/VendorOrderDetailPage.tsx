@@ -9,7 +9,13 @@ import {
   loadPurchaseOrderByNumberFromSupabase,
   loadPurchaseOrderDocumentsFromSupabase,
   loadPurchaseOrderHistoryFromSupabase,
+  raisePOAndConsumeStockInSupabase,
 } from "@/lib/purchaseOrdersApi";
+import {
+  CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS,
+  getOrderCreatedTimestampMs,
+  isWithinClientCancellationWindow,
+} from "@/lib/orderCancellationEligibility";
 import { generateBillPdf } from "@/lib/billPdf";
 import { downloadPaymentMadePdf } from "@/lib/paymentMadePdf";
 import { getAvailabilityLabel } from "@/lib/productCommercialTerms";
@@ -45,7 +51,11 @@ import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import { loadGoodsReceiptsFromSupabase, processGoodsReceiptInSupabase } from "@/lib/goodsReceiptsApi";
 import { getPODocumentSignedUrl } from "@/lib/purchaseOrdersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
-import { appendOrderNoteInSupabase } from "@/lib/ordersApi";
+import {
+  appendOrderNoteInSupabase,
+  loadOrderByNumberFromSupabase,
+  loadOrderNotesFromSupabase,
+} from "@/lib/ordersApi";
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 import { getClients } from "@/lib/clientStore";
 import { supabase } from "@/lib/supabase";
@@ -1560,7 +1570,11 @@ export default function VendorOrderDetailPage() {
   const linkedMasterOrder = masterOrders.find(order =>
     order.id === (realPO?.orderId || initialData.linkedMasterOrder),
   );
-  const isMasterOrderCancelled = linkedMasterOrder?.status === "Cancelled";
+  const [hydratedMasterOrder, setHydratedMasterOrder] = useState<any | null>(null);
+  const [confirmingPO, setConfirmingPO] = useState(false);
+  const [confirmNowMs, setConfirmNowMs] = useState(() => Date.now());
+  const effectiveMasterOrder = linkedMasterOrder || hydratedMasterOrder;
+  const isMasterOrderCancelled = effectiveMasterOrder?.status === "Cancelled";
 
   const [orderStatus, setOrderStatus] = useState(initialData.status);
   const [items, setItems] = useState(initialData.items);
@@ -1743,10 +1757,29 @@ export default function VendorOrderDetailPage() {
     ["Shipped", "Partially Shipped", "Partially Delivered", "Delivered"].includes(orderStatus);
   const isAssignmentPending = Boolean(
     isDraft &&
-    linkedMasterOrder &&
-    linkedMasterOrder.status !== "Cancelled" &&
-    !isOrderAssignmentCompleted(linkedMasterOrder),
+    effectiveMasterOrder &&
+    effectiveMasterOrder.status !== "Cancelled" &&
+    !isOrderAssignmentCompleted(effectiveMasterOrder),
   );
+  const orderForCancelWindow =
+    effectiveMasterOrder || (realPO?.createdOn ? { createdAt: realPO.createdOn } : null);
+  const orderCreatedTimestampMs = getOrderCreatedTimestampMs(orderForCancelWindow);
+  const isWithinOneHourCancelWindow = isWithinClientCancellationWindow(
+    orderForCancelWindow,
+    confirmNowMs,
+  );
+  const remainingUnlockMinutes =
+    orderCreatedTimestampMs !== null
+      ? Math.max(
+        1,
+        Math.ceil(
+          (orderCreatedTimestampMs + CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS - confirmNowMs) /
+          60000,
+        ),
+      )
+      : 60;
+  const isConfirmPODisabled =
+    isAssignmentPending || isWithinOneHourCancelWindow || confirmingPO;
   const currentAssignedName = String(assignment.assignedTo || "").trim();
   const isPoAssignedNamePresent = Boolean(
     currentAssignedName &&
@@ -1805,10 +1838,10 @@ export default function VendorOrderDetailPage() {
       String(activity.id || "").startsWith("activity_po_auto_assign_");
     const resolvedAuthor =
       !isAssignmentEvent &&
-      activity.author &&
-      activity.author !== "Auto Assignment" &&
-      activity.author !== "System" &&
-      isPoAssignedNamePresent
+        activity.author &&
+        activity.author !== "Auto Assignment" &&
+        activity.author !== "System" &&
+        isPoAssignedNamePresent
         ? currentAssignedName
         : activity.author;
     const resolvedInitials =
@@ -1957,24 +1990,77 @@ export default function VendorOrderDetailPage() {
   }, [poKey, poReloadNonce]);
 
   useEffect(() => {
+    const orderRef = String(realPO?.orderId || initialData.linkedMasterOrder || "").trim();
+    if (!orderRef || linkedMasterOrder) {
+      setHydratedMasterOrder(null);
+      return;
+    }
+    let active = true;
+    void loadOrderByNumberFromSupabase(orderRef)
+      .then((loaded) => {
+        if (active && loaded) setHydratedMasterOrder(loaded);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [realPO?.orderId, initialData.linkedMasterOrder, linkedMasterOrder]);
+
+  useEffect(() => {
+    if (!isDraft || isCancelled) return;
+    setConfirmNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setConfirmNowMs(Date.now());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [isDraft, isCancelled]);
+
+  useEffect(() => {
     const po = getPOByNumber(poKey) as (StoredPO & { dbPoId?: string }) | undefined;
     const dbPoId = po?.dbPoId;
-    if (!dbPoId) return;
-    if (docsDropdownOpen && documents.length === 0) {
+    if (dbPoId && docsDropdownOpen && documents.length === 0) {
       void loadPurchaseOrderDocumentsFromSupabase(dbPoId)
         .then((docs) => {
           if (docs.length > 0) setDocuments(docs);
         })
         .catch(() => undefined);
     }
-    if (notesDropdownOpen && notes.length === 0) {
-      void loadPurchaseOrderHistoryFromSupabase(dbPoId)
-        .then((history) => {
-          if (history.length > 0) setNotes(history);
-        })
-        .catch(() => undefined);
+    if (notesDropdownOpen) {
+      const loadHistory = dbPoId
+        ? loadPurchaseOrderHistoryFromSupabase(dbPoId).catch(() => [] as PONote[])
+        : Promise.resolve([] as PONote[]);
+      const orderRef = String(po?.orderId || initialData.linkedMasterOrder || "").trim();
+      const loadOrderNotes = orderRef
+        ? loadOrderNotesFromSupabase(orderRef).catch(() => [])
+        : Promise.resolve([]);
+      void Promise.all([loadHistory, loadOrderNotes]).then(([history, orderNotes]) => {
+        const mappedOrderNotes: PONote[] = (orderNotes as any[]).map((note: any) => ({
+          id: String(note.id || ""),
+          author: String(note.author || "System"),
+          initials:
+            String(note.author || "SY")
+              .split(/\s+/)
+              .filter(Boolean)
+              .map((part: string) => part[0])
+              .join("")
+              .slice(0, 2)
+              .toUpperCase() || "SY",
+          color: note.visibility === "Internal Note" ? "#4f46e5" : "#2563eb",
+          date: String(note.date || ""),
+          text: String(note.text || ""),
+          visibility: note.visibility === "External Note" ? "External Note" : "Internal Note",
+          kind: note.kind === "status-change" ? "status-change" : "activity",
+        }));
+        const mergedIncoming = [...history, ...mappedOrderNotes].filter((n) => n.id && n.text);
+        if (mergedIncoming.length === 0) return;
+        setNotes((prev) => {
+          const seenIds = new Set(prev.map((n) => n.id));
+          const additions = mergedIncoming.filter((n) => !seenIds.has(n.id));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      });
     }
-  }, [poKey, docsDropdownOpen, notesDropdownOpen, documents.length, notes.length]);
+  }, [poKey, docsDropdownOpen, notesDropdownOpen, documents.length, initialData.linkedMasterOrder]);
 
   // Keep an already-open PO detail page in sync when the master-order page
   // updates a line's tracking or cancellation reason in the shared store.
@@ -2577,14 +2663,14 @@ export default function VendorOrderDetailPage() {
     setNotes(nextNotes);
   };
   const handleAddNote = () => {
-    if (isDraft || isDelivered || isCancelled || isAssignmentPending || !noteText.trim()) return;
+    if (isDelivered || isCancelled || !canEditVendorOrders || !noteText.trim()) return;
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const actor = getActivityActor("System Owner");
     const newNote: PONote = {
       id: "n" + Date.now(),
       author: actor,
-      initials: actor.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "SO",
+      initials: actor.split(/\s+/).filter(Boolean).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "SO",
       color: "#2563eb",
       date: dateStr,
       text: noteText.trim(),
@@ -2592,108 +2678,128 @@ export default function VendorOrderDetailPage() {
     };
     recordPOActivity(newNote);
     setNoteText("");
+    setNoteVisibility("Internal Note");
   };
 
   const card: any = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10, padding: "18px 20px" };
 
   // ── Confirm Draft PO ──────────────────────────────────────────────────────────
-  const handleConfirmPO = () => {
-    if (isAssignmentPending) return;
+  const handleConfirmPO = async () => {
+    if (isAssignmentPending || isWithinOneHourCancelWindow || confirmingPO) return;
     const po = getPOByNumber(poKey);
     if (!po || po.status !== "Draft") return;
 
-    // 1. Convert reserved stock → allocated for every line item
-    for (const li of po.items) {
-      if (
-        li.productCode &&
-        po.vendorId &&
-        li.qty > 0 &&
-        String(li.status || "").toLowerCase() !== "cancelled"
-      ) {
-        convertReservedToAllocated(po.vendorId, li.productCode, li.qty, po.poNumber);
-      }
-    }
-
-    // 2. Create audit log note inside the PO
-    const now = new Date();
-    const dateStr =
-      now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) +
-      " " +
-      now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-    const auditNote: PONote = {
-      id: "audit_confirm_" + Date.now(),
-      author: getActivityActor("System"),
-      initials: getActivityActor("System").split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "SY",
-      color: "#d97706",
-      date: dateStr,
-      text: `Purchase Order ${po.poNumber} confirmed. Status changed from Draft to Confirmed. Reserved stock converted to allocated. Vendor notification and email dispatched to ${po.vendorName} (${po.vendorEmail || "—"}).`,
-      visibility: "Internal Note",
-      kind: "status-change",
-    };
-    const updatedNotes = [auditNote, ...(po.notes || [])];
-
-    // 3. Update PO status to Confirmed, mark active items Processing + persist audit note
-    const updatedLineItems = (po.items || []).map(li =>
-      String(li.status || "").toLowerCase() === "cancelled"
-        ? li
-        : { ...li, status: "Processing" }
-    );
-    updatePO(poKey, { status: "Confirmed", items: updatedLineItems, notes: updatedNotes });
-    syncActivityToOrderNotes(auditNote);
-    setItems(prev => prev.map(it =>
-      String(it.status || "").toLowerCase() === "cancelled"
-        ? it
-        : { ...it, status: "Processing" }
-    ));
-    setOrderStatus("Processing");
-    setNotes(updatedNotes);
-    void attachPOPdfToPO(po.poNumber)
-      .then((nextDocuments) => {
-        if (nextDocuments.length > 0) setDocuments(nextDocuments);
-        const latestConfirmedPO = getPOByNumber(po.poNumber) || { ...po, status: "Confirmed" as const, items: updatedLineItems };
-        return downloadPOPdf(latestConfirmedPO);
-      })
-      .catch((err) => console.warn("Confirmed PO PDF generation failed:", err));
-    const nextMasterStatus = promoteOrderSubItemsToProcessingForPO({ ...po, items: updatedLineItems });
-    if (po.orderId && nextMasterStatus) {
-      setOrders(prev => prev.map(order =>
-        order.id === po.orderId && order.status !== nextMasterStatus
-          ? { ...order, status: nextMasterStatus as any }
-          : order
-      ));
-    }
-    // 4. Send vendor email notification via server-side Resend Edge Function
-    if (po.vendorEmail) {
-      void dispatchPlatformEmail({
-        category: "purchase_order_notification",
-        to: [po.vendorEmail],
-        subject: `Purchase Order Confirmed: ${po.poNumber}`,
-        htmlBody: `<p>Hello ${po.vendorName},</p><p>Purchase Order <strong>${po.poNumber}</strong> (Order ${po.orderId}) has been confirmed.</p><p>Total: ₹${Number(po.grandTotal || 0).toLocaleString("en-IN")} | Payment Terms: ${po.paymentTerms || "—"}</p>`,
-        textBody: `Purchase Order ${po.poNumber} (Order ${po.orderId}) has been confirmed. Total: INR ${po.grandTotal}.`,
-        dedupeKey: `po_confirm_${po.poNumber}`,
-        referenceType: "purchase_order",
-        referenceId: po.poNumber,
-      }).then((res) => {
-        if (!res.sent && !res.deduplicated) {
-          console.warn(`[PO Confirm] Email to ${po.vendorEmail} was not delivered: ${res.error || "provider error"}`);
-        }
-      });
-    }
-
-    // 5. Dispatch vendor notification event (for in-app notification listeners)
+    setConfirmingPO(true);
     try {
-      window.dispatchEvent(
-        new CustomEvent("vendorNotified", {
-          detail: {
-            poNumber: po.poNumber,
-            vendorId: po.vendorId,
-            vendorName: po.vendorName,
-            orderId: po.orderId,
-          },
-        })
+      // 1. Convert reserved stock → allocated in Supabase (or local fallback)
+      if (isSupabaseUuid(po.vendorId)) {
+        try {
+          await raisePOAndConsumeStockInSupabase(po.poNumber);
+        } catch (err) {
+          toast.error(
+            err instanceof Error
+              ? err.message
+              : `Could not confirm ${po.poNumber}. Please retry.`,
+          );
+          return;
+        }
+      } else {
+        for (const li of po.items) {
+          if (
+            li.productCode &&
+            po.vendorId &&
+            li.qty > 0 &&
+            String(li.status || "").toLowerCase() !== "cancelled"
+          ) {
+            convertReservedToAllocated(po.vendorId, li.productCode, li.qty, po.poNumber);
+          }
+        }
+      }
+
+      // 2. Create audit log note inside the PO
+      const now = new Date();
+      const dateStr =
+        now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) +
+        " " +
+        now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+      const auditNote: PONote = {
+        id: "audit_confirm_" + Date.now(),
+        author: getActivityActor("System"),
+        initials: getActivityActor("System").split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "SY",
+        color: "#d97706",
+        date: dateStr,
+        text: `Purchase Order ${po.poNumber} confirmed. Status changed from Draft to Confirmed. Reserved stock converted to allocated. Vendor notification and email dispatched to ${po.vendorName} (${po.vendorEmail || "—"}).`,
+        visibility: "Internal Note",
+        kind: "status-change",
+      };
+      const updatedNotes = [auditNote, ...(po.notes || [])];
+
+      // 3. Update PO status to Confirmed, mark active items Processing + persist audit note
+      const updatedLineItems = (po.items || []).map(li =>
+        String(li.status || "").toLowerCase() === "cancelled"
+          ? li
+          : { ...li, status: "Processing" }
       );
-    } catch {
-      /* SSR safe */
+      updatePO(poKey, { status: "Confirmed", items: updatedLineItems, notes: updatedNotes });
+      syncActivityToOrderNotes(auditNote);
+      setItems(prev => prev.map(it =>
+        String(it.status || "").toLowerCase() === "cancelled"
+          ? it
+          : { ...it, status: "Processing" }
+      ));
+      setOrderStatus("Processing");
+      setNotes(updatedNotes);
+      void attachPOPdfToPO(po.poNumber)
+        .then((nextDocuments) => {
+          if (nextDocuments.length > 0) setDocuments(nextDocuments);
+          const latestConfirmedPO = getPOByNumber(po.poNumber) || { ...po, status: "Confirmed" as const, items: updatedLineItems };
+          return downloadPOPdf(latestConfirmedPO);
+        })
+        .catch((err) => console.warn("Confirmed PO PDF generation failed:", err));
+      const nextMasterStatus = promoteOrderSubItemsToProcessingForPO({ ...po, items: updatedLineItems });
+      if (po.orderId && nextMasterStatus) {
+        setOrders(prev => prev.map(order =>
+          order.id === po.orderId && order.status !== nextMasterStatus
+            ? { ...order, status: nextMasterStatus as any }
+            : order
+        ));
+      }
+      // 4. Send vendor email notification via server-side Resend Edge Function
+      if (po.vendorEmail) {
+        void dispatchPlatformEmail({
+          category: "purchase_order_notification",
+          to: [po.vendorEmail],
+          subject: `Purchase Order Confirmed: ${po.poNumber}`,
+          htmlBody: `<p>Hello ${po.vendorName},</p><p>Purchase Order <strong>${po.poNumber}</strong> (Order ${po.orderId}) has been confirmed.</p><p>Total: ₹${Number(po.grandTotal || 0).toLocaleString("en-IN")} | Payment Terms: ${po.paymentTerms || "—"}</p>`,
+          textBody: `Purchase Order ${po.poNumber} (Order ${po.orderId}) has been confirmed. Total: INR ${po.grandTotal}.`,
+          dedupeKey: `po_confirm_${po.poNumber}`,
+          referenceType: "purchase_order",
+          referenceId: po.poNumber,
+        }).then((res) => {
+          if (!res.sent && !res.deduplicated) {
+            console.warn(`[PO Confirm] Email to ${po.vendorEmail} was not delivered: ${res.error || "provider error"}`);
+          }
+        });
+      }
+
+      // 5. Dispatch vendor notification event (for in-app notification listeners)
+      try {
+        window.dispatchEvent(
+          new CustomEvent("vendorNotified", {
+            detail: {
+              poNumber: po.poNumber,
+              vendorId: po.vendorId,
+              vendorName: po.vendorName,
+              orderId: po.orderId,
+            },
+          })
+        );
+      } catch {
+        /* SSR safe */
+      }
+      toast.success(`Purchase Order ${po.poNumber} confirmed.`);
+    } finally {
+      setConfirmingPO(false);
     }
   };
 
@@ -2886,6 +2992,38 @@ export default function VendorOrderDetailPage() {
           </div>
           {!isCancelled && !isAssignmentPending && canEditVendorOrders && (
             <div style={{ display: "flex", gap: 10, flexShrink: 0 }}>
+              {isDraft && (
+                <button
+                  type="button"
+                  disabled={isConfirmPODisabled}
+                  onClick={() => {
+                    void handleConfirmPO();
+                  }}
+                  title={
+                    isWithinOneHourCancelWindow
+                      ? `PO confirmation is locked for 1 hour after order placement (${remainingUnlockMinutes}m remaining)`
+                      : "Confirm this Purchase Order and notify the vendor"
+                  }
+                  style={{
+                    padding: "9px 16px",
+                    border: "none",
+                    borderRadius: 8,
+                    background: isConfirmPODisabled ? "#9ca3af" : "#16a34a",
+                    color: "#fff",
+                    cursor: isConfirmPODisabled ? "not-allowed" : "pointer",
+                    fontWeight: 600,
+                    fontSize: 13.5,
+                    fontFamily: "inherit",
+                    opacity: isConfirmPODisabled ? 0.75 : 1,
+                  }}
+                >
+                  {confirmingPO
+                    ? "Confirming..."
+                    : isWithinOneHourCancelWindow
+                      ? `Confirm PO (${remainingUnlockMinutes}m)`
+                      : "Confirm PO"}
+                </button>
+              )}
               {!isDraft && !isDigitalOrder && (
                 <button
                   type="button"
@@ -2928,11 +3066,51 @@ export default function VendorOrderDetailPage() {
         </div>
 
         {isDraft && !isCancelled && (
-          <div style={{ background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 10, padding: "12px 16px", display: "flex", alignItems: "center", gap: 10, color: "#92400e", marginBottom: 16 }}>
-            <span style={{ fontSize: 16 }}>🔒</span>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>
-              Draft Purchase Order — All actions on this PO are locked until the PO is confirmed from NIDO Order Details.
+          <div
+            style={{
+              background: isWithinOneHourCancelWindow ? "#fffbeb" : "#f0fdf4",
+              border: `1px solid ${isWithinOneHourCancelWindow ? "#fcd34d" : "#bbf7d0"}`,
+              borderRadius: 10,
+              padding: "12px 16px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              color: isWithinOneHourCancelWindow ? "#92400e" : "#166534",
+              marginBottom: 16,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 16 }}>{isWithinOneHourCancelWindow ? "⏳" : "✅"}</span>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>
+                {isWithinOneHourCancelWindow
+                  ? `Draft Purchase Order — PO confirmation is disabled for 1 hour from order placement (${remainingUnlockMinutes}m remaining while client cancellation window is open).`
+                  : "Draft Purchase Order — The 1-hour client cancellation window has ended. You can now confirm this Purchase Order."}
+              </div>
             </div>
+            {!isAssignmentPending && canEditVendorOrders && (
+              <button
+                type="button"
+                disabled={isConfirmPODisabled}
+                onClick={() => {
+                  void handleConfirmPO();
+                }}
+                style={{
+                  padding: "7px 14px",
+                  border: "none",
+                  borderRadius: 8,
+                  background: isConfirmPODisabled ? "#d1d5db" : "#16a34a",
+                  color: isConfirmPODisabled ? "#4b5563" : "#fff",
+                  cursor: isConfirmPODisabled ? "not-allowed" : "pointer",
+                  fontWeight: 600,
+                  fontSize: 12.5,
+                  fontFamily: "inherit",
+                }}
+              >
+                {confirmingPO ? "Confirming..." : "Confirm PO"}
+              </button>
+            )}
           </div>
         )}
 
@@ -3588,7 +3766,7 @@ export default function VendorOrderDetailPage() {
                     <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
                       🔒 Notes are read-only because your role has view-only access. Existing conversation history is preserved for viewing.
                     </div>
-                  ) : !isDelivered && !isDraft ? (
+                  ) : !isDelivered ? (
                     <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 18 }}>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
                         <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
@@ -3638,10 +3816,10 @@ export default function VendorOrderDetailPage() {
                       /reassigned\b|assigned to\b/i.test(String(note.text || ""));
                     const displayAuthor =
                       !isAssignmentEvent &&
-                      isPoAssignedNamePresent &&
-                      note.author !== "Auto Assignment" &&
-                      note.author !== "System" &&
-                      note.author !== "Vendor"
+                        isPoAssignedNamePresent &&
+                        note.author !== "Auto Assignment" &&
+                        note.author !== "System" &&
+                        note.author !== "Vendor"
                         ? currentAssignedName
                         : note.author;
                     const displayInitials =
@@ -3649,22 +3827,22 @@ export default function VendorOrderDetailPage() {
                         ? displayAuthor.split(/\s+/).filter(Boolean).map(p => p[0]).join("").slice(0, 2).toUpperCase() || "PO"
                         : note.initials || note.author?.charAt(0) || "U";
                     return (
-                    <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
-                      <Avatar initials={displayInitials} color={note.color || "#2563eb"} size={32} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-                          <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{displayAuthor}</span>
-                          <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
-                          <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
-                            {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6, whiteSpace: "pre-line" }}>
-                          {note.kind && <span style={{ display: "inline-block", marginRight: 8, padding: "2px 7px", borderRadius: 8, background: note.kind === "status-change" ? "#fef3c7" : "#e5e7eb", color: note.kind === "status-change" ? "#92400e" : "#4b5563", fontSize: 10.5, fontWeight: 700, verticalAlign: "middle" }}>{note.kind === "status-change" ? "STATUS CHANGE" : "ACTIVITY"}</span>}
-                          {note.text}
+                      <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
+                        <Avatar initials={displayInitials} color={note.color || "#2563eb"} size={32} />
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                            <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{displayAuthor}</span>
+                            <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
+                            <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
+                              {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6, whiteSpace: "pre-line" }}>
+                            {note.kind && <span style={{ display: "inline-block", marginRight: 8, padding: "2px 7px", borderRadius: 8, background: note.kind === "status-change" ? "#fef3c7" : "#e5e7eb", color: note.kind === "status-change" ? "#92400e" : "#4b5563", fontSize: 10.5, fontWeight: 700, verticalAlign: "middle" }}>{note.kind === "status-change" ? "STATUS CHANGE" : "ACTIVITY"}</span>}
+                            {note.text}
+                          </div>
                         </div>
                       </div>
-                    </div>
                     );
                   })}
                 </div>
@@ -3952,9 +4130,9 @@ export default function VendorOrderDetailPage() {
               const actor = user?.name || user?.email || getActivityActor("System Owner");
               const wasPreviouslyAssigned = Boolean(
                 prevAssigned &&
-                  prevAssigned !== "Unassigned" &&
-                  prevAssigned !== "Assignment pending" &&
-                  prevAssigned !== "—",
+                prevAssigned !== "Unassigned" &&
+                prevAssigned !== "Assignment pending" &&
+                prevAssigned !== "—",
               );
               const msg = wasPreviouslyAssigned
                 ? `Purchase Order ${poKey} reassigned from ${prevAssigned} to ${d.assignedTo || "Unassigned"}${d.role && d.role !== "—" ? ` (${d.role})` : ""} by ${actor}.`
