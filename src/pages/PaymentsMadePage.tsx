@@ -956,7 +956,7 @@ export default function PaymentsMadePage() {
                       <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Bill Amount</TableHead>
                       <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Amount Due</TableHead>
                       <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Payment Date</TableHead>
-                      <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Payment</TableHead>
+                      <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Payment Made</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -967,12 +967,15 @@ export default function PaymentsMadePage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      vendorBillStats.map(({ bill, total, due }) => (
+                      vendorBillStats.map(({ bill, total, due }) => {
+                        const currentAllocation = toNumber(allocations[bill.id]);
+                        const remainingDue = Math.max(due - currentAllocation, 0);
+                        return (
                         <TableRow key={bill.id} className="border-gray-100">
                           <TableCell className="text-sm text-gray-600 py-3">{bill.billDate}</TableCell>
                           <TableCell className="text-sm font-medium text-blue-600 py-3">{bill.billNumber}</TableCell>
                           <TableCell className="text-sm text-gray-600 py-3 text-right">{total.toFixed(2)}</TableCell>
-                          <TableCell className="text-sm font-semibold text-gray-800 py-3 text-right">{due.toFixed(2)}</TableCell>
+                          <TableCell className="text-sm font-semibold text-gray-800 py-3 text-right">{remainingDue.toFixed(2)}</TableCell>
                           <TableCell className="text-sm text-gray-600 py-3">{form.paymentDate}</TableCell>
                           <TableCell className="py-3">
                             <div className="flex items-center justify-end gap-2">
@@ -993,7 +996,8 @@ export default function PaymentsMadePage() {
                             </div>
                           </TableCell>
                         </TableRow>
-                      ))
+                        );
+                      })
                     )}
                   </TableBody>
                 </Table>
