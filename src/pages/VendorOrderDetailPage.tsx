@@ -59,6 +59,7 @@ import {
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 import { getClients } from "@/lib/clientStore";
 import { supabase } from "@/lib/supabase";
+import { getNoteTeamStyle, sortNotesSequentially } from "@/lib/notePresentation";
 import {
   getLivePOAssignmentConfig,
   hydrateLivePOAssignmentConfigFromSupabase,
@@ -1857,7 +1858,7 @@ export default function VendorOrderDetailPage() {
     const normalizedActivity = resolvedAuthor !== activity.author
       ? { ...activity, author: resolvedAuthor, initials: resolvedInitials }
       : activity;
-    setNotes(prev => (prev.some(n => n.id === normalizedActivity.id) ? prev : [normalizedActivity, ...prev]));
+    setNotes(prev => sortNotesSequentially([...prev, normalizedActivity]));
     appendPOActivity(poKey, normalizedActivity);
     syncActivityToOrderNotes(normalizedActivity);
   };
@@ -2074,11 +2075,7 @@ export default function VendorOrderDetailPage() {
         }));
         const mergedIncoming = [...mappedOrderNotes, ...history].filter((n) => n.id && n.text);
         if (mergedIncoming.length === 0) return;
-        setNotes((prev) => {
-          const seenIds = new Set(prev.map((n) => n.id));
-          const additions = mergedIncoming.filter((n) => !seenIds.has(n.id));
-          return additions.length > 0 ? [...additions, ...prev] : prev;
-        });
+        setNotes((prev) => sortNotesSequentially([...prev, ...mergedIncoming]));
       });
     };
 
@@ -2729,7 +2726,7 @@ export default function VendorOrderDetailPage() {
       id: "n" + Date.now(),
       author: actor,
       initials: actor.split(/\s+/).filter(Boolean).map(part => part[0]).join("").slice(0, 2).toUpperCase() || "SO",
-      color: "#2563eb",
+      color: "#0f766e",
       date: dateStr,
       text: noteText.trim(),
       visibility: noteVisibility,
@@ -3577,7 +3574,7 @@ export default function VendorOrderDetailPage() {
                           padding: "2px 8px",
                           fontSize: 11,
                           fontWeight: 600,
-                          color: "#2563eb",
+                          color: "#0f766e",
                           background: "#eff6ff",
                           border: "1px solid #bfdbfe",
                           borderRadius: 5,
@@ -3867,7 +3864,7 @@ export default function VendorOrderDetailPage() {
                     </div>
                   ) : null}
                   {/* Note list */}
-                  {notes.map((note, i) => {
+                  {sortNotesSequentially(notes).map((note, i, arr) => {
                     const isAssignmentEvent =
                       String(note.id || "").startsWith("activity_assignment_") ||
                       String(note.id || "").startsWith("activity_po_auto_assign_") ||
@@ -3882,12 +3879,16 @@ export default function VendorOrderDetailPage() {
                       displayAuthor !== note.author
                         ? displayAuthor.split(/\s+/).filter(Boolean).map(p => p[0]).join("").slice(0, 2).toUpperCase() || "PO"
                         : note.initials || note.author?.charAt(0) || "U";
+                    const teamStyle = getNoteTeamStyle(note);
                     return (
-                      <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < notes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
-                        <Avatar initials={displayInitials} color={note.color || "#2563eb"} size={32} />
+                      <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "8px 12px 14px", borderBottom: i < arr.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : `3px solid ${teamStyle.color}`, background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: 7 }}>
+                        <Avatar initials={displayInitials} color={teamStyle.color} size={32} />
                         <div style={{ flex: 1 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
                             <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{displayAuthor}</span>
+                            <span style={{ fontSize: 11, background: teamStyle.badgeBg, color: teamStyle.badgeText, border: `1px solid ${teamStyle.badgeBorder}`, padding: "1px 8px", borderRadius: 10, fontWeight: 600 }}>
+                              {teamStyle.label}
+                            </span>
                             <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
                             <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
                               {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
@@ -4114,7 +4115,7 @@ export default function VendorOrderDetailPage() {
                                 borderRadius: 6,
                                 border: "1px solid #bfdbfe",
                                 background: "#eff6ff",
-                                color: "#2563eb",
+                                color: "#0f766e",
                                 fontSize: 11.5,
                                 fontWeight: 600,
                                 cursor: "pointer",

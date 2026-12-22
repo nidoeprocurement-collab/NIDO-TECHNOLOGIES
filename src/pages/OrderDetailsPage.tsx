@@ -63,6 +63,7 @@ import {
   getOrderSubOrderId,
 } from "@/lib/orderPricing";
 import { formatCurrency } from "@/lib/formatters";
+import { getNoteTeamStyle, sortNotesSequentially } from "@/lib/notePresentation";
 import { getEffectiveTaxPctForCategory } from "@/lib/taxEngine";
 import { getCartTaxRate } from "@/lib/vendorCartPricing";
 import { releaseStock, consumeStockForPO } from "@/lib/stockEngine";
@@ -2073,7 +2074,7 @@ function DocumentsNotesTab({
         });
       }
     }
-    return deduped;
+    return sortNotesSequentially(deduped);
   };
 
   const syncRemoteOrderNotes = async () => {
@@ -2658,12 +2659,19 @@ function DocumentsNotesTab({
             </div>
           </div>
         )}
-        {visibleNotes.map((note, i) => (
-          <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "0 0 14px", borderBottom: i < visibleNotes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : note.kind ? "3px solid #9ca3af" : "none", background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: note.kind ? 7 : 0 }}>
-            <Avatar initial={(note.author?.[0] || "S").toUpperCase()} color="#2563eb" size={32} />
+        {visibleNotes.map((note, i) => {
+          const teamStyle = getNoteTeamStyle(note);
+          return (
+          <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "8px 12px 14px", borderBottom: i < visibleNotes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : `3px solid ${teamStyle.color}`, background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: 7 }}>
+            <Avatar initial={(note.author?.[0] || "S").toUpperCase()} color={teamStyle.color} size={32} />
             <div style={{ flex: 1 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
                 <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{note.author}</span>
+                {!isClientPortalUser && (
+                  <span style={{ fontSize: 11, background: teamStyle.badgeBg, color: teamStyle.badgeText, border: `1px solid ${teamStyle.badgeBorder}`, padding: "1px 8px", borderRadius: 10, fontWeight: 600 }}>
+                    {teamStyle.label}
+                  </span>
+                )}
                 <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
                 {!isClientPortalUser && (
                   <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
@@ -2677,7 +2685,8 @@ function DocumentsNotesTab({
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
           </div>
         )}
       </div>
@@ -3908,6 +3917,9 @@ function isReturnAllowed(sub: any): boolean {
 // three shapes so every item in the group shows the same PO.
 function poLineMatchesSubOrder(line: any, subOrderId: string, subOrder?: any): boolean {
   if (line?.subOrderId === subOrderId) return true;
+  // Never cross-match a line that explicitly belongs to a different sub-order
+  // (e.g. same product ordered from two different vendors).
+  if (line?.subOrderId && line.subOrderId !== subOrderId) return false;
   // Legacy POs may have a missing/wrong subOrderId while retaining the
   // product identity. Use product code/SKU only when an item object is
   // available, so current orders still prefer their stable subOrderId.
@@ -3933,10 +3945,20 @@ function findPOLineForSubOrder(po: any, subOrderId: string, subOrder?: any): any
 
 function poCoversSubOrder(po: any, subOrderId: string, subOrder?: any): boolean {
   if (String(po?.status || "").toLowerCase() === "cancelled") return false;
+  if (po?.subOrderId === subOrderId) return true;
+  if (Array.isArray(po?.subOrderIds) && po.subOrderIds.includes(subOrderId)) {
+    const matchingLine = findPOLineForSubOrder(po, subOrderId, subOrder);
+    return String(matchingLine?.status || "").toLowerCase() !== "cancelled";
+  }
+  if (
+    subOrder?.selectedVendorId &&
+    po?.vendorId &&
+    String(subOrder.selectedVendorId) !== String(po.vendorId)
+  ) {
+    return false;
+  }
   const matchingLine = findPOLineForSubOrder(po, subOrderId, subOrder);
   if (String(matchingLine?.status || "").toLowerCase() === "cancelled") return false;
-  if (po?.subOrderId === subOrderId) return true;
-  if (Array.isArray(po?.subOrderIds) && po.subOrderIds.includes(subOrderId)) return true;
   return Array.isArray(po?.items) && po.items.some((item: any) => poLineMatchesSubOrder(item, subOrderId, subOrder));
 }
 
