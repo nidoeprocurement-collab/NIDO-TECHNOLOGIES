@@ -1092,6 +1092,8 @@ export default function PurchaseOrdersPage() {
       }, 0);
       const grandTotal = Math.round((taxableAmount + totalTax + (Number(targetPo.adjustment) || 0)) * 100) / 100;
 
+      const cgstTotal = Math.round((totalTax / 2) * 100) / 100;
+      const sgstTotal = Math.round((totalTax / 2) * 100) / 100;
       const resolvedVendorId = resolveVendorIdForManualOrder(targetPo);
       const saved = await saveVendorBillInSupabase(
         {
@@ -1109,23 +1111,39 @@ export default function PurchaseOrdersPage() {
           subtotal: Math.round(subtotal * 100) / 100,
           total_discount: Math.round(totalDiscount * 100) / 100,
           taxable_amount: Math.round(taxableAmount * 100) / 100,
+          cgst_amount: cgstTotal,
+          sgst_amount: sgstTotal,
           total_tax: Math.round(totalTax * 100) / 100,
           additional_charges: Number(targetPo.adjustment) || 0,
           grand_total: grandTotal,
+          metadata: {
+            vendor_address: targetPo.vendorAddress || "",
+            vendor_billing_address: targetPo.vendorAddress || "",
+            vendor_gstin: targetPo.vendorGstin || "",
+            delivery_address: targetPo.deliveryAddress || "",
+            delivery_gstin: targetPo.deliveryGstin || "",
+            delivery_legal_name: targetPo.deliveryLegalName || "",
+            adjustment: Number(targetPo.adjustment) || 0,
+          },
         },
         targetPo.items.map((item) => {
           const lineSub = (Number(item.quantity) || 0) * (Number(item.rate) || 0);
-          const lineDisc = (lineSub * (Number(targetPo.discountPercent) || 0)) / 100;
-          const lineTax = ((lineSub - lineDisc) * (Number(item.taxPercent) || 0)) / 100;
+          const lineDisc = Math.round(((lineSub * (Number(targetPo.discountPercent) || 0)) / 100) * 100) / 100;
+          const lineTaxable = Math.max(0, lineSub - lineDisc);
+          const lineTax = Math.round(((lineTaxable * (Number(item.taxPercent) || 0)) / 100) * 100) / 100;
           return {
             description: `${item.itemName}${item.description ? ` — ${item.description}` : ""}`,
             hsn_sac: item.hsnSac || null,
             quantity: Number(item.quantity) || 0,
             unit_price: Number(item.rate) || 0,
-            discount: Math.round(lineDisc * 100) / 100,
+            discount: lineDisc,
             gst_rate: Number(item.taxPercent) || 0,
-            tax_amount: Math.round(lineTax * 100) / 100,
-            total_amount: Math.round((lineSub - lineDisc + lineTax) * 100) / 100,
+            cgst_amount: Math.round((lineTax / 2) * 100) / 100,
+            sgst_amount: Math.round((lineTax / 2) * 100) / 100,
+            line_total: Math.round((lineTaxable + lineTax) * 100) / 100,
+            metadata: {
+              account: item.account || "",
+            },
           };
         }),
       );

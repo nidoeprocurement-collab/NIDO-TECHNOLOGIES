@@ -631,7 +631,8 @@ function BillPdfView({
   onMatchUpdated?: (billId: string, result: ThreeWayMatchResult) => void;
 }) {
   const totals = getBillTotals(bill);
-  const balanceDue = Math.max(totals.total - bill.paymentMade, 0);
+  const totalAmount = totals.total > 0 ? totals.total : (bill.serverGrandTotal || 0);
+  const balanceDue = Math.max(totalAmount - bill.paymentMade, 0);
   const hasDigitalItems = bill.items.some(isDigitalDocumentProduct);
   const hasPhysicalItems = bill.items.some((item) => !isDigitalDocumentProduct(item));
 
@@ -723,10 +724,34 @@ function BillPdfView({
       {/* Totals */}
       <div className="flex justify-end mb-6">
         <div className="w-72 space-y-1.5 text-sm">
-          <div className="flex justify-between text-gray-600"><span>Sub Total</span><span>{totals.subtotal.toFixed(2)}</span></div>
-          <div className="flex justify-between text-gray-600"><span>SGST (9%)</span><span>{totals.sgst.toFixed(2)}</span></div>
-          <div className="flex justify-between text-gray-600"><span>CGST (9%)</span><span>{totals.cgst.toFixed(2)}</span></div>
-          {bill.adjustment !== 0 && <div className="flex justify-between text-gray-600"><span>Adjustment</span><span>{bill.adjustment.toFixed(2)}</span></div>}
+          <div className="flex justify-between text-gray-600"><span>Sub Total</span><span>{money(totals.subtotal)}</span></div>
+          {totals.gstSlabs.length > 0 ? (
+            totals.gstSlabs.map((slab) => (
+              <div key={`pdf-slab-${slab.rate}`} className="space-y-1.5">
+                <div className="flex justify-between text-gray-600">
+                  <span>CGST ({slab.rate / 2}%)</span>
+                  <span>{money(slab.cgst)}</span>
+                </div>
+                <div className="flex justify-between text-gray-600">
+                  <span>SGST ({slab.rate / 2}%)</span>
+                  <span>{money(slab.sgst)}</span>
+                </div>
+              </div>
+            ))
+          ) : (
+            <>
+              <div className="flex justify-between text-gray-600"><span>CGST</span><span>{money(totals.cgst)}</span></div>
+              <div className="flex justify-between text-gray-600"><span>SGST</span><span>{money(totals.sgst)}</span></div>
+            </>
+          )}
+          {totals.tdsAmount > 0 && (
+            <div className="flex justify-between text-gray-600">
+              <span>{bill.tdsType} ({bill.tdsPercent || 0}%)</span>
+              <span>{bill.tdsType === "TDS" ? "−" : "+"}{money(totals.tdsAmount)}</span>
+            </div>
+          )}
+          {bill.adjustment !== 0 && <div className="flex justify-between text-gray-600"><span>Adjustment</span><span>{money(bill.adjustment)}</span></div>}
+          <div className="flex justify-between font-medium text-gray-800 pt-1 border-t border-gray-100"><span>Total</span><span>{money(totalAmount)}</span></div>
           <div className="flex justify-between text-red-600"><span>Payment Made (-)</span><span>{money(bill.paymentMade)}</span></div>
           <div className="flex justify-between pt-2 border-t border-gray-200 font-bold text-gray-900 text-base"><span>Balance Due</span><span>{money(balanceDue)}</span></div>
         </div>
@@ -930,6 +955,72 @@ export default function BillsPage() {
     () => (params.id ? bills.find((b) => b.id === params.id) || null : null),
     [bills, params.id],
   );
+
+  useEffect(() => {
+    if (!selectedBill) return;
+    const hasPopulatedItems = selectedBill.items.some(
+      (it) => String(it.itemDetails || "").trim().length > 0 || Number(it.rate) > 0,
+    );
+    const matchedVendor = vendors.find(
+      (v) =>
+        (selectedBill.vendorId && v.id === selectedBill.vendorId) ||
+        normalizeLookup(v.name) === normalizeLookup(selectedBill.vendorName),
+    );
+    const resolvedAddress = selectedBill.vendorAddress || formatVendorAddress(matchedVendor);
+    const resolvedGstin = selectedBill.vendorGstin || String(matchedVendor?.taxId || matchedVendor?.gstin || "").trim();
+
+    if ((!selectedBill.vendorAddress && resolvedAddress) || (!selectedBill.vendorGstin && resolvedGstin)) {
+      setBills((prev) =>
+        prev.map((b) =>
+          b.id === selectedBill.id
+            ? {
+                ...b,
+                vendorAddress: b.vendorAddress || resolvedAddress,
+                vendorGstin: b.vendorGstin || resolvedGstin || undefined,
+              }
+            : b,
+        ),
+      );
+    }
+
+    if (hasPopulatedItems || !selectedBill.orderNumber) return;
+    let active = true;
+    void loadPurchaseOrderByNumberFromSupabase(selectedBill.orderNumber)
+      .then((po) => {
+        if (!active || !po || !Array.isArray(po.items) || po.items.length === 0) return;
+        const nonCancelled = po.items.filter(
+          (line) => String(line.status || "").trim().toLowerCase() !== "cancelled",
+        );
+        const sourceLines = nonCancelled.length > 0 ? nonCancelled : po.items;
+        const hydratedItems: BillItem[] = sourceLines.map((line, idx) => ({
+          ...newItem(`hydrated-${selectedBill.id}-${idx}`),
+          itemDetails: line.item || "",
+          account: line.category || "",
+          hsnSac: line.hsnCode || "",
+          quantity: Number(line.qty) || 1,
+          rate: Number(line.unitPrice) || 0,
+          discount: 0,
+          taxPercent: Number(line.gstPct ?? ((po.sgstPct || 0) + (po.cgstPct || 18))),
+          productType: line.productType,
+          commercialTerms: line.commercialTerms,
+        }));
+        setBills((prev) =>
+          prev.map((b) =>
+            b.id === selectedBill.id
+              ? {
+                  ...b,
+                  vendorAddress: b.vendorAddress || po.vendorAddress || resolvedAddress,
+                  items: hydratedItems,
+                }
+              : b,
+          ),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [selectedBill?.id, selectedBill?.orderNumber, vendors]);
   const selectedVendor = useMemo(
     () => vendors.find((vendor) => vendor.name === form.vendorName),
     [vendors, form.vendorName],
@@ -2444,10 +2535,31 @@ export default function BillsPage() {
                       <td className="px-4 py-2.5 font-medium text-gray-800">Total Taxable Value</td>
                       <td className="px-4 py-2.5 text-right font-medium">{money(totals.subtotal)}</td>
                     </tr>
-                    <tr className="border-b border-gray-100">
-                      <td className="px-4 py-2.5 text-gray-500">Total GST</td>
-                      <td className="px-4 py-2.5 text-right">{money(totals.tax)}</td>
-                    </tr>
+                    {totals.gstSlabs.length > 0 ? (
+                      totals.gstSlabs.map((slab) => (
+                        <>
+                          <tr key={`det-cgst-${slab.rate}`} className="border-b border-gray-100">
+                            <td className="px-4 py-2 text-gray-500 pl-6">CGST ({slab.rate / 2}%)</td>
+                            <td className="px-4 py-2 text-right text-gray-700">{money(slab.cgst)}</td>
+                          </tr>
+                          <tr key={`det-sgst-${slab.rate}`} className="border-b border-gray-100">
+                            <td className="px-4 py-2 text-gray-500 pl-6">SGST ({slab.rate / 2}%)</td>
+                            <td className="px-4 py-2 text-right text-gray-700">{money(slab.sgst)}</td>
+                          </tr>
+                        </>
+                      ))
+                    ) : (
+                      <>
+                        <tr className="border-b border-gray-100">
+                          <td className="px-4 py-2 text-gray-500 pl-6">CGST</td>
+                          <td className="px-4 py-2 text-right text-gray-700">{money(totals.cgst)}</td>
+                        </tr>
+                        <tr className="border-b border-gray-100">
+                          <td className="px-4 py-2 text-gray-500 pl-6">SGST</td>
+                          <td className="px-4 py-2 text-right text-gray-700">{money(totals.sgst)}</td>
+                        </tr>
+                      </>
+                    )}
                     {totals.tdsAmount > 0 && (
                       <tr className="border-b border-gray-100">
                         <td className="px-4 py-2.5 text-gray-500">{selectedBill.tdsType} ({selectedBill.tdsPercent || 0}%)</td>
