@@ -102,8 +102,9 @@ interface PaymentEntry {
   billNumber: string;
   billId?: string;
   mode: string;
-  status: "PAID" | "DRAFT";
+  status: "PAID" | "PARTIALLY_PAID" | "DRAFT";
   amount: number;
+  amountToBePaid?: number;
   unusedAmount: number;
   paidThrough: string;
   notes: string;
@@ -147,8 +148,12 @@ const nextPaymentNumber = (entries: PaymentEntry[]) => {
 
 const STATUS_STYLE: Record<string, string> = {
   PAID: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  PARTIALLY_PAID: "bg-amber-50 text-amber-700 border-amber-200",
   DRAFT: "bg-gray-100 text-gray-600 border-gray-200",
 };
+
+const formatPaymentStatus = (status: string) =>
+  status === "PARTIALLY_PAID" ? "Partially Paid" : status;
 
 // ── Style tokens (matching BillsPage / PurchaseOrdersPage) ────────────────────
 const inp = "w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 bg-white placeholder-gray-400 transition-colors";
@@ -238,18 +243,28 @@ function PaymentVoucher({ entry }: { entry: PaymentEntry }) {
         <div className="w-64 border border-gray-200 rounded-lg overflow-hidden text-sm">
           <table className="w-full">
             <tbody>
-              <tr className="border-b border-gray-100">
-                <td className="px-4 py-2.5 text-gray-600">Amount Paid</td>
-                <td className="px-4 py-2.5 text-right">{money(entry.amount)}</td>
-              </tr>
-              <tr className="border-b border-gray-100">
-                <td className="px-4 py-2.5 text-gray-600">Used for Payments</td>
-                <td className="px-4 py-2.5 text-right">{money(entry.allocations.reduce((s, a) => s + a.amount, 0))}</td>
-              </tr>
-              <tr className="bg-blue-50">
-                <td className="px-4 py-3 font-bold text-gray-900">Unused Amount</td>
-                <td className="px-4 py-3 text-right font-bold">{money(entry.unusedAmount)}</td>
-              </tr>
+              {(() => {
+                const usedPaid = entry.allocations.length > 0
+                  ? entry.allocations.reduce((s, a) => s + a.amount, 0)
+                  : entry.amount;
+                const toBePaid = entry.amountToBePaid ?? (usedPaid + entry.unusedAmount);
+                return (
+                  <>
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 text-gray-600">Amount to be Paid</td>
+                      <td className="px-4 py-2.5 text-right">{money(toBePaid)}</td>
+                    </tr>
+                    <tr className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 text-gray-600">Amount Paid</td>
+                      <td className="px-4 py-2.5 text-right">{money(usedPaid)}</td>
+                    </tr>
+                    <tr className="bg-blue-50">
+                      <td className="px-4 py-3 font-bold text-gray-900">Balance to be Paid</td>
+                      <td className="px-4 py-3 text-right font-bold">{money(entry.unusedAmount)}</td>
+                    </tr>
+                  </>
+                );
+              })()}
             </tbody>
           </table>
         </div>
@@ -447,7 +462,8 @@ export default function PaymentsMadePage() {
         const total = billTotal(bill);
         const due = Math.max(total - bill.paymentMade, 0);
         return { bill, total, due };
-      });
+      })
+      .filter(({ due }) => due > 0.005);
   }, [bills, vendors, form.vendorName]);
 
   const totalApplied = useMemo(
@@ -455,8 +471,18 @@ export default function PaymentsMadePage() {
     [allocations]
   );
 
+  const selectedBillStat = useMemo(
+    () => (form.selectedBillId ? vendorBillStats.find((s) => s.bill.id === form.selectedBillId) || null : null),
+    [vendorBillStats, form.selectedBillId],
+  );
   const amountValue = toNumber(form.amountReceived);
-  const unusedAmount = Math.max(amountValue - totalApplied, 0);
+  const amountToBePaid =
+    tab === "Bill Payment" && selectedBillStat
+      ? selectedBillStat.due
+      : Math.max(amountValue, totalApplied);
+  const actualAmountPaid =
+    tab === "Bill Payment" && totalApplied > 0 ? totalApplied : amountValue;
+  const unusedAmount = Math.max(amountToBePaid - actualAmountPaid, 0);
 
   const filteredPayments = useMemo(() => {
     if (!search.trim()) return payments;
@@ -526,17 +552,34 @@ export default function PaymentsMadePage() {
     window.dispatchEvent(new Event("nidoPurchasePaymentsUpdated"));
   };
 
-  const updateBillsForPayment = (payment: PaymentEntry) => {
+  const updateBillsForPayment = async (payment: PaymentEntry) => {
     if (!payment.allocations.length) return;
-    const latestBills = safeReadJson<BillEntry[]>(BILLS_STORAGE_KEY, []);
-    const updated = latestBills.map((bill) => {
-      const alloc = payment.allocations.find((a) => a.billId === bill.id);
-      if (!alloc) return bill;
-      const total = billTotal(bill);
-      const nextMade = bill.paymentMade + alloc.amount;
-      return { ...bill, paymentMade: nextMade, status: (nextMade >= total ? "PAID" : "OPEN") as BillStatus };
-    });
-    localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify(updated));
+    const applyUpdate = (list: BillEntry[]) =>
+      list.map((bill) => {
+        const alloc = payment.allocations.find((a) => a.billId === bill.id);
+        if (!alloc) return bill;
+        const total = billTotal(bill);
+        const nextMade = Math.round((bill.paymentMade + alloc.amount) * 100) / 100;
+        const nextStatus: BillStatus = nextMade >= total - 0.005 ? "PAID" : "OPEN";
+        return { ...bill, paymentMade: nextMade, status: nextStatus };
+      });
+
+    setLiveBills((current) => applyUpdate(current));
+    const latestStored = safeReadJson<BillEntry[]>(BILLS_STORAGE_KEY, []);
+    localStorage.setItem(BILLS_STORAGE_KEY, JSON.stringify(applyUpdate(latestStored)));
+
+    for (const alloc of payment.allocations) {
+      if (!/^[0-9a-f-]{36}$/i.test(alloc.billId)) continue;
+      const targetBill = liveBills.find((b) => b.id === alloc.billId);
+      if (!targetBill) continue;
+      const total = billTotal(targetBill);
+      const nextMade = Math.round((targetBill.paymentMade + alloc.amount) * 100) / 100;
+      const dbStatus = nextMade >= total - 0.005 ? "Paid" : "Partially Paid";
+      await supabase
+        .from("vendor_bills")
+        .update({ amount_paid: nextMade, status: dbStatus })
+        .eq("id", alloc.billId);
+    }
   };
 
   const setF = <K extends keyof typeof form>(key: K, val: (typeof form)[K]) =>
@@ -631,6 +674,12 @@ export default function PaymentsMadePage() {
         .filter((a) => a.amount > 0);
 
       const firstBill = bills.find((b) => b.id === normalizedAllocs[0]?.billId);
+      const finalStatus: PaymentEntry["status"] =
+        status === "DRAFT"
+          ? "DRAFT"
+          : unusedAmount > 0.005 && actualAmountPaid > 0
+            ? "PARTIALLY_PAID"
+            : "PAID";
 
       const created: PaymentEntry = {
         id: `pm-${Date.now()}`,
@@ -641,8 +690,9 @@ export default function PaymentsMadePage() {
         billNumber: firstBill?.billNumber || "—",
         billId: firstBill?.id,
         mode: form.paymentMode,
-        status,
-        amount: amountValue,
+        status: finalStatus,
+        amount: actualAmountPaid,
+        amountToBePaid,
         unusedAmount,
         paidThrough: form.paidThrough,
         notes: form.notes,
@@ -652,10 +702,17 @@ export default function PaymentsMadePage() {
 
       const next = [created, ...payments];
       persist(next);
-      if (status === "PAID") updateBillsForPayment(created);
+      if (status !== "DRAFT") await updateBillsForPayment(created);
       await attachPaymentMadePdfToPOs(created);
 
-      toast({ title: status === "PAID" ? "Payment recorded" : "Draft saved" });
+      toast({
+        title:
+          finalStatus === "DRAFT"
+            ? "Draft saved"
+            : finalStatus === "PARTIALLY_PAID"
+              ? "Partial payment recorded"
+              : "Payment recorded",
+      });
       navigate(`/transactions/purchase/payments-made/${created.id}`, { replace: true });
     } finally {
       setSaving(false);
@@ -857,7 +914,13 @@ export default function PaymentsMadePage() {
                   min={0}
                   className={inp}
                   value={form.amountReceived}
-                  onChange={(e) => setF("amountReceived", e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setF("amountReceived", val);
+                    if (form.selectedBillId) {
+                      setAllocations((c) => ({ ...c, [form.selectedBillId]: val }));
+                    }
+                  }}
                   placeholder="0.00"
                 />
               </div>
@@ -939,15 +1002,15 @@ export default function PaymentsMadePage() {
                 <div className="border-t border-gray-100 bg-amber-50/40 px-4 py-3">
                   <div className="ml-auto max-w-xs space-y-1.5 text-sm">
                     <div className="flex justify-between text-gray-600">
-                      <span>Amount Entered</span>
-                      <span className="font-medium">{money(amountValue)}</span>
+                      <span>Amount to be Paid</span>
+                      <span className="font-medium">{money(amountToBePaid)}</span>
                     </div>
                     <div className="flex justify-between text-gray-600">
-                      <span>Used for Payments</span>
-                      <span className="font-medium">{money(totalApplied)}</span>
+                      <span>Amount Paid</span>
+                      <span className="font-medium">{money(actualAmountPaid)}</span>
                     </div>
                     <div className="flex justify-between font-semibold text-gray-900 pt-1.5 border-t border-amber-200">
-                      <span>Unused Amount</span>
+                      <span>Balance to be Paid</span>
                       <span>{money(unusedAmount)}</span>
                     </div>
                   </div>
@@ -1084,7 +1147,7 @@ export default function PaymentsMadePage() {
                   <div>
                     <p className="text-xs text-gray-400 mb-0.5">Status</p>
                     <Badge variant="outline" className={`text-xs font-semibold ${STATUS_STYLE[selectedPayment.status]}`}>
-                      {selectedPayment.status}
+                      {formatPaymentStatus(selectedPayment.status)}
                     </Badge>
                   </div>
                   <div>
@@ -1157,7 +1220,7 @@ export default function PaymentsMadePage() {
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Mode</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Status</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Amount</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Unused Amount</TableHead>
+                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Balance to be Paid</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1196,7 +1259,7 @@ export default function PaymentsMadePage() {
                       <TableCell className="text-sm text-gray-600 py-3.5">{entry.mode}</TableCell>
                       <TableCell className="py-3.5">
                         <Badge variant="outline" className={`text-xs font-semibold ${STATUS_STYLE[entry.status]}`}>
-                          {entry.status}
+                          {formatPaymentStatus(entry.status)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-sm font-semibold text-gray-800 py-3.5 text-right whitespace-nowrap">{money(entry.amount)}</TableCell>

@@ -22,6 +22,7 @@ export interface PaymentMadeForPdf {
   referenceNumber?: string;
   notes?: string;
   amount: number;
+  amountToBePaid?: number;
   unusedAmount: number;
   type: string;
   billNumber?: string;
@@ -199,11 +200,14 @@ async function buildPaymentMadePdfDoc(payment: PaymentMadeForPdf): Promise<jsPDF
 
   // Payment Summary card (right)
   const summaryCardX = margin + cardWidth + cardGap;
-  const usedAmount = payment.allocations.reduce((s, a) => s + a.amount, 0);
+  const usedAmount = payment.allocations.length > 0
+    ? payment.allocations.reduce((s, a) => s + a.amount, 0)
+    : payment.amount;
+  const toBePaid = payment.amountToBePaid ?? (usedAmount + payment.unusedAmount);
   const summaryRows: [string, string, boolean?][] = [
-    ['Amount Paid', money(payment.amount)],
-    ['Used for Payments', money(usedAmount)],
-    ['Unused Amount', money(payment.unusedAmount), true],
+    ['Amount to be Paid', money(toBePaid)],
+    ['Amount Paid', money(usedAmount)],
+    ['Balance to be Paid', money(payment.unusedAmount), true],
   ];
   const summaryCardHeight = Math.max(92, 54 + summaryRows.length * 14);
 
@@ -227,11 +231,11 @@ async function buildPaymentMadePdfDoc(payment: PaymentMadeForPdf): Promise<jsPDF
     payment.allocations.length === 0
       ? [['—', 'Advance payment — no bill linked', money(payment.amount)]]
       : payment.allocations.map((a, i) => [
-          String(i + 1),
-          payment.billNumber || a.billId || '—',
-          payment.referenceNumber || '—',
-          money(a.amount),
-        ]);
+        String(i + 1),
+        payment.billNumber || a.billId || '—',
+        payment.referenceNumber || '—',
+        money(a.amount),
+      ]);
 
   const hasAllocations = payment.allocations.length > 0;
 
@@ -262,25 +266,25 @@ async function buildPaymentMadePdfDoc(payment: PaymentMadeForPdf): Promise<jsPDF
     },
     columnStyles: hasAllocations
       ? {
-          0: { cellWidth: 30, halign: 'center' },
-          1: { cellWidth: 160, fontStyle: 'bold', textColor: DARK },
-          2: { cellWidth: 'auto' },
-          3: { cellWidth: 130, halign: 'right', fontStyle: 'bold', textColor: DARK },
-        }
+        0: { cellWidth: 30, halign: 'center' },
+        1: { cellWidth: 160, fontStyle: 'bold', textColor: DARK },
+        2: { cellWidth: 'auto' },
+        3: { cellWidth: 130, halign: 'right', fontStyle: 'bold', textColor: DARK },
+      }
       : {
-          0: { cellWidth: 30, halign: 'center' },
-          1: { cellWidth: 'auto' },
-          2: { cellWidth: 130, halign: 'right', fontStyle: 'bold', textColor: DARK },
-        },
+        0: { cellWidth: 30, halign: 'center' },
+        1: { cellWidth: 'auto' },
+        2: { cellWidth: 130, halign: 'right', fontStyle: 'bold', textColor: DARK },
+      },
   });
 
   // ── Final summary box (right-aligned) ─────────────────────────────────────
   const boxWidth = 220;
   const boxX = pageWidth - margin - boxWidth;
   const finalRows: [string, string, boolean?][] = [
-    ['Amount Paid', money(payment.amount)],
-    ['Used for Payments', money(usedAmount)],
-    ['Unused Amount', money(payment.unusedAmount), true],
+    ['Amount to be Paid', money(toBePaid)],
+    ['Amount Paid', money(usedAmount)],
+    ['Balance to be Paid', money(payment.unusedAmount), true],
   ];
   const rowH = 20;
   const totalH = finalRows.length * rowH + 4;
