@@ -1,45 +1,133 @@
-export type NoteTeamKind = "vendor_team" | "ordering_team";
+export type NoteTeamKind = "vendor_team" | "ordering_team" | "system";
 
-export interface NoteTeamStyle {
+export interface NotePresentation {
   kind: NoteTeamKind;
   label: string;
   color: string;
   badgeBg: string;
   badgeText: string;
   badgeBorder: string;
+  displayAuthorWithRole: string;
 }
 
-const VENDOR_TEAM_STYLE: NoteTeamStyle = {
-  kind: "vendor_team",
-  label: "Vendor Team",
-  color: "#0f766e",
-  badgeBg: "#ccfbf1",
-  badgeText: "#115e59",
-  badgeBorder: "#5eead4",
-};
+const USER_COLOR_PALETTE = [
+  "#2563eb", // Royal Blue
+  "#0f766e", // Teal
+  "#7c3aed", // Violet
+  "#e11d48", // Rose
+  "#059669", // Emerald
+  "#4f46e5", // Indigo
+  "#0891b2", // Cyan
+  "#c026d3", // Fuchsia
+  "#ea580c", // Orange
+  "#db2777", // Pink
+  "#0284c7", // Sky
+  "#15803d", // Forest Green
+];
 
-const ORDERING_TEAM_STYLE: NoteTeamStyle = {
-  kind: "ordering_team",
-  label: "Ordering Team",
-  color: "#2563eb",
-  badgeBg: "#dbeafe",
-  badgeText: "#1e40af",
-  badgeBorder: "#93c5fd",
-};
+function hashUserColor(author: string): string {
+  const key = String(author || "").trim().toLowerCase();
+  if (!key) return USER_COLOR_PALETTE[0];
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return USER_COLOR_PALETTE[hash % USER_COLOR_PALETTE.length];
+}
 
-export function getNoteTeamStyle(note: {
-  text?: string;
+export function isSystemGeneratedNote(note: {
   author?: string;
-  color?: string;
-}): NoteTeamStyle {
+  kind?: string;
+}): boolean {
+  const authorLower = String(note?.author || "").trim().toLowerCase();
+  if (
+    authorLower === "system" ||
+    authorLower === "auto assignment" ||
+    authorLower === "nido platform" ||
+    authorLower === "nido system"
+  ) {
+    return true;
+  }
+  return note?.kind === "status-change" || note?.kind === "activity";
+}
+
+export function resolveNoteAuthorWithRole(
+  author: string,
+  users: Array<{ name?: string; email?: string; role?: string }> = [],
+  fallbackRole?: string,
+): string {
+  const cleanAuthor = String(author || "System").trim() || "System";
+  if (/\([^)]+\)\s*$/.test(cleanAuthor)) {
+    return cleanAuthor;
+  }
+  const lower = cleanAuthor.toLowerCase();
+  if (lower === "system" || lower === "auto assignment") {
+    return `${cleanAuthor} (System Generated)`;
+  }
+  const matched = users.find(
+    (u) =>
+      String(u?.name || "").trim().toLowerCase() === lower ||
+      String(u?.email || "").trim().toLowerCase() === lower,
+  );
+  const role = String(matched?.role || fallbackRole || "").trim();
+  return role ? `${cleanAuthor} (${role})` : cleanAuthor;
+}
+
+export function getNotePresentation(
+  note: {
+    text?: string;
+    author?: string;
+    kind?: string;
+    color?: string;
+  },
+  users: Array<{ name?: string; email?: string; role?: string }> = [],
+  fallbackRole?: string,
+): NotePresentation {
   const text = String(note?.text || "").trim();
-  if (/^\[(?:PO|VO)-[A-Za-z0-9_-]+\]/i.test(text)) {
-    return VENDOR_TEAM_STYLE;
+  const isSystem = isSystemGeneratedNote(note);
+  const isVendorNote = /^\[(?:PO|VO)-[A-Za-z0-9_-]+\]/i.test(text);
+  const displayAuthorWithRole = resolveNoteAuthorWithRole(
+    note?.author || "System",
+    users,
+    fallbackRole,
+  );
+
+  if (isSystem) {
+    const isStatusChange = note?.kind === "status-change";
+    return {
+      kind: "system",
+      label: "System Generated",
+      color: isStatusChange ? "#b45309" : "#475569",
+      badgeBg: isStatusChange ? "#fef3c7" : "#f1f5f9",
+      badgeText: isStatusChange ? "#92400e" : "#334155",
+      badgeBorder: isStatusChange ? "#fcd34d" : "#cbd5e1",
+      displayAuthorWithRole,
+    };
   }
-  if (note?.color === VENDOR_TEAM_STYLE.color) {
-    return VENDOR_TEAM_STYLE;
+
+  const userColor = hashUserColor(note?.author || "");
+
+  if (isVendorNote) {
+    return {
+      kind: "vendor_team",
+      label: "Vendor Team",
+      color: userColor,
+      badgeBg: "#ccfbf1",
+      badgeText: "#115e59",
+      badgeBorder: "#5eead4",
+      displayAuthorWithRole,
+    };
   }
-  return ORDERING_TEAM_STYLE;
+
+  return {
+    kind: "ordering_team",
+    label: "Ordering Team",
+    color: userColor,
+    badgeBg: "#dbeafe",
+    badgeText: "#1e40af",
+    badgeBorder: "#93c5fd",
+    displayAuthorWithRole,
+  };
 }
 
 export function extractNoteTimestampMs(note: {

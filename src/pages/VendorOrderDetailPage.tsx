@@ -59,7 +59,7 @@ import {
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 import { getClients } from "@/lib/clientStore";
 import { supabase } from "@/lib/supabase";
-import { getNoteTeamStyle, sortNotesSequentially } from "@/lib/notePresentation";
+import { getNotePresentation, sortNotesSequentially } from "@/lib/notePresentation";
 import {
   getLivePOAssignmentConfig,
   hydrateLivePOAssignmentConfigFromSupabase,
@@ -1817,10 +1817,10 @@ export default function VendorOrderDetailPage() {
       ));
   const linkedOrderId = String(
     realPO?.orderId ||
-      effectiveMasterOrder?.id ||
-      initialData.orderId ||
-      (realPO ? initialData.linkedMasterOrder : "") ||
-      "",
+    effectiveMasterOrder?.id ||
+    initialData.orderId ||
+    (realPO ? initialData.linkedMasterOrder : "") ||
+    "",
   ).trim();
   const syncActivityToOrderNotes = (note: {
     id?: string;
@@ -2095,19 +2095,19 @@ export default function VendorOrderDetailPage() {
     const channel =
       orderRef && typeof (supabase as { channel?: unknown })?.channel === "function"
         ? supabase
-            .channel(`po-order-notes-sync-${poKey}-${orderRef}`)
-            .on(
-              "postgres_changes",
-              {
-                event: "INSERT",
-                schema: "public",
-                table: "order_status_history",
-              },
-              () => {
-                syncNotes();
-              },
-            )
-            .subscribe()
+          .channel(`po-order-notes-sync-${poKey}-${orderRef}`)
+          .on(
+            "postgres_changes",
+            {
+              event: "INSERT",
+              schema: "public",
+              table: "order_status_history",
+            },
+            () => {
+              syncNotes();
+            },
+          )
+          .subscribe()
         : null;
 
     return () => {
@@ -3879,15 +3879,19 @@ export default function VendorOrderDetailPage() {
                       displayAuthor !== note.author
                         ? displayAuthor.split(/\s+/).filter(Boolean).map(p => p[0]).join("").slice(0, 2).toUpperCase() || "PO"
                         : note.initials || note.author?.charAt(0) || "U";
-                    const teamStyle = getNoteTeamStyle(note);
+                    const notePres = getNotePresentation(
+                      { ...note, author: displayAuthor },
+                      getUsers(),
+                      displayAuthor === user?.name ? user?.role : undefined,
+                    );
                     return (
-                      <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "8px 12px 14px", borderBottom: i < arr.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : `3px solid ${teamStyle.color}`, background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: 7 }}>
-                        <Avatar initials={displayInitials} color={teamStyle.color} size={32} />
+                      <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "8px 12px 14px", borderBottom: i < arr.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: `3px solid ${notePres.color}`, background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f8fafc" : "transparent", borderRadius: 7 }}>
+                        <Avatar initials={displayInitials} color={notePres.color} size={32} />
                         <div style={{ flex: 1 }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
-                            <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{displayAuthor}</span>
-                            <span style={{ fontSize: 11, background: teamStyle.badgeBg, color: teamStyle.badgeText, border: `1px solid ${teamStyle.badgeBorder}`, padding: "1px 8px", borderRadius: 10, fontWeight: 600 }}>
-                              {teamStyle.label}
+                            <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{notePres.displayAuthorWithRole}</span>
+                            <span style={{ fontSize: 11, background: notePres.badgeBg, color: notePres.badgeText, border: `1px solid ${notePres.badgeBorder}`, padding: "1px 8px", borderRadius: 10, fontWeight: 600 }}>
+                              {notePres.label}
                             </span>
                             <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
                             <span style={{ fontSize: 11, background: note.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: note.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>

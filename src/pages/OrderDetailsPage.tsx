@@ -63,7 +63,7 @@ import {
   getOrderSubOrderId,
 } from "@/lib/orderPricing";
 import { formatCurrency } from "@/lib/formatters";
-import { getNoteTeamStyle, sortNotesSequentially } from "@/lib/notePresentation";
+import { getNotePresentation, sortNotesSequentially } from "@/lib/notePresentation";
 import { getEffectiveTaxPctForCategory } from "@/lib/taxEngine";
 import { getCartTaxRate } from "@/lib/vendorCartPricing";
 import { releaseStock, consumeStockForPO } from "@/lib/stockEngine";
@@ -2660,16 +2660,20 @@ function DocumentsNotesTab({
           </div>
         )}
         {visibleNotes.map((note, i) => {
-          const teamStyle = getNoteTeamStyle(note);
+          const notePres = getNotePresentation(
+            note,
+            nidoUsers,
+            note.author === user?.name ? user?.role : undefined,
+          );
           return (
-          <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "8px 12px 14px", borderBottom: i < visibleNotes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: note.kind === "status-change" ? "3px solid #f59e0b" : `3px solid ${teamStyle.color}`, background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f9fafb" : "transparent", borderRadius: 7 }}>
-            <Avatar initial={(note.author?.[0] || "S").toUpperCase()} color={teamStyle.color} size={32} />
+          <div key={note.id} style={{ display: "flex", gap: 12, marginBottom: 14, padding: note.kind ? "10px 12px 14px" : "8px 12px 14px", borderBottom: i < visibleNotes.length - 1 ? "1px solid #f3f4f6" : "none", borderLeft: `3px solid ${notePres.color}`, background: note.kind === "status-change" ? "#fffbeb" : note.kind ? "#f8fafc" : "transparent", borderRadius: 7 }}>
+            <Avatar initial={(note.author?.[0] || "S").toUpperCase()} color={notePres.color} size={32} />
             <div style={{ flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
-                <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{note.author}</span>
+                <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{notePres.displayAuthorWithRole}</span>
                 {!isClientPortalUser && (
-                  <span style={{ fontSize: 11, background: teamStyle.badgeBg, color: teamStyle.badgeText, border: `1px solid ${teamStyle.badgeBorder}`, padding: "1px 8px", borderRadius: 10, fontWeight: 600 }}>
-                    {teamStyle.label}
+                  <span style={{ fontSize: 11, background: notePres.badgeBg, color: notePres.badgeText, border: `1px solid ${notePres.badgeBorder}`, padding: "1px 8px", borderRadius: 10, fontWeight: 600 }}>
+                    {notePres.label}
                   </span>
                 )}
                 <span style={{ fontSize: 12, color: "#9ca3af" }}>{note.date}</span>
