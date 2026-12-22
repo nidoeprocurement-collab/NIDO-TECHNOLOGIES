@@ -189,6 +189,14 @@ export default function OrderConfirmationPage() {
               </div>
 
               <p className="text-sm text-gray-700 mb-1">Your order has been successfully placed.</p>
+              <div className="my-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+                <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">1-Hour Cancellation Window:</span> You have{" "}
+                  <strong>1 hour</strong> from order placement to cancel the entire order or cancel any
+                  individual item in the order from <strong>Track Order</strong>.
+                </div>
+              </div>
               {emailRecord?.status === "failed" ? (
                 <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
                   <div className="flex items-start gap-2">

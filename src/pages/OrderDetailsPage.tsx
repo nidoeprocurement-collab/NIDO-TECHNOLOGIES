@@ -34,6 +34,8 @@ import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import {
   canCancelOrderByPurchaseOrders,
+  CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS,
+  getOrderCreatedTimestampMs,
   isWithinClientCancellationWindow,
 } from "@/lib/orderCancellationEligibility";
 import { getInvoiceById, getInvoices, hydrateInvoicesFromSupabase, isInvoicesHydrated } from "@/lib/invoiceStore";
@@ -6904,6 +6906,54 @@ export default function MyOrderPage() {
               </button>
             )}
           </div>
+        )}
+
+        {/* Client Portal 1-Hour Cancellation Window Notice */}
+        {isClientPortalUser && !isOrderCancelled && (
+          (() => {
+            const createdMs = getOrderCreatedTimestampMs(order);
+            const remainingMins =
+              createdMs !== null
+                ? Math.max(
+                    1,
+                    Math.ceil(
+                      (createdMs + CLIENT_PHYSICAL_ORDER_CANCEL_WINDOW_MS - clientCancelNowMs) /
+                        60000,
+                    ),
+                  )
+                : 60;
+            return isWithinClientCancelWindow ? (
+              <div
+                role="status"
+                style={{
+                  background: "#fffbeb",
+                  border: "1px solid #fcd34d",
+                  borderRadius: 10,
+                  padding: "11px 16px",
+                  marginBottom: 16,
+                  color: "#92400e",
+                  fontSize: 13,
+                }}
+              >
+                <b>⏳ 1-Hour Cancellation Window Active ({remainingMins}m remaining):</b> You have 1 hour from placing this order to cancel the entire order or cancel any individual item in it.
+              </div>
+            ) : (
+              <div
+                role="status"
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 10,
+                  padding: "10px 16px",
+                  marginBottom: 16,
+                  color: "#475569",
+                  fontSize: 12.5,
+                }}
+              >
+                🔒 The 1-hour cancellation window for this order has ended.
+              </div>
+            );
+          })()
         )}
 
         {/* SLA Status Panel */}

@@ -648,6 +648,7 @@ export default function ReviewPage() {
       });
 
     orderPlacedRef.current = true;
+    toast.info("Order placed! You have 1 hour to cancel the order or any item in it.");
     localStorage.removeItem(DELIVERY_INSTRUCTIONS_KEY);
     localStorage.removeItem(ORDER_NOTES_KEY);
     localStorage.removeItem(selectedAddressKey(clientId));
