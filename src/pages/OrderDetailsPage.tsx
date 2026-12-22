@@ -2662,7 +2662,7 @@ function DocumentsNotesTab({
         {visibleNotes.map((note, i) => {
           const notePres = getNotePresentation(
             note,
-            nidoUsers,
+            getUsers(),
             note.author === user?.name ? user?.role : undefined,
           );
           return (
