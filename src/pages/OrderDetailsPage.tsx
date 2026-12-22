@@ -41,7 +41,7 @@ import { loadClientInvoiceByIdFromSupabase } from "@/lib/financeApi";
 import { autoGenerateProformaInvoiceForOrderItem } from "@/lib/autoProformaInvoice";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, updatePOAndPersist, appendPOActivity, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, formatVendorOrderNumber, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
-import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
+import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrderHistoryFromSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import {
   completeReturnPickupInSupabase,
@@ -2079,7 +2079,29 @@ function DocumentsNotesTab({
   const syncRemoteOrderNotes = async () => {
     try {
       const remoteNotes = await loadOrderNotesFromSupabase(orderId);
-      setNotes(prev => mergeWithClientOrderNote([...remoteNotes, ...prev]));
+      const linkedPOs = getAllPOs().filter((po) => po.orderId === orderId && po.dbPoId);
+      const poHistoryLists = await Promise.all(
+        linkedPOs.map((po) =>
+          loadPurchaseOrderHistoryFromSupabase(String(po.dbPoId))
+            .then((items) =>
+              items.map((item) => ({
+                id: item.id,
+                author: item.author,
+                date: item.date,
+                text: /^\[(PO|VO)-/i.test(String(item.text || "").trim())
+                  ? item.text
+                  : `[${po.poNumber}] ${item.text}`,
+                visibility: (item.visibility === "External Note" ? "External Note" : "Internal Note") as
+                  | "Internal Note"
+                  | "External Note",
+                ...(item.kind ? { kind: item.kind } : {}),
+              })),
+            )
+            .catch(() => [] as OrderNote[]),
+        ),
+      );
+      const combinedRemote = [...remoteNotes, ...poHistoryLists.flat()];
+      setNotes(prev => mergeWithClientOrderNote([...combinedRemote, ...prev]));
     } catch {
       // Keep local notes if remote query is unavailable.
     }
