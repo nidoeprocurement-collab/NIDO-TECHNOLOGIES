@@ -1036,8 +1036,8 @@ export default function PurchaseOrdersPage() {
     }
   };
 
-  const convertToBill = async () => {
-    const targetPo = activeOrder;
+  const convertToBill = async (overridePo?: PurchaseOrderEntry) => {
+    const targetPo = overridePo || activeOrder;
     if (!targetPo) return;
     if (targetPo.status === "CANCELLED") {
       toast({ title: "Cannot convert", description: "Cancelled POs cannot be converted to bills." });
@@ -1165,8 +1165,8 @@ export default function PurchaseOrdersPage() {
     }
   };
 
-  const cancelOrder = async () => {
-    const targetPo = activeOrder;
+  const cancelOrder = async (overridePo?: PurchaseOrderEntry) => {
+    const targetPo = overridePo || activeOrder;
     if (!targetPo) return;
     setSaving(true);
     try {
@@ -1276,8 +1276,8 @@ export default function PurchaseOrdersPage() {
     }
   };
 
-  const handleSendPoEmail = async () => {
-    const targetPo = activeOrder;
+  const handleSendPoEmail = async (overridePo?: PurchaseOrderEntry) => {
+    const targetPo = overridePo || activeOrder;
     if (!targetPo) return;
     const matchedVendor = liveVendors.find(
       (v) => v.id === targetPo.vendorId || v.name.trim().toLowerCase() === targetPo.vendorName.trim().toLowerCase(),
@@ -2057,7 +2057,6 @@ export default function PurchaseOrdersPage() {
     source: "manual" | "system";
     date: string;
     poNumber: string;
-    sourceOrderNumber: string;
     referenceNumber: string;
     vendorName: string;
     statusLabel: string;
@@ -2066,6 +2065,7 @@ export default function PurchaseOrdersPage() {
     amount: number;
     deliveryDate: string;
     overdueDays: number;
+    entry: PurchaseOrderEntry;
     onClick: () => void;
     onDownload?: () => void;
   };
@@ -2078,7 +2078,6 @@ export default function PurchaseOrdersPage() {
         source: "manual",
         date: o.date,
         poNumber: o.poNumber,
-        sourceOrderNumber: o.sourceOrderNumber || "—",
         referenceNumber: o.referenceNumber || "—",
         vendorName: o.vendorName,
         statusLabel: o.status,
@@ -2087,6 +2086,7 @@ export default function PurchaseOrdersPage() {
         amount: totals.total,
         deliveryDate: o.deliveryDate || "—",
         overdueDays: getOverdueDays(o.deliveryDate),
+        entry: o,
         onClick: () => navigate(`/transactions/purchase/purchase-orders/${o.poNumber}`),
         onDownload: async () => { try { await generateManualPOPdf(o); } catch (e) { toast({ title: "PDF failed" }); } },
       };
@@ -2096,7 +2096,6 @@ export default function PurchaseOrdersPage() {
       source: "system",
       date: fmtDate(o.createdOn),
       poNumber: o.poNumber,
-      sourceOrderNumber: o.orderId || "—",
       referenceNumber: o.referenceNumber || o.subOrderId || "—",
       vendorName: o.vendorName,
       statusLabel: getPODisplayStatus(o.status),
@@ -2105,17 +2104,16 @@ export default function PurchaseOrdersPage() {
       amount: o.grandTotal,
       deliveryDate: o.requestedDelivery ? fmtDate(o.requestedDelivery) : "—",
       overdueDays: 0,
+      entry: storedPOToManualEntry(o),
       onClick: () => navigate(`/transactions/purchase/purchase-orders/${o.poNumber}`),
-      onDownload: o.status !== "Draft"
-        ? async () => {
-          try {
-            const full = await loadPurchaseOrderByNumberFromSupabase(o.poNumber);
-            await handleDownloadSystemPdf(full ?? o);
-          } catch {
-            toast({ title: "PDF failed" });
-          }
+      onDownload: async () => {
+        try {
+          const full = await loadPurchaseOrderByNumberFromSupabase(o.poNumber);
+          await handleDownloadSystemPdf(full ?? o);
+        } catch {
+          toast({ title: "PDF failed" });
         }
-        : undefined,
+      },
     })),
   ];
 
@@ -2168,20 +2166,19 @@ export default function PurchaseOrdersPage() {
                   <TableHead className="w-10 pl-2"><Checkbox checked={false} /></TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Date</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Purchase Order #</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Source Order #</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Reference #</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Vendor Name</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Status</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Billed Status</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-right">Amount</TableHead>
                   <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide">Delivery Date</TableHead>
-                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center w-14">PDF</TableHead>
+                  <TableHead className="text-xs font-bold text-gray-500 uppercase tracking-wide text-center w-16">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredList.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={11} className="py-14 text-center">
+                    <TableCell colSpan={10} className="py-14 text-center">
                       <div className="flex flex-col items-center gap-3 text-gray-400">
                         <FileText size={36} className="text-gray-300" />
                         <p className="text-sm font-medium">{search.trim() ? "No purchase orders match your search" : "No purchase orders yet"}</p>
@@ -2213,7 +2210,6 @@ export default function PurchaseOrdersPage() {
                         </button>
                         {o.source === "system" && <span className="ml-1.5 text-xs bg-purple-100 text-purple-600 px-1.5 py-0.5 rounded-full">Order</span>}
                       </TableCell>
-                      <TableCell className="text-sm text-gray-700 py-3.5">{o.sourceOrderNumber}</TableCell>
                       <TableCell className="text-sm text-gray-600 py-3.5">{o.referenceNumber}</TableCell>
                       <TableCell className="py-3.5">
                         <div className="flex items-center gap-2">
@@ -2233,13 +2229,51 @@ export default function PurchaseOrdersPage() {
                         {o.overdueDays > 0 && <p className="text-xs text-red-500">Overdue by {o.overdueDays}d</p>}
                       </TableCell>
                       <TableCell className="py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                        {o.onDownload ? (
-                          <button onClick={o.onDownload} title="Download PDF" className="inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-red-50 text-red-500 hover:text-red-700 transition-colors">
-                            <Download size={14} />
-                          </button>
-                        ) : (
-                          <span className="text-xs text-gray-300">—</span>
-                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${o.poNumber}`}
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-md hover:bg-gray-100 text-gray-600 transition-colors"
+                            >
+                              <MoreVertical size={16} />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-48">
+                            <DropdownMenuItem
+                              disabled={o.entry.status === "CANCELLED"}
+                              onClick={() => navigate(`/transactions/purchase/purchase-orders/${o.poNumber}/edit`)}
+                            >
+                              <Pencil size={14} className="mr-2" /> Edit PO
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={!o.onDownload}
+                              onClick={() => { o.onDownload?.(); }}
+                            >
+                              <Download size={14} className="mr-2" /> Download PDF
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={saving || o.entry.status === "CANCELLED" || o.entry.status === "PENDING_APPROVAL" || o.billedStatus === "BILLED"}
+                              onClick={() => { void convertToBill(o.entry); }}
+                            >
+                              <ReceiptText size={14} className="mr-2" /> Convert to Bill
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={sendingEmail || o.entry.status === "CANCELLED"}
+                              onClick={() => { void handleSendPoEmail(o.entry); }}
+                            >
+                              <Mail size={14} className="mr-2" /> Send PO to Vendor
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={saving || o.entry.status === "CANCELLED"}
+                              className="text-red-600 focus:text-red-600"
+                              onClick={() => { void cancelOrder(o.entry); }}
+                            >
+                              <X size={14} className="mr-2" /> Cancel PO
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </TableCell>
                     </TableRow>
                   ))
