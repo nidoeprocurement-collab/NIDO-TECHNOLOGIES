@@ -239,6 +239,21 @@ export async function saveVendorBillInSupabase(
   items: Array<Record<string, unknown>> = [],
 ): Promise<DbVendorBillRow> {
   assertSupabaseFrom();
+  let resolvedPoId =
+    bill.purchase_order_id && isSupabaseUuid(bill.purchase_order_id)
+      ? bill.purchase_order_id
+      : null;
+  if (!resolvedPoId && bill.po_number) {
+    const { data: poRow } = await supabase
+      .from('purchase_orders')
+      .select('id')
+      .eq('po_number', bill.po_number)
+      .maybeSingle();
+    const candidateId = (poRow as { id?: string } | null)?.id;
+    if (candidateId && isSupabaseUuid(candidateId)) {
+      resolvedPoId = candidateId;
+    }
+  }
   const { data, error } = await supabase
     .from('vendor_bills')
     .upsert(
@@ -250,7 +265,7 @@ export async function saveVendorBillInSupabase(
         vendor_invoice_number: bill.vendor_invoice_number ?? null,
         bill_date: bill.bill_date || new Date().toISOString().slice(0, 10),
         due_date: bill.due_date ?? null,
-        purchase_order_id: bill.purchase_order_id && isSupabaseUuid(bill.purchase_order_id) ? bill.purchase_order_id : null,
+        purchase_order_id: resolvedPoId,
         po_number: bill.po_number ?? null,
         grn_number: bill.grn_number ?? null,
         subtotal: Number(bill.subtotal) || 0,
@@ -1002,7 +1017,35 @@ export async function verifyVendorBillThreeWayMatchInSupabase(
     p_bill_id: billId,
   });
   if (error) throw new Error(error.message || 'Unable to verify 3-way match.');
-  return data as ThreeWayMatchResult;
+  const result = data as ThreeWayMatchResult;
+  if (result?.status === 'unlinked' && typeof (supabase as { from?: unknown })?.from === 'function') {
+    const { data: billRow } = await supabase
+      .from('vendor_bills')
+      .select('id,po_number,purchase_order_id')
+      .eq('id', billId)
+      .maybeSingle();
+    const row = billRow as { po_number?: string | null; purchase_order_id?: string | null } | null;
+    if (row && !row.purchase_order_id && row.po_number) {
+      const { data: poRow } = await supabase
+        .from('purchase_orders')
+        .select('id')
+        .eq('po_number', row.po_number)
+        .maybeSingle();
+      const poUuid = (poRow as { id?: string } | null)?.id;
+      if (poUuid && isSupabaseUuid(poUuid)) {
+        await supabase
+          .from('vendor_bills')
+          .update({ purchase_order_id: poUuid })
+          .eq('id', billId);
+        const { data: retryData, error: retryErr } = await supabase.rpc(
+          'verify_vendor_bill_three_way_match',
+          { p_bill_id: billId },
+        );
+        if (!retryErr && retryData) return retryData as ThreeWayMatchResult;
+      }
+    }
+  }
+  return result;
 }
 
 export interface FinancialReconciliationSummary {

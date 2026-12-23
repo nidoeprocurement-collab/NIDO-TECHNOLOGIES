@@ -1164,9 +1164,11 @@ export default function BillsPage() {
             const matchedVendorId =
               target.vendorId ||
               vendors.find((v) => v.name === target.vendorName)?.id;
-            const matchedPoId = purchaseOrders.find(
+            const matchedPo = purchaseOrders.find(
               (po) => po.poNumber === (target.sourcePurchaseOrderId || target.orderNumber),
-            )?.id;
+            );
+            const matchedPoId =
+              (matchedPo as { dbPoId?: string } | undefined)?.dbPoId || matchedPo?.id;
             const mappedItems = billItems
               .filter((it) => String(it.itemDetails || "").trim() || Number(it.rate) > 0)
               .map((it) => {
