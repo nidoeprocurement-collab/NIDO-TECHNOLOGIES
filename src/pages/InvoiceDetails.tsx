@@ -15,7 +15,7 @@ import { downloadInvoicePdf } from '@/lib/invoicePdf';
 import { loadClientInvoiceByIdFromSupabase } from '@/lib/financeApi';
 import { supabase } from '@/lib/supabase';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
-import { getActiveReceipts, type PaymentReceipt } from '@/lib/paymentReceiptStore';
+import { getActiveReceipts, hydratePaymentReceiptsFromSupabase, type PaymentReceipt } from '@/lib/paymentReceiptStore';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatCurrency } from '@/lib/formatters';
 import { getAvailabilityLabel } from '@/lib/productCommercialTerms';
@@ -167,6 +167,13 @@ export default function InvoiceDetails() {
       );
     };
     refresh();
+    void hydratePaymentReceiptsFromSupabase()
+      .then((allReceipts) => {
+        setPaymentReceipts(
+          allReceipts.filter((receipt) => !receipt.archived && receipt.invoiceNumber === invoice.invoiceNumber),
+        );
+      })
+      .catch(() => undefined);
     window.addEventListener('nidoPaymentReceiptsUpdated', refresh);
     return () => window.removeEventListener('nidoPaymentReceiptsUpdated', refresh);
   }, [invoice?.invoiceNumber]);
@@ -344,6 +351,26 @@ export default function InvoiceDetails() {
   };
 
   const closeActions = () => setActionsOpen(false);
+  const totalPaymentsReceived =
+    (invoice.payments || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0) +
+    paymentReceipts.reduce((sum, r) => sum + (Number(r.amountReceived) || 0), 0);
+  const balanceAmount = Math.max(0, (Number(invoice.grandTotal) || 0) - totalPaymentsReceived);
+  const hasPaymentReceipt =
+    paymentReceipts.length > 0 ||
+    (invoice.payments?.length ?? 0) > 0 ||
+    balanceAmount <= 0 ||
+    invoice.status === 'Paid';
+  const openPaymentReceiptForm = () => {
+    closeActions();
+    navigate('/sales/payment-receipts/create', {
+      state: {
+        customerName: invoice.clientName,
+        invoiceNumber: invoice.invoiceNumber,
+        amount: balanceAmount,
+        email: invoice.clientContacts?.[0] || invoice.clientContact || '',
+      },
+    });
+  };
   const handleConvertToInvoice = async () => {
     try {
       const converted = await convertProformaToInvoiceInSupabase(invoice.id);
@@ -427,22 +454,33 @@ export default function InvoiceDetails() {
                 {invoice.status === 'Sent' && (() => {
                   const reminderAvailability = getInvoiceReminderAvailability(invoice);
                   return (
-                    <button
-                      type="button"
-                      onClick={() => { closeActions(); sendReminder(); }}
-                      disabled={sending || !reminderAvailability.canSend}
-                      title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Send size={15} /> Send Reminder
-                      </span>
-                      {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
-                        <span className="text-[11px] font-medium text-amber-700/80">
-                          in {reminderAvailability.remainingDays}d
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => { if (!hasPaymentReceipt) openPaymentReceiptForm(); }}
+                        disabled={hasPaymentReceipt}
+                        title={hasPaymentReceipt ? 'Payment receipt already generated for this invoice' : 'Generate payment receipt'}
+                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm ${hasPaymentReceipt ? 'cursor-not-allowed text-gray-400 opacity-60' : 'text-emerald-700 hover:bg-emerald-50'}`}
+                      >
+                        <Receipt size={15} /> {hasPaymentReceipt ? 'Payment Receipt Generated' : 'Generate Payment Receipt'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { closeActions(); sendReminder(); }}
+                        disabled={sending || !reminderAvailability.canSend}
+                        title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Send size={15} /> Send Reminder
                         </span>
-                      )}
-                    </button>
+                        {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
+                          <span className="text-[11px] font-medium text-amber-700/80">
+                            in {reminderAvailability.remainingDays}d
+                          </span>
+                        )}
+                      </button>
+                    </>
                   );
                 })()}
                 {invoice.status === 'Proforma Invoice' && (
