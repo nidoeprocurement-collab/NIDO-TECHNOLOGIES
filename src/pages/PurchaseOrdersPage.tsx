@@ -1423,8 +1423,8 @@ export default function PurchaseOrdersPage() {
   if (isFormMode) {
     const editingPoObj = editingId
       ? manualOrders.find((o) => o.id === editingId || o.poNumber === editingId) ||
-        systemOrders.map(storedPOToManualEntry).find((o) => o.id === editingId || o.poNumber === editingId) ||
-        (hydratedDetailOrder && (hydratedDetailOrder.id === editingId || hydratedDetailOrder.poNumber === editingId) ? hydratedDetailOrder : null)
+      systemOrders.map(storedPOToManualEntry).find((o) => o.id === editingId || o.poNumber === editingId) ||
+      (hydratedDetailOrder && (hydratedDetailOrder.id === editingId || hydratedDetailOrder.poNumber === editingId) ? hydratedDetailOrder : null)
       : null;
     return (
       <div className="min-h-screen bg-gray-50">
@@ -2254,7 +2254,7 @@ export default function PurchaseOrdersPage() {
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={saving || o.entry.status === "CANCELLED" || o.entry.status === "PENDING_APPROVAL" || o.billedStatus === "BILLED"}
-                              onClick={() => { void convertToBill(o.entry); }}
+                              onClick={() => navigate("/transactions/purchase/bills/new", { state: { fromPo: o.entry } })}
                             >
                               <ReceiptText size={14} className="mr-2" /> Convert to Bill
                             </DropdownMenuItem>

@@ -853,24 +853,24 @@ export default function BillsPage() {
           paymentMade: Number(row.amount_paid) || 0,
           items: dbItems.length
             ? dbItems.map((it, idx) => {
-                const qty = Number(it.quantity) || 0;
-                const unitPrice = Number(it.unit_price) || 0;
-                const base = qty * unitPrice;
-                const discAmt = Number(it.discount) || 0;
-                const discPct = base > 0 && discAmt > 0 ? Math.round((discAmt / base) * 10000) / 100 : 0;
-                const itemMeta = (it as { metadata?: Record<string, unknown> }).metadata || {};
-                return {
-                  id: String(it.id ?? `${row.id}-item-${idx}`),
-                  itemDetails: String(it.description ?? ""),
-                  account: String(itemMeta.account ?? ""),
-                  hsnSac: String(it.hsn_sac ?? ""),
-                  quantity: qty,
-                  rate: unitPrice,
-                  discount: discPct,
-                  taxPercent: Number(it.gst_rate) || 0,
-                  customerName: String(itemMeta.customerName ?? ""),
-                };
-              })
+              const qty = Number(it.quantity) || 0;
+              const unitPrice = Number(it.unit_price) || 0;
+              const base = qty * unitPrice;
+              const discAmt = Number(it.discount) || 0;
+              const discPct = base > 0 && discAmt > 0 ? Math.round((discAmt / base) * 10000) / 100 : 0;
+              const itemMeta = (it as { metadata?: Record<string, unknown> }).metadata || {};
+              return {
+                id: String(it.id ?? `${row.id}-item-${idx}`),
+                itemDetails: String(it.description ?? ""),
+                account: String(itemMeta.account ?? ""),
+                hsnSac: String(it.hsn_sac ?? ""),
+                quantity: qty,
+                rate: unitPrice,
+                discount: discPct,
+                taxPercent: Number(it.gst_rate) || 0,
+                customerName: String(itemMeta.customerName ?? ""),
+              };
+            })
             : [newItem(`item-${row.id}`)],
           tdsType: rawMeta.tds_type === "TCS" ? "TCS" : "TDS",
           tdsPercent: Number(rawMeta.tds_percent) || 0,
@@ -974,10 +974,10 @@ export default function BillsPage() {
         prev.map((b) =>
           b.id === selectedBill.id
             ? {
-                ...b,
-                vendorAddress: b.vendorAddress || resolvedAddress,
-                vendorGstin: b.vendorGstin || resolvedGstin || undefined,
-              }
+              ...b,
+              vendorAddress: b.vendorAddress || resolvedAddress,
+              vendorGstin: b.vendorGstin || resolvedGstin || undefined,
+            }
             : b,
         ),
       );
@@ -1008,10 +1008,10 @@ export default function BillsPage() {
           prev.map((b) =>
             b.id === selectedBill.id
               ? {
-                  ...b,
-                  vendorAddress: b.vendorAddress || po.vendorAddress || resolvedAddress,
-                  items: hydratedItems,
-                }
+                ...b,
+                vendorAddress: b.vendorAddress || po.vendorAddress || resolvedAddress,
+                items: hydratedItems,
+              }
               : b,
           ),
         );
@@ -1046,7 +1046,72 @@ export default function BillsPage() {
   }, [selectedBill]);
 
   useEffect(() => {
-    if (createMode) { setEditingId(null); setForm({ ...blankForm(), billNumber: nextBillNumber(bills) }); return; }
+    if (createMode) {
+      setEditingId(null);
+      const baseForm = { ...blankForm(), billNumber: nextBillNumber(bills) };
+      const fromPo = (location.state as { fromPo?: any } | null)?.fromPo;
+      if (!fromPo) {
+        setForm(baseForm);
+        return;
+      }
+      const matchedVendor = vendors.find(
+        (v) =>
+          (fromPo.vendorId && v.id === fromPo.vendorId) ||
+          (fromPo.vendorName && v.name.trim().toLowerCase() === String(fromPo.vendorName).trim().toLowerCase()),
+      );
+      const rawItems = Array.isArray(fromPo.items) ? fromPo.items : [];
+      const mappedItems = rawItems.map((it: any, idx: number) => ({
+        ...newItem(`bill-item-${Date.now()}-${idx}`),
+        itemDetails: it.itemName || it.item || "",
+        account: it.account || it.category || "",
+        hsnSac: it.hsnSac || it.hsnCode || "",
+        quantity: Number(it.quantity ?? it.qty) || 1,
+        rate: Number(it.rate ?? it.unitPrice) || 0,
+        discount: Number(fromPo.discountPercent) || 0,
+        taxPercent: Number(it.taxPercent ?? it.gstPct) || 18,
+      }));
+      const vendorAddr = matchedVendor?.address || fromPo.vendorAddress || "";
+      setForm({
+        ...baseForm,
+        vendorId: matchedVendor?.id || fromPo.vendorId || "",
+        vendorName: matchedVendor?.name || fromPo.vendorName || "",
+        vendorAddress: vendorAddr,
+        vendorBillingAddress: vendorAddr,
+        vendorShippingAddress: vendorAddr,
+        vendorGstin: matchedVendor?.gstin || fromPo.vendorGstin || "",
+        orderNumber: fromPo.poNumber || "",
+        sourcePurchaseOrderId: fromPo.poNumber || "",
+        referenceNumber: fromPo.referenceNumber || "",
+        paymentTerms: fromPo.paymentTerms || baseForm.paymentTerms,
+        notes: fromPo.notes || "",
+        adjustment: Number(fromPo.adjustment) || 0,
+        items: mappedItems.length > 0 ? mappedItems : baseForm.items,
+      });
+      if (mappedItems.length === 0 && fromPo.poNumber) {
+        void loadPurchaseOrderByNumberFromSupabase(fromPo.poNumber)
+          .then((detailedPo) => {
+            if (!detailedPo?.items?.length) return;
+            const detailedLines = detailedPo.items
+              .filter((line) => String(line.status || "").trim().toLowerCase() !== "cancelled")
+              .map((line, idx) => ({
+                ...newItem(`bill-item-${Date.now()}-${line.subOrderId || idx}`),
+                itemDetails: line.item,
+                account: line.category || "",
+                hsnSac: line.hsnCode || "",
+                quantity: line.qty,
+                rate: line.unitPrice,
+                taxPercent: line.gstPct ?? ((detailedPo.sgstPct || 0) + (detailedPo.cgstPct || 18)),
+                productType: line.productType,
+                commercialTerms: line.commercialTerms,
+              }));
+            if (detailedLines.length > 0) {
+              setForm((curr) => ({ ...curr, items: detailedLines }));
+            }
+          })
+          .catch(() => undefined);
+      }
+      return;
+    }
     if (editMode && selectedBill) {
       setEditingId(selectedBill.id);
       const orgDelivery = getDefaultOrgDeliveryInfo();
@@ -1586,7 +1651,7 @@ export default function BillsPage() {
               </button>
               <button type="button" onClick={() => saveBill("OPEN")} disabled={saving} className="flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50">
                 <Save size={14} />
-                {saving ? "Saving…" : "Save as Open"}
+                {saving ? "Saving…" : "Save"}
               </button>
             </div>
           </div>
@@ -2265,7 +2330,7 @@ export default function BillsPage() {
           {/* Bottom action bar */}
           <div className="flex items-center gap-3 mt-2 pt-5 border-t border-gray-200">
             <button type="button" onClick={() => saveBill("OPEN")} disabled={saving} className="flex items-center gap-1.5 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50">
-              <Save size={14} />{saving ? "Saving…" : "Save as Open"}
+              <Save size={14} />{saving ? "Saving…" : "Save"}
             </button>
             <button type="button" onClick={() => saveBill("DRAFT")} disabled={saving} className="px-5 py-2.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50">
               Save as Draft
