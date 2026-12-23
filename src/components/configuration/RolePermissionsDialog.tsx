@@ -113,7 +113,9 @@ export default function RolePermissionsDialog({ open, onOpenChange, role, onSave
         selectedPlatformModules.map(module => module.label.trim().toLowerCase()),
       );
       const configuredLegacyModules = builtInsAndCustom.filter(module =>
-        Object.prototype.hasOwnProperty.call(perms, module.key) &&
+        (Object.prototype.hasOwnProperty.call(perms, module.key) ||
+          module.key === 'procurement_order_reassignment' ||
+          module.key === 'vendor_order_reassignment') &&
         !selectedPlatformLabels.has(module.label.trim().toLowerCase()),
       );
       const allRoleModules = superAdmin
