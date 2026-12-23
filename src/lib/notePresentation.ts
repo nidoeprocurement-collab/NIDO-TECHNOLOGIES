@@ -152,8 +152,8 @@ export function extractNoteTimestampMs(note: {
 }
 
 /**
- * Deduplicate notes by id and sort sequentially (oldest -> newest)
- * so Order Details and Vendor Order Detail show the exact same timeline.
+ * Deduplicate notes by id and sort newest -> oldest
+ * so Order Details and Vendor Order Detail show the most recent updates on top.
  */
 export function sortNotesSequentially<
   T extends { id?: string; createdAt?: string; date?: string },
@@ -168,8 +168,8 @@ export function sortNotesSequentially<
     deduped.push(item);
   }
   return deduped.sort((a, b) => {
-    const diff = extractNoteTimestampMs(a) - extractNoteTimestampMs(b);
+    const diff = extractNoteTimestampMs(b) - extractNoteTimestampMs(a);
     if (diff !== 0) return diff;
-    return String(a.id || "").localeCompare(String(b.id || ""));
+    return String(b.id || "").localeCompare(String(a.id || ""));
   });
 }

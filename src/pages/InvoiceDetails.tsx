@@ -19,6 +19,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { formatCurrency } from '@/lib/formatters';
 import { getAvailabilityLabel } from '@/lib/productCommercialTerms';
 import { DIGITAL_PRODUCT_HEADERS, getDocumentProductPresentation, isDigitalDocumentProduct } from '@/lib/productDocumentRules';
+import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 
 function fmt(value: number) {
@@ -56,6 +57,7 @@ function invoiceStatusLabel(invoice: StoredInvoice) {
 
 export default function InvoiceDetails() {
   const { currencySymbol } = useI18n();
+  const { isClientPortalUser } = useAuth();
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [invoice, setInvoice] = useState<StoredInvoice | null>(null);
@@ -324,7 +326,7 @@ export default function InvoiceDetails() {
       {/* Header card */}
       <div className="flex items-start justify-between gap-3 bg-white rounded-lg border border-gray-200 p-4 sm:p-5">
         <div className="flex items-start gap-4">
-          <button onClick={() => navigate('/sales/invoices')} className="p-2 hover:bg-gray-100 rounded-lg mt-0.5">
+          <button onClick={() => navigate(isClientPortalUser ? '/portal/invoices' : '/sales/invoices')} className="p-2 hover:bg-gray-100 rounded-lg mt-0.5">
             <ArrowLeft size={20} className="text-gray-600" />
           </button>
           <div>
@@ -337,76 +339,86 @@ export default function InvoiceDetails() {
             <p className="text-sm text-gray-600 mt-0.5">Total: <span className="font-semibold text-gray-900">{fmt(invoice.grandTotal)}</span></p>
           </div>
         </div>
-        <div className="relative">
+        {isClientPortalUser ? (
           <button
             type="button"
-            onClick={() => setActionsOpen((open) => !open)}
-            aria-label="Invoice actions"
-            aria-expanded={actionsOpen}
-            className="p-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50"
+            onClick={() => downloadInvoicePdf(invoice)}
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
           >
-            <MoreVertical size={20} />
+            <Download size={15} /> Download PDF
           </button>
-          {actionsOpen && (
-            <div
-              className="absolute right-0 top-full z-20 mt-2 w-56 rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
-              onClick={(event) => event.stopPropagation()}
+        ) : (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setActionsOpen((open) => !open)}
+              aria-label="Invoice actions"
+              aria-expanded={actionsOpen}
+              className="p-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50"
             >
-              <button
-                type="button"
-                onClick={() => { closeActions(); navigate(`/sales/invoices/${invoice.id}/edit`); }}
-                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50"
+              <MoreVertical size={20} />
+            </button>
+            {actionsOpen && (
+              <div
+                className="absolute right-0 top-full z-20 mt-2 w-56 rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+                onClick={(event) => event.stopPropagation()}
               >
-                <Edit size={15} /> Edit
-              </button>
-              <button
-                type="button"
-                onClick={() => { closeActions(); downloadInvoicePdf(invoice); }}
-                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50"
-              >
-                <Download size={15} /> Download PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => { closeActions(); markSentAndEmail(); }}
-                disabled={sending}
-                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Send size={15} /> {sending ? 'Sending…' : invoice.status === 'Proforma Invoice' ? 'Send Proforma Invoice' : 'Send Invoice'}
-              </button>
-              {invoice.status === 'Sent' && (() => {
-                const reminderAvailability = getInvoiceReminderAvailability(invoice);
-                return (
-                  <button
-                    type="button"
-                    onClick={() => { closeActions(); sendReminder(); }}
-                    disabled={sending || !reminderAvailability.canSend}
-                    title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Send size={15} /> Send Reminder
-                    </span>
-                    {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
-                      <span className="text-[11px] font-medium text-amber-700/80">
-                        in {reminderAvailability.remainingDays}d
-                      </span>
-                    )}
-                  </button>
-                );
-              })()}
-              {invoice.status === 'Proforma Invoice' && (
                 <button
                   type="button"
-                  onClick={handleConvertToInvoice}
-                  className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-blue-700 hover:bg-blue-50"
+                  onClick={() => { closeActions(); navigate(`/sales/invoices/${invoice.id}/edit`); }}
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50"
                 >
-                  <ArrowRight size={15} /> Convert to Invoice
+                  <Edit size={15} /> Edit
                 </button>
-              )}
-            </div>
-          )}
-        </div>
+                <button
+                  type="button"
+                  onClick={() => { closeActions(); downloadInvoicePdf(invoice); }}
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50"
+                >
+                  <Download size={15} /> Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { closeActions(); markSentAndEmail(); }}
+                  disabled={sending}
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Send size={15} /> {sending ? 'Sending…' : invoice.status === 'Proforma Invoice' ? 'Send Proforma Invoice' : 'Send Invoice'}
+                </button>
+                {invoice.status === 'Sent' && (() => {
+                  const reminderAvailability = getInvoiceReminderAvailability(invoice);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => { closeActions(); sendReminder(); }}
+                      disabled={sending || !reminderAvailability.canSend}
+                      title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-amber-700 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Send size={15} /> Send Reminder
+                      </span>
+                      {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
+                        <span className="text-[11px] font-medium text-amber-700/80">
+                          in {reminderAvailability.remainingDays}d
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
+                {invoice.status === 'Proforma Invoice' && (
+                  <button
+                    type="button"
+                    onClick={handleConvertToInvoice}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-blue-700 hover:bg-blue-50"
+                  >
+                    <ArrowRight size={15} /> Convert to Invoice
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
       {/* Tabs */}
       <div className="flex gap-5 border-b border-gray-200 overflow-x-auto">

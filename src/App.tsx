@@ -1257,6 +1257,16 @@ function AppRoutes() {
                   </ClientPortalRoute>
                 }
               />
+              <Route
+                path="portal/invoices/:id"
+                element={
+                  <ClientPortalRoute>
+                    <PageErrorBoundary title="Invoice details failed to load" resetKey={location.pathname}>
+                      <InvoiceDetails />
+                    </PageErrorBoundary>
+                  </ClientPortalRoute>
+                }
+              />
               {/* Services */}
               <Route
                 path="portal/my-services"

@@ -663,37 +663,41 @@ export default function InvoicePage() {
     <div className="space-y-6" onClick={() => { setHeaderMenuOpen(false); setRowMenu(null); }}>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="text-sm text-gray-500 mb-1">Create and manage client invoices</p>
+          <p className="text-sm text-gray-500 mb-1">
+            {isClientPortalUser ? 'View and download your invoices' : 'Create and manage client invoices'}
+          </p>
           <h1 className="text-2xl font-bold text-gray-900">Invoices</h1>
         </div>
-        <div className="relative" onClick={(event) => event.stopPropagation()}>
-          <button onClick={() => setHeaderMenuOpen((v) => !v)} className="p-2 hover:bg-gray-100 rounded-lg">
-            <MoreVertical size={20} className="text-gray-600" />
-          </button>
-          {headerMenuOpen && (
-            <div className="absolute right-0 mt-2 w-52 bg-white border border-gray-200 rounded-lg shadow-lg py-2 z-50">
-              <button
-                onClick={() => { navigate('/sales/invoices/new'); setHeaderMenuOpen(false); }}
-                className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-              >
-                <Plus size={16} /> New Invoice
-              </button>
-              <button
-                onClick={() => { exportCsv(); setHeaderMenuOpen(false); }}
-                className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-              >
-                <FileDown size={16} /> Export CSV
-              </button>
-              <div className="my-1 border-t border-gray-100" />
-              <button
-                onClick={() => { setShowArchived(true); setHeaderMenuOpen(false); }}
-                className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-              >
-                <Archive size={16} className="text-amber-600" /> Archived Invoices
-              </button>
-            </div>
-          )}
-        </div>
+        {!isClientPortalUser && (
+          <div className="relative" onClick={(event) => event.stopPropagation()}>
+            <button onClick={() => setHeaderMenuOpen((v) => !v)} className="p-2 hover:bg-gray-100 rounded-lg">
+              <MoreVertical size={20} className="text-gray-600" />
+            </button>
+            {headerMenuOpen && (
+              <div className="absolute right-0 mt-2 w-52 bg-white border border-gray-200 rounded-lg shadow-lg py-2 z-50">
+                <button
+                  onClick={() => { navigate('/sales/invoices/new'); setHeaderMenuOpen(false); }}
+                  className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                >
+                  <Plus size={16} /> New Invoice
+                </button>
+                <button
+                  onClick={() => { exportCsv(); setHeaderMenuOpen(false); }}
+                  className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                >
+                  <FileDown size={16} /> Export CSV
+                </button>
+                <div className="my-1 border-t border-gray-100" />
+                <button
+                  onClick={() => { setShowArchived(true); setHeaderMenuOpen(false); }}
+                  className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                >
+                  <Archive size={16} className="text-amber-600" /> Archived Invoices
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="border-b border-gray-200">
@@ -828,7 +832,7 @@ export default function InvoicePage() {
                       <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{invoice.invoiceDate}</td>
                       <td className="px-4 py-3 text-sm">
                         <button
-                          onClick={() => navigate(`/sales/invoices/${invoice.id}`)}
+                          onClick={() => navigate(`${isClientPortalUser ? '/portal/invoices' : '/sales/invoices'}/${invoice.id}`)}
                           className="text-blue-600 hover:underline font-semibold"
                         >
                           {displayNumber(invoice.invoiceNumber, prefix)}
@@ -880,73 +884,79 @@ export default function InvoicePage() {
             style={{ top: rowMenu.top, right: rowMenu.right }}
           >
             <button
-              onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}`); setRowMenu(null); }}
+              onClick={() => { navigate(`${isClientPortalUser ? '/portal/invoices' : '/sales/invoices'}/${rowMenu.invoice.id}`); setRowMenu(null); }}
               className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
             >
               <Eye size={15} /> View Details
             </button>
-            <button
-              onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}/edit`); setRowMenu(null); }}
-              className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
-            >
-              <Edit size={15} /> Edit
-            </button>
+            {!isClientPortalUser && (
+              <button
+                onClick={() => { navigate(`/sales/invoices/${rowMenu.invoice.id}/edit`); setRowMenu(null); }}
+                className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+              >
+                <Edit size={15} /> Edit
+              </button>
+            )}
             <button
               onClick={() => { const target = rowMenu.invoice; setRowMenu(null); void ensureFullInvoice(target).then((full) => downloadInvoicePdf(full)); }}
               className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
             >
               <FileText size={15} /> Download PDF
             </button>
-            <button
-              onClick={() => sendDocumentEmail(rowMenu.invoice, 'invoice')}
-              disabled={sendingInvoiceId === `${rowMenu.invoice.id}:invoice`}
-              className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:invoice`
-                ? 'Sending…'
-                : rowMenu.invoice.status === 'Proforma Invoice' ? 'Send Proforma Invoice' : 'Send Invoice'}
-            </button>
-            {rowMenu.invoice.status === 'Sent' && (
+            {!isClientPortalUser && (
               <>
                 <button
-                  onClick={() => openPaymentReceiptForm(rowMenu.invoice)}
-                  className="w-full px-3 py-2 text-left text-sm text-emerald-700 hover:bg-emerald-50 flex items-center gap-2"
+                  onClick={() => sendDocumentEmail(rowMenu.invoice, 'invoice')}
+                  disabled={sendingInvoiceId === `${rowMenu.invoice.id}:invoice`}
+                  className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Receipt size={15} /> Generate Payment Receipt
+                  <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:invoice`
+                    ? 'Sending…'
+                    : rowMenu.invoice.status === 'Proforma Invoice' ? 'Send Proforma Invoice' : 'Send Invoice'}
                 </button>
-                <button
-                  onClick={() => sendDocumentEmail(rowMenu.invoice, 'reminder')}
-                  disabled={sendingInvoiceId === `${rowMenu.invoice.id}:reminder` || !reminderAvailability.canSend}
-                  title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
-                  className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center justify-between gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <span className="flex items-center gap-2">
-                    <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:reminder` ? 'Sending…' : 'Send Reminder'}
-                  </span>
-                  {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
-                    <span className="text-[11px] font-medium text-amber-700/80">
-                      in {reminderAvailability.remainingDays}d
-                    </span>
+                {rowMenu.invoice.status === 'Sent' && (
+                  <>
+                    <button
+                      onClick={() => openPaymentReceiptForm(rowMenu.invoice)}
+                      className="w-full px-3 py-2 text-left text-sm text-emerald-700 hover:bg-emerald-50 flex items-center gap-2"
+                    >
+                      <Receipt size={15} /> Generate Payment Receipt
+                    </button>
+                    <button
+                      onClick={() => sendDocumentEmail(rowMenu.invoice, 'reminder')}
+                      disabled={sendingInvoiceId === `${rowMenu.invoice.id}:reminder` || !reminderAvailability.canSend}
+                      title={reminderAvailability.canSend ? 'Send payment reminder email to client' : reminderAvailability.reason}
+                      className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center justify-between gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Send size={15} /> {sendingInvoiceId === `${rowMenu.invoice.id}:reminder` ? 'Sending…' : 'Send Reminder'}
+                      </span>
+                      {!reminderAvailability.canSend && reminderAvailability.remainingDays > 0 && (
+                        <span className="text-[11px] font-medium text-amber-700/80">
+                          in {reminderAvailability.remainingDays}d
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+                {rowMenu.invoice.status === 'Proforma Invoice' &&
+                  !invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) && (
+                    <button
+                      onClick={() => handleConvertProforma(rowMenu.invoice)}
+                      className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2"
+                    >
+                      <ArrowRight size={15} /> Convert to Invoice
+                    </button>
                   )}
+                <div className="my-1 border-t border-gray-100" />
+                <button
+                  onClick={() => { setArchiveTarget(rowMenu.invoice); setRowMenu(null); }}
+                  className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center gap-2"
+                >
+                  <Archive size={15} /> Archive
                 </button>
               </>
             )}
-            {rowMenu.invoice.status === 'Proforma Invoice' &&
-              !invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) && (
-                <button
-                  onClick={() => handleConvertProforma(rowMenu.invoice)}
-                  className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2"
-                >
-                  <ArrowRight size={15} /> Convert to Invoice
-                </button>
-              )}
-            <div className="my-1 border-t border-gray-100" />
-            <button
-              onClick={() => { setArchiveTarget(rowMenu.invoice); setRowMenu(null); }}
-              className="w-full px-3 py-2 text-left text-sm text-amber-700 hover:bg-amber-50 flex items-center gap-2"
-            >
-              <Archive size={15} /> Archive
-            </button>
           </div>
         );
       })()}
