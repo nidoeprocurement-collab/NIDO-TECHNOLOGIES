@@ -13,6 +13,7 @@ import {
 } from '@/lib/invoiceStore';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
 import { loadClientInvoiceByIdFromSupabase } from '@/lib/financeApi';
+import { supabase } from '@/lib/supabase';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
 import { getActiveReceipts, type PaymentReceipt } from '@/lib/paymentReceiptStore';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -65,6 +66,44 @@ export default function InvoiceDetails() {
   const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceipt[]>([]);
   const [sending, setSending] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [isProformaConverted, setIsProformaConverted] = useState(false);
+
+  useEffect(() => {
+    if (!invoice?.id || invoice.status !== 'Proforma Invoice') {
+      setIsProformaConverted(false);
+      return;
+    }
+    let active = true;
+    try {
+      const localMatch =
+        typeof window !== 'undefined' &&
+        JSON.parse(localStorage.getItem('nido_all_invoices') || '[]').some(
+          (inv: { archived?: boolean; sourceProformaId?: string }) =>
+            !inv.archived && inv.sourceProformaId === invoice.id,
+        );
+      if (localMatch) {
+        setIsProformaConverted(true);
+      }
+    } catch {
+      // ignore malformed local cache
+    }
+    if (typeof (supabase as { from?: unknown })?.from === 'function') {
+      void supabase
+        .from('client_invoices')
+        .select('id')
+        .eq('source_proforma_id', invoice.id)
+        .eq('archived', false)
+        .limit(1)
+        .then(({ data }) => {
+          if (active && Array.isArray(data) && data.length > 0) {
+            setIsProformaConverted(true);
+          }
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [invoice?.id, invoice?.status]);
 
   useEffect(() => {
     if (!id) return;
@@ -409,10 +448,12 @@ export default function InvoiceDetails() {
                 {invoice.status === 'Proforma Invoice' && (
                   <button
                     type="button"
-                    onClick={handleConvertToInvoice}
-                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-blue-700 hover:bg-blue-50"
+                    disabled={isProformaConverted}
+                    title={isProformaConverted ? 'Already converted to an invoice' : 'Convert this proforma invoice to an invoice'}
+                    onClick={() => { if (!isProformaConverted) void handleConvertToInvoice(); }}
+                    className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm ${isProformaConverted ? 'cursor-not-allowed text-gray-400 opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
                   >
-                    <ArrowRight size={15} /> Convert to Invoice
+                    <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
                   </button>
                 )}
               </div>

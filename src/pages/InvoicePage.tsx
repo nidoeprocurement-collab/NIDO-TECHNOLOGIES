@@ -17,7 +17,8 @@ import {
   type InvoiceStatus,
   type StoredInvoice,
 } from '@/lib/invoiceStore';
-import { getActiveReceipts, type PaymentReceipt } from '@/lib/paymentReceiptStore';
+import { getActiveReceipts, hydratePaymentReceiptsFromSupabase, type PaymentReceipt } from '@/lib/paymentReceiptStore';
+import { supabase } from '@/lib/supabase';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
 import {
   hasAuthenticatedSupabaseSession,
@@ -330,6 +331,7 @@ export default function InvoicePage() {
   const [pageSize, setPageSize] = useState(20);
   const [totalCount, setTotalCount] = useState(0);
   const [serverPaymentSummary, setServerPaymentSummary] = useState<InvoicePaymentSummary | null>(null);
+  const [convertedProformaIds, setConvertedProformaIds] = useState<Set<string>>(() => new Set());
   const rowMenuRef = useRef<HTMLDivElement>(null);
 
   const refresh = () => {
@@ -346,10 +348,17 @@ export default function InvoicePage() {
         setInvoices(local);
         setTotalCount(local.length);
         setReceipts(getActiveReceipts());
+        setConvertedProformaIds(
+          new Set(
+            local
+              .filter((inv) => !inv.archived && inv.sourceProformaId)
+              .map((inv) => String(inv.sourceProformaId)),
+          ),
+        );
         return;
       }
       const clientFilter = isClientPortalUser ? user?.clientId ?? null : null;
-      const [res, summaryRes] = await Promise.all([
+      const [res, summaryRes, hydratedReceipts] = await Promise.all([
         loadClientInvoicesPageFromSupabase({
           page,
           pageSize,
@@ -365,11 +374,33 @@ export default function InvoicePage() {
           documentTab,
           force,
         }).catch(() => null),
+        hydratePaymentReceiptsFromSupabase().catch(() => getActiveReceipts()),
       ]);
       setInvoices(res.rows);
       setTotalCount(res.totalCount);
       if (summaryRes) setServerPaymentSummary(summaryRes);
-      setReceipts(getActiveReceipts());
+      setReceipts(hydratedReceipts);
+
+      const localConverted = getInvoices()
+        .filter((inv) => !inv.archived && inv.sourceProformaId)
+        .map((inv) => String(inv.sourceProformaId));
+      const nextConverted = new Set<string>(localConverted);
+      if (documentTab === 'proforma' && res.rows.length > 0 && typeof (supabase as { from?: unknown })?.from === 'function') {
+        const proformaIds = res.rows.map((r) => r.id).filter(Boolean);
+        if (proformaIds.length > 0) {
+          const { data: linkedInvoices } = await supabase
+            .from('client_invoices')
+            .select('source_proforma_id')
+            .in('source_proforma_id', proformaIds)
+            .eq('archived', false);
+          if (Array.isArray(linkedInvoices)) {
+            linkedInvoices.forEach((row: { source_proforma_id?: string | null }) => {
+              if (row.source_proforma_id) nextConverted.add(String(row.source_proforma_id));
+            });
+          }
+        }
+      }
+      setConvertedProformaIds(nextConverted);
     } catch (err) {
       setLoadInvoicesError(err instanceof Error ? err.message : 'Unable to load invoices from database.');
     } finally {
@@ -559,9 +590,10 @@ export default function InvoicePage() {
   };
 
   const handleConvertProforma = async (proforma: StoredInvoice) => {
-    const hasActiveConversion = invoices.some(
-      (invoice) => invoice.sourceProformaId === proforma.id,
-    );
+    const hasActiveConversion =
+      convertedProformaIds.has(proforma.id) ||
+      invoices.some((invoice) => invoice.sourceProformaId === proforma.id) ||
+      getInvoices().some((invoice) => !invoice.archived && invoice.sourceProformaId === proforma.id);
     if (hasActiveConversion) {
       setRowMenu(null);
       toast.info('This proforma invoice has already been converted.');
@@ -571,6 +603,7 @@ export default function InvoicePage() {
       const converted = await convertProformaToInvoiceInSupabase(proforma.id);
       setRowMenu(null);
       if (!converted) return;
+      setConvertedProformaIds((prev) => new Set(prev).add(proforma.id));
       setDocumentTab('invoice');
       setStatusFilter('all');
       toast.success(`Converted to invoice ${converted.invoiceNumber}.`);
@@ -877,6 +910,16 @@ export default function InvoicePage() {
       {/* Fixed-position row action menu */}
       {rowMenu && (() => {
         const reminderAvailability = getInvoiceReminderAvailability(rowMenu.invoice);
+        const { balanceAmount } = getInvoiceAmounts(rowMenu.invoice);
+        const isProformaConverted =
+          convertedProformaIds.has(rowMenu.invoice.id) ||
+          invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) ||
+          getInvoices().some((invoice) => !invoice.archived && invoice.sourceProformaId === rowMenu.invoice.id);
+        const hasPaymentReceipt =
+          receipts.some((r) => !r.archived && r.invoiceNumber === rowMenu.invoice.invoiceNumber) ||
+          (rowMenu.invoice.payments?.length ?? 0) > 0 ||
+          balanceAmount <= 0 ||
+          rowMenu.invoice.status === 'Paid';
         return (
           <div
             ref={rowMenuRef}
@@ -917,10 +960,12 @@ export default function InvoicePage() {
                 {rowMenu.invoice.status === 'Sent' && (
                   <>
                     <button
-                      onClick={() => openPaymentReceiptForm(rowMenu.invoice)}
-                      className="w-full px-3 py-2 text-left text-sm text-emerald-700 hover:bg-emerald-50 flex items-center gap-2"
+                      onClick={() => { if (!hasPaymentReceipt) openPaymentReceiptForm(rowMenu.invoice); }}
+                      disabled={hasPaymentReceipt}
+                      title={hasPaymentReceipt ? 'Payment receipt already generated for this invoice' : 'Generate payment receipt'}
+                      className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${hasPaymentReceipt ? 'text-gray-400 cursor-not-allowed opacity-60' : 'text-emerald-700 hover:bg-emerald-50'}`}
                     >
-                      <Receipt size={15} /> Generate Payment Receipt
+                      <Receipt size={15} /> {hasPaymentReceipt ? 'Payment Receipt Generated' : 'Generate Payment Receipt'}
                     </button>
                     <button
                       onClick={() => sendDocumentEmail(rowMenu.invoice, 'reminder')}
@@ -939,13 +984,14 @@ export default function InvoicePage() {
                     </button>
                   </>
                 )}
-                {rowMenu.invoice.status === 'Proforma Invoice' &&
-                  !invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) && (
+                {rowMenu.invoice.status === 'Proforma Invoice' && (
                     <button
-                      onClick={() => handleConvertProforma(rowMenu.invoice)}
-                      className="w-full px-3 py-2 text-left text-sm text-blue-700 hover:bg-blue-50 flex items-center gap-2"
+                      onClick={() => { if (!isProformaConverted) void handleConvertProforma(rowMenu.invoice); }}
+                      disabled={isProformaConverted}
+                      title={isProformaConverted ? 'Already converted to an invoice' : 'Convert this proforma invoice to a tax invoice'}
+                      className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${isProformaConverted ? 'text-gray-400 cursor-not-allowed opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
                     >
-                      <ArrowRight size={15} /> Convert to Invoice
+                      <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
                     </button>
                   )}
                 <div className="my-1 border-t border-gray-100" />
