@@ -2424,7 +2424,13 @@ export default function BillsPage() {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${selectedBill.id}/edit`)}>
+                <DropdownMenuItem
+                  disabled={selectedBill.paymentMade > 0 || selectedBill.status === "PAID"}
+                  onSelect={() => {
+                    if (selectedBill.paymentMade > 0 || selectedBill.status === "PAID") return;
+                    navigate(`/transactions/purchase/bills/${selectedBill.id}/edit`);
+                  }}
+                >
                   <Pencil className="mr-2 h-4 w-4" /> Edit Bill
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={handleDownloadPdf} disabled={pdfLoading}>
@@ -3009,7 +3015,13 @@ export default function BillsPage() {
                             <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${bill.id}`)}>
                               <Eye className="mr-2 h-4 w-4" /> View Details
                             </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => navigate(`/transactions/purchase/bills/${bill.id}/edit`)}>
+                            <DropdownMenuItem
+                              disabled={bill.paymentMade > 0 || bill.status === "PAID"}
+                              onSelect={() => {
+                                if (bill.paymentMade > 0 || bill.status === "PAID") return;
+                                navigate(`/transactions/purchase/bills/${bill.id}/edit`);
+                              }}
+                            >
                               <Pencil className="mr-2 h-4 w-4" /> Edit Bill
                             </DropdownMenuItem>
                             <DropdownMenuSub>
