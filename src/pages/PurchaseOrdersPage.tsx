@@ -1196,6 +1196,17 @@ export default function PurchaseOrdersPage() {
   const cancelOrder = async (overridePo?: PurchaseOrderEntry) => {
     const targetPo = overridePo || activeOrder;
     if (!targetPo) return;
+    if (
+      targetPo.billedStatus === "BILLED" ||
+      billedPoNumbers.has(targetPo.poNumber.toUpperCase())
+    ) {
+      toast({
+        variant: "destructive",
+        title: "Cannot cancel billed PO",
+        description: "A bill has already been generated for this Purchase Order.",
+      });
+      return;
+    }
     setSaving(true);
     try {
       const authenticated = await hasAuthenticatedSupabaseSession();
@@ -1884,6 +1895,11 @@ export default function PurchaseOrdersPage() {
                 size="sm"
                 variant="ghost"
                 className="h-8 text-xs text-gray-700 hover:bg-gray-100"
+                disabled={
+                  activeOrder.status === "CANCELLED" ||
+                  activeOrder.billedStatus === "BILLED" ||
+                  billedPoNumbers.has(activeOrder.poNumber.toUpperCase())
+                }
                 onClick={() => navigate(`/transactions/purchase/purchase-orders/${activeOrder.poNumber}/edit`)}
               >
                 <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
@@ -1950,7 +1966,14 @@ export default function PurchaseOrdersPage() {
                       <CheckCircle2 className="mr-2 h-3.5 w-3.5" /> Mark as Issued
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onSelect={() => setConfirmConvert(true)} disabled={activeOrder.status === "CANCELLED"}>
+                  <DropdownMenuItem
+                    onSelect={() => setConfirmConvert(true)}
+                    disabled={
+                      activeOrder.status === "CANCELLED" ||
+                      activeOrder.billedStatus === "BILLED" ||
+                      billedPoNumbers.has(activeOrder.poNumber.toUpperCase())
+                    }
+                  >
                     <ReceiptText className="mr-2 h-3.5 w-3.5" /> Convert to Bill
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={handleClonePo}>
@@ -1968,7 +1991,15 @@ export default function PurchaseOrdersPage() {
                       <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
                     </DropdownMenuItem>
                   ) : (
-                    <DropdownMenuItem onSelect={() => setConfirmCancel(true)} disabled={activeOrder.status === "CANCELLED"} className="text-red-600 focus:text-red-600">
+                    <DropdownMenuItem
+                      onSelect={() => setConfirmCancel(true)}
+                      disabled={
+                        activeOrder.status === "CANCELLED" ||
+                        activeOrder.billedStatus === "BILLED" ||
+                        billedPoNumbers.has(activeOrder.poNumber.toUpperCase())
+                      }
+                      className="text-red-600 focus:text-red-600"
+                    >
                       <Trash2 className="mr-2 h-3.5 w-3.5" /> Cancel PO
                     </DropdownMenuItem>
                   )}
@@ -2021,7 +2052,9 @@ export default function PurchaseOrdersPage() {
                 </Button>
               </div>
             </div>
-          ) : !["CANCELLED", "PENDING_APPROVAL", "REJECTED"].includes(activeOrder.status) && activeOrder.billedStatus === "YET TO BE BILLED" ? (
+          ) : !["CANCELLED", "PENDING_APPROVAL", "REJECTED"].includes(activeOrder.status) &&
+            activeOrder.billedStatus === "YET TO BE BILLED" &&
+            !billedPoNumbers.has(activeOrder.poNumber.toUpperCase()) ? (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3.5">
               <p className="text-sm font-medium text-emerald-800">WHAT'S NEXT? Convert this to a bill to complete your purchase.</p>
               <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8" onClick={() => void convertToBill()}>Convert to Bill</Button>
@@ -2275,7 +2308,11 @@ export default function PurchaseOrdersPage() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-48">
                             <DropdownMenuItem
-                              disabled={o.entry.status === "CANCELLED"}
+                              disabled={
+                                o.entry.status === "CANCELLED" ||
+                                o.billedStatus === "BILLED" ||
+                                billedPoNumbers.has(o.poNumber.toUpperCase())
+                              }
                               onClick={() => navigate(`/transactions/purchase/purchase-orders/${o.poNumber}/edit`)}
                             >
                               <Pencil size={14} className="mr-2" /> Edit PO
@@ -2305,7 +2342,12 @@ export default function PurchaseOrdersPage() {
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              disabled={saving || o.entry.status === "CANCELLED"}
+                              disabled={
+                                saving ||
+                                o.entry.status === "CANCELLED" ||
+                                o.billedStatus === "BILLED" ||
+                                billedPoNumbers.has(o.poNumber.toUpperCase())
+                              }
                               className="text-red-600 focus:text-red-600"
                               onClick={() => { void cancelOrder(o.entry); }}
                             >
