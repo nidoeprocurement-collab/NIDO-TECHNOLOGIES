@@ -685,6 +685,34 @@ export default function PurchaseOrdersPage() {
   const [hydratedDetailOrder, setHydratedDetailOrder] = useState<PurchaseOrderEntry | null>(null);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [sentPoNumbers, setSentPoNumbers] = useState<Set<string>>(() => new Set());
+  const [billedPoNumbers, setBilledPoNumbers] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    const refreshBilledPOs = () => {
+      void loadVendorBillsFromSupabase()
+        .then((billsList) => {
+          const nextSet = new Set<string>();
+          for (const b of billsList) {
+            if (b.archived || String(b.status || "").toLowerCase() === "void") continue;
+            const meta = (b.metadata || {}) as Record<string, any>;
+            const candidates = [
+              b.po_number,
+              meta.sourcePurchaseOrderId,
+              meta.orderNumber,
+            ];
+            for (const c of candidates) {
+              const norm = String(c || "").trim().toUpperCase();
+              if (norm) nextSet.add(norm);
+            }
+          }
+          setBilledPoNumbers(nextSet);
+        })
+        .catch(() => undefined);
+    };
+    refreshBilledPOs();
+    window.addEventListener("nidoBillsUpdated", refreshBilledPOs);
+    return () => window.removeEventListener("nidoBillsUpdated", refreshBilledPOs);
+  }, []);
 
   // Set page meta
   const selectedManual = useMemo(
@@ -2082,7 +2110,7 @@ export default function PurchaseOrdersPage() {
         vendorName: o.vendorName,
         statusLabel: o.status,
         statusClass: MANUAL_STATUS_STYLE[o.status],
-        billedStatus: o.billedStatus,
+        billedStatus: billedPoNumbers.has(o.poNumber.toUpperCase()) ? "BILLED" : o.billedStatus,
         amount: totals.total,
         deliveryDate: o.deliveryDate || "—",
         overdueDays: getOverdueDays(o.deliveryDate),
@@ -2100,7 +2128,13 @@ export default function PurchaseOrdersPage() {
       vendorName: o.vendorName,
       statusLabel: getPODisplayStatus(o.status),
       statusClass: SYS_STATUS_STYLE[getPODisplayStatus(o.status)] || SYS_STATUS_STYLE.Pending,
-      billedStatus: (o as any).metadata?.billedStatus === "BILLED" ? "BILLED" : o.status === "Cancelled" ? "VOID" : "YET TO BE BILLED",
+      billedStatus:
+        billedPoNumbers.has(o.poNumber.toUpperCase()) ||
+        (o as any).metadata?.billedStatus === "BILLED"
+          ? "BILLED"
+          : o.status === "Cancelled"
+            ? "VOID"
+            : "YET TO BE BILLED",
       amount: o.grandTotal,
       deliveryDate: o.requestedDelivery ? fmtDate(o.requestedDelivery) : "—",
       overdueDays: 0,
@@ -2256,11 +2290,12 @@ export default function PurchaseOrdersPage() {
                               disabled={
                                 saving ||
                                 String(o.statusLabel || "").trim().toLowerCase() !== "delivered" ||
-                                o.billedStatus === "BILLED"
+                                o.billedStatus === "BILLED" ||
+                                billedPoNumbers.has(o.poNumber.toUpperCase())
                               }
-                              onClick={() => navigate("/transactions/purchase/bills/new", { state: { fromPo: o.entry } })}
+                              onClick={() => navigate("/transactions/purchase/bills/create", { state: { fromPo: o.entry } })}
                             >
-                              <ReceiptText size={14} className="mr-2" /> Convert to Bill
+                              <ReceiptText size={14} className="mr-2" /> {o.billedStatus === "BILLED" || billedPoNumbers.has(o.poNumber.toUpperCase()) ? "Converted to Bill" : "Convert to Bill"}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={sendingEmail || o.entry.status === "CANCELLED"}

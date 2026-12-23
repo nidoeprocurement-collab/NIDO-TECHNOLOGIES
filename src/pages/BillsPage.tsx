@@ -1250,6 +1250,9 @@ export default function BillsPage() {
               mappedItems,
             )
               .then((saved) => {
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("nidoBillsUpdated"));
+                }
                 if (saved?.id && saved.id !== target.id) {
                   setBills((cur) => {
                     const replaced = cur.map((b) =>
