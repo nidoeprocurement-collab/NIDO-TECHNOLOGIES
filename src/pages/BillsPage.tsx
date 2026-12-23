@@ -1516,6 +1516,14 @@ export default function BillsPage() {
   };
 
   const handleDeleteBill = async (bill: BillEntry, navigateBack = false) => {
+    if (bill.paymentMade > 0 || bill.status === "PAID") {
+      toast({
+        variant: "destructive",
+        title: "Cannot delete bill",
+        description: "Payment made is done for this bill, so it cannot be deleted.",
+      });
+      return;
+    }
     if (!window.confirm(`Delete bill ${bill.billNumber}? This action cannot be undone.`)) return;
     try {
       if (await hasAuthenticatedSupabaseSession()) {
@@ -2455,7 +2463,20 @@ export default function BillsPage() {
                   <Copy className="mr-2 h-4 w-4" /> Duplicate Bill
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => void handleDeleteBill(selectedBill)} className="text-red-600 focus:text-red-600">
+                <DropdownMenuItem
+                  aria-disabled={selectedBill.paymentMade > 0 || selectedBill.status === "PAID"}
+                  title={
+                    selectedBill.paymentMade > 0 || selectedBill.status === "PAID"
+                      ? "Payment made is done for this bill, so it cannot be deleted."
+                      : "Delete this bill"
+                  }
+                  onSelect={() => void handleDeleteBill(selectedBill, true)}
+                  className={
+                    selectedBill.paymentMade > 0 || selectedBill.status === "PAID"
+                      ? "text-gray-400 opacity-50 cursor-not-allowed focus:text-gray-400"
+                      : "text-red-600 focus:text-red-600"
+                  }
+                >
                   <Trash2 className="mr-2 h-4 w-4" /> Delete Bill
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -3073,8 +3094,18 @@ export default function BillsPage() {
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
+                              aria-disabled={bill.paymentMade > 0 || bill.status === "PAID"}
+                              title={
+                                bill.paymentMade > 0 || bill.status === "PAID"
+                                  ? "Payment made is done for this bill, so it cannot be deleted."
+                                  : "Delete this bill"
+                              }
                               onSelect={() => void handleDeleteBill(bill)}
-                              className="text-red-600 focus:text-red-600"
+                              className={
+                                bill.paymentMade > 0 || bill.status === "PAID"
+                                  ? "text-gray-400 opacity-50 cursor-not-allowed focus:text-gray-400"
+                                  : "text-red-600 focus:text-red-600"
+                              }
                             >
                               <Trash2 className="mr-2 h-4 w-4" /> Delete Bill
                             </DropdownMenuItem>
