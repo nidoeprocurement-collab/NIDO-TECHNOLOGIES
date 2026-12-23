@@ -2100,7 +2100,7 @@ export default function PurchaseOrdersPage() {
       vendorName: o.vendorName,
       statusLabel: getPODisplayStatus(o.status),
       statusClass: SYS_STATUS_STYLE[getPODisplayStatus(o.status)] || SYS_STATUS_STYLE.Pending,
-      billedStatus: o.status === "Delivered" || o.status === "Closed" ? "BILLED" : o.status === "Cancelled" ? "VOID" : "YET TO BE BILLED",
+      billedStatus: (o as any).metadata?.billedStatus === "BILLED" ? "BILLED" : o.status === "Cancelled" ? "VOID" : "YET TO BE BILLED",
       amount: o.grandTotal,
       deliveryDate: o.requestedDelivery ? fmtDate(o.requestedDelivery) : "—",
       overdueDays: 0,
@@ -2253,7 +2253,11 @@ export default function PurchaseOrdersPage() {
                               <Download size={14} className="mr-2" /> Download PDF
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              disabled={saving || o.entry.status === "CANCELLED" || o.entry.status === "PENDING_APPROVAL" || o.billedStatus === "BILLED"}
+                              disabled={
+                                saving ||
+                                String(o.statusLabel || "").trim().toLowerCase() !== "delivered" ||
+                                o.billedStatus === "BILLED"
+                              }
                               onClick={() => navigate("/transactions/purchase/bills/new", { state: { fromPo: o.entry } })}
                             >
                               <ReceiptText size={14} className="mr-2" /> Convert to Bill
