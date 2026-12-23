@@ -486,9 +486,14 @@ export default function PaymentsMadePage() {
     if (!stat) return;
     prefilledBillKeyRef.current = targetKey;
     const { bill, due } = stat;
+    const matchedVendor = vendors.find(
+      (v) =>
+        v.name.trim().toLowerCase() ===
+        String(bill.vendorName || routeState.vendorName || "").trim().toLowerCase(),
+    );
     setForm((f) => ({
       ...f,
-      vendorName: f.vendorName || bill.vendorName,
+      vendorName: matchedVendor?.name || f.vendorName || bill.vendorName,
       selectedBillId: bill.id,
       referenceNumber: bill.referenceNumber || f.referenceNumber,
       amountReceived: due > 0 ? due.toFixed(2) : f.amountReceived,
@@ -832,6 +837,10 @@ export default function PaymentsMadePage() {
                   }}
                 >
                   <option value="">Select a Vendor</option>
+                  {form.vendorName &&
+                    !vendors.some((v: any) => !v.archived && v.name === form.vendorName) && (
+                      <option value={form.vendorName}>{form.vendorName}</option>
+                    )}
                   {vendors.filter((v: any) => !v.archived).map((v: any) => (
                     <option key={v.id} value={v.name}>{v.name}</option>
                   ))}
