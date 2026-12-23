@@ -19,6 +19,7 @@ interface ModuleDefinition {
   label: string;
   path: string;
   legacyKey: string;
+  key?: string;
 }
 
 function describeModule(label: string): string {
@@ -50,10 +51,12 @@ const definitions: ModuleDefinition[] = [
   { label: 'Clients › Documents', path: '/clients/documents', legacyKey: 'clients' },
   { label: 'Vendors', path: '/vendors', legacyKey: 'vendors' },
   { label: 'Vendors › Orders', path: '/vendors/orders', legacyKey: 'vendors' },
+  { label: 'Vendors › Orders › Vendor Order Reassignment', path: '/vendors/orders/reassignment', legacyKey: 'vendor_order_reassignment', key: 'vendor_order_reassignment' },
   { label: 'Vendors › Dashboard', path: '/vendors/dashboard', legacyKey: 'vendors' },
   { label: 'Vendors › Categories', path: '/vendors/categories', legacyKey: 'vendors' },
   { label: 'Vendors › Onboarding', path: '/vendors/onboarding', legacyKey: 'vendors' },
   { label: 'My Requests › Orders', path: '/orders', legacyKey: 'orders' },
+  { label: 'My Requests › Orders › Procurement Order Reassignment', path: '/orders/reassignment', legacyKey: 'procurement_order_reassignment', key: 'procurement_order_reassignment' },
   { label: 'My Requests › Services', path: '/my-services', legacyKey: 'services' },
   { label: 'My Requests › My Renewals', path: '/my-renewals', legacyKey: 'orders' },
   { label: 'Reports', path: '/reports', legacyKey: 'reports' },
@@ -120,7 +123,7 @@ export function getPlatformModuleKey(path: string): string {
 
 export const PLATFORM_MODULE_OPTIONS: PlatformModuleOption[] = definitions.map(definition => ({
   ...definition,
-  key: getPlatformModuleKey(definition.path),
+  key: definition.key ?? getPlatformModuleKey(definition.path),
   description: describeModule(definition.label),
 }));
 
