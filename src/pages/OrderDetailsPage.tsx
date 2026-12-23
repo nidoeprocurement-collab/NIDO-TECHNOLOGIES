@@ -4385,7 +4385,10 @@ export default function MyOrderPage() {
     (normalizedCurrentRole === "platform admin" ||
       normalizedCurrentRole === "system owner" ||
       normalizedCurrentRole === "super admin" ||
-      user?.userType === "system_owner"),
+      user?.userType === "system_owner" ||
+      hasModulePermission("procurement_order_reassignment", "edit") ||
+      hasModulePermission("procurement_order_reassignment", "create") ||
+      hasModulePermission("procurement_order_reassignment", "approve")),
   );
   const currentAssignedName = String(order?.assigned || "").trim();
   const isAssignedNamePresent = Boolean(
@@ -5947,7 +5950,7 @@ export default function MyOrderPage() {
 
   const handleSaveAssignment = (nextAssignment: typeof assignment) => {
     if (!canEditOrderAssignment) {
-      toast.error("Only Platform Admin or System Owner can assign or reassign orders.");
+      toast.error("You do not have Procurement Order Reassignment permission to assign or reassign orders.");
       return;
     }
     const normalizedAssignedTo = (nextAssignment.assignedTo || "").trim() || "Unassigned";

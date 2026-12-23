@@ -16,6 +16,8 @@ export const MODULES = [
   { key: 'purchases', label: 'Purchases' },
   { key: 'expenses', label: 'Expenses' },
   { key: 'purchase_orders', label: 'Purchase Orders' },
+  { key: 'procurement_order_reassignment', label: 'Procurement Order Reassignment' },
+  { key: 'vendor_order_reassignment', label: 'Vendor Order Reassignment' },
   { key: 'bills', label: 'Bills' },
   { key: 'invoices', label: 'Invoices' },
   { key: 'contracts', label: 'Contracts' },
@@ -122,7 +124,7 @@ const DEFAULTS: Record<string, Record<string, ModulePermissions>> = {
   'System Admin': {
     dashboard: ALL, shop: ALL, services: ALL, support: ALL, clients: ALL,
     vendors: ALL, orders: ALL, reports: ALL, sales: ALL, purchases: ALL,
-    expenses: ALL, purchase_orders: ALL, bills: ALL, invoices: ALL,
+    expenses: ALL, purchase_orders: ALL, procurement_order_reassignment: ALL, vendor_order_reassignment: ALL, bills: ALL, invoices: ALL,
     contracts: ALL, approvals: ALL, master_catalogue: ALL,
     users: MGR, roles: { view: true, manage: true },
     departments: ALL, audit_logs: READ_EXP,

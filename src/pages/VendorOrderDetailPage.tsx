@@ -1684,7 +1684,10 @@ export default function VendorOrderDetailPage() {
     normalizedCurrentRole === "platform admin" ||
     normalizedCurrentRole === "system owner" ||
     normalizedCurrentRole === "super admin" ||
-    user?.userType === "system_owner",
+    user?.userType === "system_owner" ||
+    hasPermission("vendor_order_reassignment", "edit") ||
+    hasPermission("vendor_order_reassignment", "create") ||
+    hasPermission("vendor_order_reassignment", "approve"),
   );
 
   const refreshEligibleRtvItems = async (targetOrderId?: string) => {
@@ -4175,7 +4178,7 @@ export default function VendorOrderDetailPage() {
           data={assignment}
           onSave={d => {
             if (!canEditPOAssignment) {
-              toast.error("Only Platform Admin or System Owner can assign or reassign purchase orders.");
+              toast.error("You do not have Vendor Order Reassignment permission to assign or reassign purchase orders.");
               return;
             }
             const prevAssigned = assignment.assignedTo;
