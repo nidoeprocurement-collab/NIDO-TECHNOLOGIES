@@ -438,29 +438,6 @@ export default function PaymentsMadePage() {
   }, [isCreateMode]);
 
   useEffect(() => {
-    if (!isCreateMode) return;
-    const targetKey = String(routeState.billId || routeState.billNumber || "").trim();
-    if (!targetKey || prefilledBillKeyRef.current === targetKey) return;
-    const stat = vendorBillStats.find(
-      (s) =>
-        (routeState.billId && s.bill.id === routeState.billId) ||
-        (routeState.billNumber && s.bill.billNumber === routeState.billNumber),
-    );
-    if (!stat) return;
-    prefilledBillKeyRef.current = targetKey;
-    const { bill, due } = stat;
-    setForm((f) => ({
-      ...f,
-      vendorName: f.vendorName || bill.vendorName,
-      selectedBillId: bill.id,
-      referenceNumber: bill.referenceNumber || f.referenceNumber,
-      amountReceived: due > 0 ? due.toFixed(2) : f.amountReceived,
-      notes: f.notes || bill.notes || `Payment for Bill ${bill.billNumber}`,
-    }));
-    setAllocations({ [bill.id]: due.toFixed(2) });
-  }, [isCreateMode, vendorBillStats, routeState.billId, routeState.billNumber]);
-
-  useEffect(() => {
     const title = isCreateMode
       ? "New Payment"
       : detailId
@@ -496,6 +473,29 @@ export default function PaymentsMadePage() {
       })
       .filter(({ due }) => due > 0.005);
   }, [bills, vendors, form.vendorName]);
+
+  useEffect(() => {
+    if (!isCreateMode) return;
+    const targetKey = String(routeState.billId || routeState.billNumber || "").trim();
+    if (!targetKey || prefilledBillKeyRef.current === targetKey) return;
+    const stat = vendorBillStats.find(
+      (s) =>
+        (routeState.billId && s.bill.id === routeState.billId) ||
+        (routeState.billNumber && s.bill.billNumber === routeState.billNumber),
+    );
+    if (!stat) return;
+    prefilledBillKeyRef.current = targetKey;
+    const { bill, due } = stat;
+    setForm((f) => ({
+      ...f,
+      vendorName: f.vendorName || bill.vendorName,
+      selectedBillId: bill.id,
+      referenceNumber: bill.referenceNumber || f.referenceNumber,
+      amountReceived: due > 0 ? due.toFixed(2) : f.amountReceived,
+      notes: f.notes || bill.notes || `Payment for Bill ${bill.billNumber}`,
+    }));
+    setAllocations({ [bill.id]: due.toFixed(2) });
+  }, [isCreateMode, vendorBillStats, routeState.billId, routeState.billNumber]);
 
   const totalApplied = useMemo(
     () => Object.values(allocations).reduce((s, v) => s + toNumber(v), 0),
