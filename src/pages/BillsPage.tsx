@@ -52,6 +52,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Copy,
+  CreditCard,
   Download,
   Ellipsis,
   Eye,
@@ -1286,6 +1287,18 @@ export default function BillsPage() {
 
   const backToList = () => navigate("/transactions/purchase/bills", { replace: true });
 
+  const openPaymentMadeForBill = (bill: BillEntry) => {
+    navigate("/transactions/purchase/payments-made/create", {
+      state: {
+        vendorName: bill.vendorName,
+        billId: bill.id,
+        billNumber: bill.billNumber,
+        referenceNumber: bill.referenceNumber || bill.orderNumber || "",
+        notes: bill.notes || `Payment for Bill ${bill.billNumber}`,
+      },
+    });
+  };
+
   // ── Form handlers ────────────────────────────────────────────────────────
   const setF = <K extends keyof BillForm>(key: K, value: BillForm[K]) =>
     setForm((c) => ({ ...c, [key]: value }));
@@ -2421,6 +2434,12 @@ export default function BillsPage() {
                 <DropdownMenuItem onSelect={() => void handleSendBillToVendor(selectedBill)}>
                   <Mail className="mr-2 h-4 w-4" /> Send to Vendor
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => openPaymentMadeForBill(selectedBill)}
+                  disabled={selectedBill.status === "PAID"}
+                >
+                  <CreditCard className="mr-2 h-4 w-4" /> Payment Made
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={markPaid} disabled={selectedBill.status === "PAID"}>
                   Mark as Paid
                 </DropdownMenuItem>
@@ -3031,6 +3050,12 @@ export default function BillsPage() {
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => void handleSendBillToVendor(bill)}>
                               <Mail className="mr-2 h-4 w-4" /> Send to Vendor
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => openPaymentMadeForBill(bill)}
+                              disabled={bill.status === "PAID"}
+                            >
+                              <CreditCard className="mr-2 h-4 w-4" /> Payment Made
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem

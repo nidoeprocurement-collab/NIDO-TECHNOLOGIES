@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePageMeta } from "@/contexts/PageMetaContext";
 import { downloadPaymentMadePdf, generatePaymentMadePdfBase64 } from "@/lib/paymentMadePdf";
@@ -291,7 +291,14 @@ export default function PaymentsMadePage() {
   const [liveBills, setLiveBills] = useState<BillEntry[]>(() =>
     safeReadJson<BillEntry[]>(BILLS_STORAGE_KEY, []),
   );
-  const routeState = (location.state || {}) as { vendorName?: string };
+  const routeState = (location.state || {}) as {
+    vendorName?: string;
+    billId?: string;
+    billNumber?: string;
+    referenceNumber?: string;
+    notes?: string;
+  };
+  const prefilledBillKeyRef = useRef<string>("");
   const isCreateMode = location.pathname.endsWith("/create");
   const detailId = !isCreateMode ? params.id : undefined;
 
@@ -412,22 +419,46 @@ export default function PaymentsMadePage() {
   // Reset form when entering create mode
   useEffect(() => {
     if (isCreateMode) {
+      prefilledBillKeyRef.current = "";
       const stored = safeReadJson<PaymentEntry[]>(PAYMENTS_STORAGE_KEY, []);
       setForm({
         vendorName: routeState.vendorName || "",
-        selectedBillId: "",
+        selectedBillId: routeState.billId || "",
         paymentNumber: nextPaymentNumber(stored),
         paymentMode: "Cash",
         paidThrough: "Petty Cash",
         paymentDate: new Date().toISOString().slice(0, 10),
-        referenceNumber: "",
-        notes: "",
+        referenceNumber: routeState.referenceNumber || "",
+        notes: routeState.notes || "",
         amountReceived: "",
       });
       setAllocations({});
       setTab("Bill Payment");
     }
   }, [isCreateMode]);
+
+  useEffect(() => {
+    if (!isCreateMode) return;
+    const targetKey = String(routeState.billId || routeState.billNumber || "").trim();
+    if (!targetKey || prefilledBillKeyRef.current === targetKey) return;
+    const stat = vendorBillStats.find(
+      (s) =>
+        (routeState.billId && s.bill.id === routeState.billId) ||
+        (routeState.billNumber && s.bill.billNumber === routeState.billNumber),
+    );
+    if (!stat) return;
+    prefilledBillKeyRef.current = targetKey;
+    const { bill, due } = stat;
+    setForm((f) => ({
+      ...f,
+      vendorName: f.vendorName || bill.vendorName,
+      selectedBillId: bill.id,
+      referenceNumber: bill.referenceNumber || f.referenceNumber,
+      amountReceived: due > 0 ? due.toFixed(2) : f.amountReceived,
+      notes: f.notes || bill.notes || `Payment for Bill ${bill.billNumber}`,
+    }));
+    setAllocations({ [bill.id]: due.toFixed(2) });
+  }, [isCreateMode, vendorBillStats, routeState.billId, routeState.billNumber]);
 
   useEffect(() => {
     const title = isCreateMode
