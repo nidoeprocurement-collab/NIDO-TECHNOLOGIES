@@ -546,10 +546,11 @@ function isDeliveredOrderItem(
   const savedState = savedSubOrderState[subOrderId];
   const storedStatus = String(savedState?.itemStatus || savedState?.status || itemSource.itemStatus || itemSource.status || "").toLowerCase();
 
-  // Per-sub-order state is authoritative for partially delivered orders and
+  // Per-sub-order state is authoritative for partially delivered/provisioned orders and
   // for an item that was changed after the master order was created.
-  if (storedStatus) return storedStatus === "delivered";
-  return String(order.status || "").toLowerCase() === "delivered";
+  const isFulfilledStatus = (s: string) => s === "delivered" || s === "provisioned";
+  if (storedStatus) return isFulfilledStatus(storedStatus);
+  return isFulfilledStatus(String(order.status || "").toLowerCase());
 }
 
 function isRenewableOrderItem(
@@ -564,7 +565,7 @@ function isRenewableOrderItem(
     item.category,
   ].map(value => String(value || "").trim()).filter(Boolean);
   const isDigitalType = (value: string) =>
-    /(digital|subscription|saas|cloud|software|license|virtual)/i.test(value)
+    /(digital|subscription|saas|cloud|software|licen[cs]e|virtual)/i.test(value)
     && !/(physical|hybrid|hardware|equipment)/i.test(value);
 
   if (fulfillmentType) {
@@ -1952,9 +1953,8 @@ export default function MyRenewalsPage() {
   const liveWizardOrders = useMemo(
     () => createRenewalWizardOrders(liveOrders, liveCatalog).filter(order =>
       liveClients.some(clientRecord =>
-        clientRecord.id && order.clientId
-          ? clientRecord.id === order.clientId
-          : clientRecord.name === order.client,
+        (clientRecord.id && order.clientId && clientRecord.id === order.clientId) ||
+        (clientRecord.name && order.client && clientRecord.name.trim().toLowerCase() === order.client.trim().toLowerCase()),
       ),
     ),
     [liveCatalog, liveClients, liveOrders, orderStatusVersion],
