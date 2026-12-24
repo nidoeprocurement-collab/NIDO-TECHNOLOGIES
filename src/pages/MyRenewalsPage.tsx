@@ -606,7 +606,7 @@ function createRenewalWizardProduct(
 function createRenewalWizardOrders(orders: MyOrder[], products: CatalogProduct[]): RenewalWizardOrder[] {
   return orders.map(order => {
     const orderDate = formatSourceDate(order.orderDate);
-    const orderDeliveryDate = formatSourceDate(sourceValue(order, ["deliveryDate", "deliveredAt"]));
+    const orderDeliveryDate = formatSourceDate(sourceValue(order, ["deliveryDate", "deliveredAt", "provisionedAt"])) || orderDate;
     const savedSubOrderState = getSavedSubOrderState(order.id);
     const grouped = new Map<string, RenewalWizardProduct[]>();
 
@@ -684,6 +684,13 @@ function wizardDateLabel(value: string): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
+function addDaysToIsoDate(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  if (!year || !month || !day) return "";
+  const date = new Date(year, month - 1, day + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 function wizardNextExpiryDate(startDate: string, term: string): string {
   const [year, month, day] = startDate.split("-").map(Number);
   const years = Number.parseInt(term, 10);
@@ -733,17 +740,20 @@ function WizardInput({
   placeholder,
   type = "text",
   readOnly = false,
+  min,
 }: {
   value: string;
   onChange?: (value: string) => void;
   placeholder?: string;
   type?: string;
   readOnly?: boolean;
+  min?: string;
 }) {
   return (
     <input
       type={type}
       value={value}
+      min={min}
       readOnly={readOnly}
       onChange={event => onChange?.(event.target.value)}
       placeholder={placeholder}
@@ -1045,14 +1055,40 @@ function NewRenewalWizard({
     setValues(current => ({ ...current, [key]: value }));
   };
 
+  const provisionedBaseDate = values.deliveryDate || values.orderDate;
+  const minExpiryDate = provisionedBaseDate ? addDaysToIsoDate(provisionedBaseDate, 1) : "";
+  const activeExpiryDate = values.currentExpiryDate || commonProductValue(selectedRenewalItems.map(item => item.product), product => product.currentExpiryDate);
+  const minRenewalStartDate = activeExpiryDate ? addDaysToIsoDate(activeExpiryDate, 1) : "";
+
+  const handleCurrentExpiryChange = (rawValue: string) => {
+    const resolvedExpiry = minExpiryDate && rawValue && rawValue < minExpiryDate ? minExpiryDate : rawValue;
+    setValues(current => {
+      const nextMinStart = resolvedExpiry ? addDaysToIsoDate(resolvedExpiry, 1) : "";
+      const nextStart = nextMinStart && (!current.renewalStartDate || current.renewalStartDate <= resolvedExpiry)
+        ? nextMinStart
+        : current.renewalStartDate;
+      return { ...current, currentExpiryDate: resolvedExpiry, renewalStartDate: nextStart };
+    });
+  };
+
+  const handleRenewalStartChange = (rawValue: string) => {
+    const resolvedStart = minRenewalStartDate && rawValue && rawValue < minRenewalStartDate ? minRenewalStartDate : rawValue;
+    update("renewalStartDate", resolvedStart);
+  };
+
   const selectOrder = (orderId: string) => {
     const order = orders.find(item => item.id === orderId);
+    const baseDate = order?.deliveryDate || order?.orderDate || "";
+    const defaultExpiry = baseDate ? addDaysToIsoDate(baseDate, 1) : "";
+    const defaultStart = defaultExpiry ? addDaysToIsoDate(defaultExpiry, 1) : "";
     setValues(current => ({
       ...createEmptyRenewalWizardValues(),
       order: orderId,
       client: order?.client || current.client,
       orderDate: order?.orderDate || "",
       deliveryDate: order?.deliveryDate || "",
+      currentExpiryDate: defaultExpiry,
+      renewalStartDate: defaultStart,
     }));
   };
 
@@ -1070,31 +1106,45 @@ function NewRenewalWizard({
       sourceReminderValues = [];
     }
 
-    setValues(current => ({
-      ...current,
-      subOrders: selectedIds,
-      product: [...new Set(selectedProducts.map(product => product.name))].join(", "),
-      productImage: firstProduct?.image || "",
-      brand: firstProduct?.brand || "other",
-      licenseType: [...new Set(selectedProducts.map(product => product.licenseType).filter(Boolean))].join(", "),
-      currentExpiryDate: isSingleProduct ? firstProduct?.currentExpiryDate || "" : "",
-      renewalStartDate: commonProductValue(selectedProducts, product => product.renewalStartDate)
-        || (selectedIds.length ? current.renewalStartDate : ""),
-      renewalTerm: commonProductValue(selectedProducts, product => product.renewalTerm)
-        || (selectedIds.length ? current.renewalTerm : ""),
-      quantity: isSingleProduct ? firstProduct?.quantity || "" : "",
-      unitPrice: isSingleProduct ? firstProduct?.unitPrice || "" : "",
-      contractNo: isSingleProduct
-        ? firstProduct?.contractNo || ""
-        : commonProductValue(selectedProducts, product => product.contractNo),
-      purchaseOrderNo: isSingleProduct
-        ? firstProduct?.purchaseOrderNo || ""
-        : commonProductValue(selectedProducts, product => product.purchaseOrderNo),
-      reminders: current.reminders.length
-        ? current.reminders
-        : sourceReminderValues,
-      notes: isSingleProduct ? firstProduct?.notes || current.notes : current.notes,
-    }));
+    setValues(current => {
+      const baseDate = selectedOrder?.deliveryDate || selectedOrder?.orderDate || current.deliveryDate || current.orderDate || "";
+      const minExpiry = baseDate ? addDaysToIsoDate(baseDate, 1) : "";
+      const candidateExpiry = (isSingleProduct ? firstProduct?.currentExpiryDate || "" : "") || current.currentExpiryDate || minExpiry;
+      const resolvedExpiry = minExpiry && (!candidateExpiry || (baseDate && candidateExpiry <= baseDate))
+        ? minExpiry
+        : candidateExpiry;
+      const minStart = resolvedExpiry ? addDaysToIsoDate(resolvedExpiry, 1) : "";
+      const candidateStart = commonProductValue(selectedProducts, product => product.renewalStartDate)
+        || (selectedIds.length ? current.renewalStartDate : "");
+      const resolvedStart = minStart && (!candidateStart || (resolvedExpiry && candidateStart <= resolvedExpiry))
+        ? minStart
+        : candidateStart;
+
+      return {
+        ...current,
+        subOrders: selectedIds,
+        product: [...new Set(selectedProducts.map(product => product.name))].join(", "),
+        productImage: firstProduct?.image || "",
+        brand: firstProduct?.brand || "other",
+        licenseType: [...new Set(selectedProducts.map(product => product.licenseType).filter(Boolean))].join(", "),
+        currentExpiryDate: resolvedExpiry,
+        renewalStartDate: resolvedStart,
+        renewalTerm: commonProductValue(selectedProducts, product => product.renewalTerm)
+          || (selectedIds.length ? current.renewalTerm : ""),
+        quantity: isSingleProduct ? firstProduct?.quantity || "" : "",
+        unitPrice: isSingleProduct ? firstProduct?.unitPrice || "" : "",
+        contractNo: isSingleProduct
+          ? firstProduct?.contractNo || ""
+          : commonProductValue(selectedProducts, product => product.contractNo),
+        purchaseOrderNo: isSingleProduct
+          ? firstProduct?.purchaseOrderNo || ""
+          : commonProductValue(selectedProducts, product => product.purchaseOrderNo),
+        reminders: current.reminders.length
+          ? current.reminders
+          : sourceReminderValues,
+        notes: isSingleProduct ? firstProduct?.notes || current.notes : current.notes,
+      };
+    });
   };
 
   const selectClient = (clientName: string) => {
@@ -1215,8 +1265,8 @@ function NewRenewalWizard({
               </WizardCard>
               <WizardCard title="2. Renewal Details">
                 <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
-                     <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" value={values.currentExpiryDate} onChange={value => update("currentExpiryDate", value)} /></WizardField>
-                     <WizardField label="Renewal Start Date"><WizardInput type="date" value={values.renewalStartDate} onChange={value => update("renewalStartDate", value)} /></WizardField>
+                     <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
+                     <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
                    <WizardField label="Renewal Term"><WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}><option value="" disabled>Use saved term or select one</option><option>1 Year</option><option>2 Years</option><option>3 Years</option></WizardSelect></WizardField>
                    {selectedRenewalItems.length <= 1 ? (
                      <>
@@ -1251,7 +1301,7 @@ function NewRenewalWizard({
             <div className="min-w-0 space-y-4">
               <WizardCard title="Renewal Details">
                 <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
-                    <WizardField label="Renewal Start Date"><WizardInput type="date" value={values.renewalStartDate} onChange={value => update("renewalStartDate", value)} /></WizardField>
+                    <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
                   <WizardField label="Next Expiry Date"><WizardInput type="date" value={nextExpiryDate} readOnly /></WizardField>
                     <WizardField label="Renewal Term"><WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}><option value="" disabled>Use saved term or select one</option><option>1 Year</option><option>2 Years</option><option>3 Years</option></WizardSelect></WizardField>
                   {selectedRenewalItems.length <= 1 ? (
