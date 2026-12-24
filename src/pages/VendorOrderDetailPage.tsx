@@ -3512,20 +3512,22 @@ export default function VendorOrderDetailPage() {
                           </div>
                         ) : null;
                       })()}
-                      <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, maxWidth: 260 }}>
-                        <div style={{ fontSize: 10.5, color: "#6b7280" }}>
-                          Reference No
-                          <div style={{ marginTop: 2, fontSize: 11.5, color: "#374151", overflowWrap: "anywhere" }}>
-                            {String(item.referenceNumber || "").trim() || "—"}
+                      {!isDigitalOrder && !isDigitalDocumentProduct(item) && (
+                        <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, maxWidth: 260 }}>
+                          <div style={{ fontSize: 10.5, color: "#6b7280" }}>
+                            Reference No
+                            <div style={{ marginTop: 2, fontSize: 11.5, color: "#374151", overflowWrap: "anywhere" }}>
+                              {String(item.referenceNumber || "").trim() || "—"}
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "#6b7280" }}>
+                            Serial No
+                            <div style={{ marginTop: 2, fontSize: 11.5, color: "#374151", overflowWrap: "anywhere" }}>
+                              {String(item.serialNumber || "").trim() || "—"}
+                            </div>
                           </div>
                         </div>
-                        <div style={{ fontSize: 10.5, color: "#6b7280" }}>
-                          Serial No
-                          <div style={{ marginTop: 2, fontSize: 11.5, color: "#374151", overflowWrap: "anywhere" }}>
-                            {String(item.serialNumber || "").trim() || "—"}
-                          </div>
-                        </div>
-                      </div>
+                      )}
                     </div>
                   </div>
                 </div>

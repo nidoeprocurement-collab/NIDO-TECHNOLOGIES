@@ -1167,8 +1167,8 @@ function VendorSelectionTab({ subOrders, selectedVendors, selectedVendorMeta, on
                 <div style={{ width: 36, height: 36, background: "#f3f4f6", borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17, flexShrink: 0 }}>📦</div>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 13, color: "#111827" }}>{sub.itemName}</div>
-                  {sub.referenceNumber && <div style={{ fontSize: 11, color: "#6b7280" }}>Reference No: {sub.referenceNumber}</div>}
-                  {sub.serialNumber && <div style={{ fontSize: 11, color: "#6b7280" }}>Serial No: {sub.serialNumber}</div>}
+                  {!isDigitalDocumentProduct(sub) && sub.referenceNumber && <div style={{ fontSize: 11, color: "#6b7280" }}>Reference No: {sub.referenceNumber}</div>}
+                  {!isDigitalDocumentProduct(sub) && sub.serialNumber && <div style={{ fontSize: 11, color: "#6b7280" }}>Serial No: {sub.serialNumber}</div>}
                 </div>
               </div>
 
@@ -1272,8 +1272,8 @@ function ViewItemsModal({ group, onClose }) {
                 <div style={{ width: 40, height: 40, background: "#f3f4f6", borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>📦</div>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 13.5, color: "#111827" }}>{sub.itemName}</div>
-                  {sub.referenceNumber && <div style={{ fontSize: 11.5, color: "#6b7280" }}>Reference No: {sub.referenceNumber}</div>}
-                  {sub.serialNumber && <div style={{ fontSize: 11.5, color: "#6b7280" }}>Serial No: {sub.serialNumber}</div>}
+                  {!isDigitalDocumentProduct(sub) && sub.referenceNumber && <div style={{ fontSize: 11.5, color: "#6b7280" }}>Reference No: {sub.referenceNumber}</div>}
+                  {!isDigitalDocumentProduct(sub) && sub.serialNumber && <div style={{ fontSize: 11.5, color: "#6b7280" }}>Serial No: {sub.serialNumber}</div>}
                   {sub.specs.map(s => <div key={s} style={{ fontSize: 11.5, color: "#6b7280" }}>• {s}</div>)}
                   {sub.configuration && Object.keys(sub.configuration).length > 0 && (
                     <div style={{ marginTop: 6, padding: "6px 8px", borderRadius: 6, background: "#f5f3ff", color: "#5b21b6", fontSize: 11 }}>
@@ -7254,8 +7254,8 @@ export default function MyOrderPage() {
                               configuration={sub.configuration}
                               priceAdjustment={sub.configurationPriceAdjustment}
                             />
-                            {sub.referenceNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Reference No: {sub.referenceNumber}</div>}
-                            {sub.serialNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Serial No: {sub.serialNumber}</div>}
+                            {!subIsDigital && sub.referenceNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Reference No: {sub.referenceNumber}</div>}
+                            {!subIsDigital && sub.serialNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Serial No: {sub.serialNumber}</div>}
                           </div>
                         </div>
                       </div>
