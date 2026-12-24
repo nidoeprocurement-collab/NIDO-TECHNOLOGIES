@@ -53,6 +53,7 @@ type AutoRenew = "Enabled" | "Disabled";
 
 interface Renewal {
   id: string;
+  supabaseId?: string;
   product: string;
   brand: "microsoft" | "adobe" | "vmware" | "fortinet" | "other";
   client: string;
@@ -342,9 +343,14 @@ function readStoredRenewals(key: string): Renewal[] {
     if (!stored) return [];
     const parsed = JSON.parse(stored);
     if (!Array.isArray(parsed)) return [];
-    const liveRenewals = parsed.filter((renewal: Renewal) =>
-      !LEGACY_SAMPLE_RENEWAL_SIGNATURES.has(`${renewal.id}|${renewal.product}|${renewal.client}`),
-    );
+    const liveRenewals = parsed
+      .filter((renewal: Renewal) =>
+        !LEGACY_SAMPLE_RENEWAL_SIGNATURES.has(`${renewal.id}|${renewal.product}|${renewal.client}`),
+      )
+      .map((renewal: Renewal) => ({
+        ...renewal,
+        id: formatRenewalCode(renewal.id),
+      }));
     if (liveRenewals.length !== parsed.length) {
       window.localStorage.setItem(key, JSON.stringify(liveRenewals));
     }
@@ -354,12 +360,20 @@ function readStoredRenewals(key: string): Renewal[] {
   }
 }
 
+function formatRenewalCode(rawId: string): string {
+  const match = String(rawId || "").trim().match(/^REN-(\d+)$/i);
+  if (!match) return rawId;
+  const num = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(num) || num <= 0) return rawId;
+  return `REN-${String(num).padStart(5, "0")}`;
+}
+
 function nextRenewalId(records: Renewal[]): string {
   const highestId = records.reduce((highest, record) => {
     const match = record.id.match(/^REN-(\d+)$/);
     return match ? Math.max(highest, Number(match[1])) : highest;
   }, 0);
-  return `REN-${String(highestId + 1).padStart(6, "0")}`;
+  return `REN-${String(highestId + 1).padStart(5, "0")}`;
 }
 
 function RenewalFormModal({
@@ -2054,25 +2068,31 @@ export default function MyRenewalsPage() {
       try {
         const rows = await fetchClientRenewalsFromSupabase();
         if (!active || rows.length === 0) return;
-        const mapped: Renewal[] = rows.map((r) => ({
-          id: r.id,
-          product: r.product_name,
-          brand: (r.brand || "other") as Renewal["brand"],
-          client: r.client_name,
-          clientId: r.client_id,
-          licenseType: r.license_type,
-          seats: r.seats,
-          dueDate: r.renewal_date || "",
-          dueIn: "",
-          amount: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
-          renewalStatus: (r.status === "Renewed" || r.status === "Cancelled" ? "Upcoming" : r.status) as RenewalStatus,
-          autoRenew: r.auto_renew,
-          orderId: r.order_id ?? undefined,
-          subOrderId: r.sub_order_id ?? undefined,
-          currentExpiryDate: r.current_expiry_date ?? undefined,
-          renewalStartDate: r.renewal_start_date ?? undefined,
-          renewalTerm: r.renewal_term,
-        }));
+        const mapped: Renewal[] = rows.map((r, index) => {
+          const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
+            ? formatRenewalCode(r.license_ref.trim())
+            : `REN-${String(index + 1).padStart(5, "0")}`;
+          return {
+            id: displayId,
+            supabaseId: r.id,
+            product: r.product_name,
+            brand: (r.brand || "other") as Renewal["brand"],
+            client: r.client_name,
+            clientId: r.client_id,
+            licenseType: r.license_type,
+            seats: r.seats,
+            dueDate: r.renewal_date || "",
+            dueIn: "",
+            amount: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
+            renewalStatus: (r.status === "Renewed" || r.status === "Cancelled" ? "Upcoming" : r.status) as RenewalStatus,
+            autoRenew: r.auto_renew,
+            orderId: r.order_id ?? undefined,
+            subOrderId: r.sub_order_id ?? undefined,
+            currentExpiryDate: r.current_expiry_date ?? undefined,
+            renewalStartDate: r.renewal_start_date ?? undefined,
+            renewalTerm: r.renewal_term,
+          };
+        });
         setRenewals(mapped);
       } catch {
         // Keep local fallback
@@ -2092,7 +2112,8 @@ export default function MyRenewalsPage() {
           .filter((r) => r.clientId && isValidUuid(r.clientId))
           .map((r) =>
             upsertClientRenewalInSupabase({
-              id: r.id,
+              id: r.supabaseId || r.id,
+              license_ref: formatRenewalCode(r.id),
               client_id: r.clientId!,
               client_name: r.client,
               order_id: r.orderId ?? null,
