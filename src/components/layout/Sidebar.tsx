@@ -99,6 +99,7 @@ const clientNavigationItems: NavItem[] = [
   { label: 'Dashboard', icon: <LayoutDashboard size={20} />, path: '/portal/dashboard', moduleKey: 'Dashboard' },
   { label: 'Shop', icon: <ShoppingCart size={20} />, path: '/portal/catalog', moduleKey: 'Catalog' },
   { label: 'My Requests', icon: <ClipboardList size={20} />, path: '/portal/orders', moduleKey: 'Orders' },
+  { label: 'My Renewals', icon: <Repeat size={20} />, path: '/portal/my-renewals', moduleKey: 'Orders' },
   { label: 'My Invoices', icon: <Receipt size={20} />, path: '/portal/invoices', moduleKey: 'Invoices' },
   { label: 'Services', icon: <Wrench size={20} />, path: '/portal/services', moduleKey: 'Services' },
   { label: 'Support', icon: <Headphones size={20} />, path: '/portal/support', moduleKey: 'Support' },

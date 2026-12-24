@@ -36,6 +36,7 @@ import { getClients, hydrateClientsFromSupabase, isClientsHydrated, isSharedClie
 import { getCatalogProducts, isCatalogHydrated, normalizeCatalogProductName, type CatalogProduct } from "@/lib/catalogStore";
 import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { useMyOrders, type MyOrder } from "@/contexts/MyOrdersContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { getPortalUsers, type PortalUser } from "@/lib/portalUserStore";
 import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
@@ -1949,6 +1950,8 @@ function RenewalActionMenu({
 }
 
 export default function MyRenewalsPage() {
+  const { user, isClientPortalUser } = useAuth();
+  const portalClientId = isClientPortalUser ? user?.clientId : undefined;
   const { orders: liveOrders } = useMyOrders();
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>("Overview");
   const [renewals, setRenewals] = useState<Renewal[]>(() => readStoredRenewals(RENEWALS_STORAGE_KEY));
@@ -1983,18 +1986,25 @@ export default function MyRenewalsPage() {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
+  const visibleClients = useMemo(
+    () => (portalClientId ? liveClients.filter(item => item.id === portalClientId) : liveClients),
+    [liveClients, portalClientId],
+  );
   const liveWizardOrders = useMemo(
     () => createRenewalWizardOrders(liveOrders, liveCatalog).filter(order =>
-      liveClients.some(clientRecord =>
+      visibleClients.some(clientRecord =>
         (clientRecord.id && order.clientId && clientRecord.id === order.clientId) ||
         (clientRecord.name && order.client && clientRecord.name.trim().toLowerCase() === order.client.trim().toLowerCase()),
       ),
     ),
-    [liveCatalog, liveClients, liveOrders, orderStatusVersion],
+    [liveCatalog, visibleClients, liveOrders, orderStatusVersion],
   );
   const liveWizardInitialValues = useMemo(
-    () => createInitialRenewalWizardValues(),
-    [],
+    () => ({
+      ...createInitialRenewalWizardValues(),
+      ...(isClientPortalUser && visibleClients.length === 1 ? { client: visibleClients[0].name } : {}),
+    }),
+    [isClientPortalUser, visibleClients],
   );
 
   useEffect(() => {
@@ -2069,7 +2079,7 @@ export default function MyRenewalsPage() {
     void hasAuthenticatedSupabaseSession().then(async (authed) => {
       if (!authed) return;
       try {
-        const rows = await fetchClientRenewalsFromSupabase();
+        const rows = await fetchClientRenewalsFromSupabase(portalClientId);
         if (!active || rows.length === 0) return;
         const mapped: Renewal[] = rows.map((r, index) => {
           const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
@@ -2156,7 +2166,9 @@ export default function MyRenewalsPage() {
     return () => document.removeEventListener("pointerdown", closeMenuOnOutsidePointer);
   }, [actionMenuId]);
 
-  const activeRows = activeTab === "Renewal History" ? renewalHistory : renewals;
+  const activeRows = (activeTab === "Renewal History" ? renewalHistory : renewals).filter(row =>
+    !portalClientId || !row.clientId || row.clientId === portalClientId,
+  );
 
   const filteredRenewals = useMemo(() => {
     return activeRows.filter((row) => {
@@ -2422,10 +2434,10 @@ export default function MyRenewalsPage() {
         }}
         onCreate={createRenewalFromWizard}
         initialValues={liveWizardInitialValues}
-        clients={liveClients}
+        clients={visibleClients}
         orders={liveWizardOrders}
-        internalUsers={liveUsers}
-        portalUsers={livePortalUsers}
+        internalUsers={isClientPortalUser ? [] : liveUsers}
+        portalUsers={portalClientId ? livePortalUsers.filter(pu => pu.clientId === portalClientId) : livePortalUsers}
         onStepViewChange={view => setSearchParams({ view })}
         forceFormView={searchParams.get("view") === "new"}
         onView={renewal => {

@@ -389,6 +389,7 @@ export function savePortalRoles(clientId: string, roles: PortalRole[]): void {
 const PORTAL_ROUTE_MODULES: Array<{ path: string; module: string }> = [
   { path: '/portal/catalog', module: 'Catalog' },
   { path: '/portal/orders', module: 'Orders' },
+  { path: '/portal/my-renewals', module: 'Orders' },
   { path: '/portal/approvals', module: 'Approvals' },
   { path: '/portal/invoices', module: 'Invoices' },
   { path: '/portal/my-services', module: 'Services - My Services' },

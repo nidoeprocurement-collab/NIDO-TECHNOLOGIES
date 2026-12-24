@@ -1246,6 +1246,17 @@ function AppRoutes() {
                   </ClientPortalRoute>
                 }
               />
+              {/* My Renewals */}
+              <Route
+                path="portal/my-renewals"
+                element={
+                  <ClientPortalRoute>
+                    <PageErrorBoundary title="My Renewals failed to load" resetKey={location.pathname}>
+                      <MyRenewalsPage />
+                    </PageErrorBoundary>
+                  </ClientPortalRoute>
+                }
+              />
               {/* My Invoices */}
               <Route
                 path="portal/invoices"
