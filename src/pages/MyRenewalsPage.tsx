@@ -544,13 +544,15 @@ function isDeliveredOrderItem(
 ): boolean {
   const itemSource = item as unknown as Record<string, unknown>;
   const savedState = savedSubOrderState[subOrderId];
-  const storedStatus = String(savedState?.itemStatus || savedState?.status || itemSource.itemStatus || itemSource.status || "").toLowerCase();
+  const liveItemStatus = String(itemSource.itemStatus || itemSource.status || "").trim().toLowerCase();
+  const localItemStatus = String(savedState?.itemStatus || savedState?.status || "").trim().toLowerCase();
+  const storedStatus = liveItemStatus || localItemStatus;
 
   // Per-sub-order state is authoritative for partially delivered/provisioned orders and
   // for an item that was changed after the master order was created.
   const isFulfilledStatus = (s: string) => s === "delivered" || s === "provisioned";
   if (storedStatus) return isFulfilledStatus(storedStatus);
-  return isFulfilledStatus(String(order.status || "").toLowerCase());
+  return isFulfilledStatus(String(order.status || "").trim().toLowerCase());
 }
 
 function isRenewableOrderItem(
@@ -1995,6 +1997,7 @@ export default function MyRenewalsPage() {
     if (!isCatalogHydrated()) {
       void hydrateMasterCatalogueFromSupabase().catch(() => {});
     }
+    window.dispatchEvent(new Event("nidoOrdersRefreshRequested"));
     const onStorage = (event: StorageEvent) => {
       const key = event.key;
       if (key === null || key === "nido_config_users" || key === "nido_portal_users") reloadLiveRecipients();
