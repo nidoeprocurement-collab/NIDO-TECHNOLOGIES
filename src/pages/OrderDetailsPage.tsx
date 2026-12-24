@@ -1586,6 +1586,10 @@ function PasswordDialog({
   const [newRecipient, setNewRecipient] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const isVendorLocked = Boolean(lockedMethod);
+  const readOnlyFieldStyle = isVendorLocked
+    ? { ...inSt, background: "#f9fafb", color: "#374151", cursor: "default" as const }
+    : inSt;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -2956,6 +2960,10 @@ function ProvisionedDeliveryModal({
   const [mailNotes, setMailNotes] = useState(vendorNotes || "");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const isVendorLocked = Boolean(lockedMethod);
+  const readOnlyFieldStyle = isVendorLocked
+    ? { ...inSt, background: "#f9fafb", color: "#374151", cursor: "default" as const }
+    : inSt;
 
   const save = async () => {
     if (method === "activated") {
@@ -3055,9 +3063,10 @@ function ProvisionedDeliveryModal({
                 <input
                   type="text"
                   value={howActivated}
-                  onChange={e => { setHowActivated(e.target.value); setError(""); }}
+                  readOnly={isVendorLocked}
+                  onChange={e => { if (!isVendorLocked) { setHowActivated(e.target.value); setError(""); } }}
                   placeholder="e.g. Vendor Admin Portal, Tenant Assignment, SSO..."
-                  style={inSt}
+                  style={readOnlyFieldStyle}
                 />
               </div>
               <div>
@@ -3065,8 +3074,9 @@ function ProvisionedDeliveryModal({
                 <input
                   type="date"
                   value={activatedAt}
-                  onChange={e => { setActivatedAt(e.target.value); setError(""); }}
-                  style={inSt}
+                  readOnly={isVendorLocked}
+                  onChange={e => { if (!isVendorLocked) { setActivatedAt(e.target.value); setError(""); } }}
+                  style={readOnlyFieldStyle}
                 />
               </div>
               <div>
@@ -3074,9 +3084,10 @@ function ProvisionedDeliveryModal({
                 <textarea
                   rows={3}
                   value={activationNotes}
-                  onChange={e => setActivationNotes(e.target.value)}
+                  readOnly={isVendorLocked}
+                  onChange={e => { if (!isVendorLocked) setActivationNotes(e.target.value); }}
                   placeholder="Type activation details, confirmation reference, or notes..."
-                  style={{ ...inSt, resize: "vertical" }}
+                  style={{ ...readOnlyFieldStyle, resize: isVendorLocked ? "none" : "vertical" }}
                 />
               </div>
             </>
@@ -3087,9 +3098,10 @@ function ProvisionedDeliveryModal({
                 <textarea
                   rows={3}
                   value={mailNotes}
-                  onChange={e => setMailNotes(e.target.value)}
+                  readOnly={isVendorLocked}
+                  onChange={e => { if (!isVendorLocked) setMailNotes(e.target.value); }}
                   placeholder="Key / Mail details from Vendor PO..."
-                  style={{ ...inSt, resize: "vertical" }}
+                  style={{ ...readOnlyFieldStyle, resize: isVendorLocked ? "none" : "vertical" }}
                 />
               </div>
               {vendorSecureDeliveryUrl ? (
@@ -4762,7 +4774,13 @@ export default function MyOrderPage() {
       && !isClientPortalUser
     ) {
       const canonicalPO = getCanonicalPOForSubOrder(orderPOs, target);
-      const poLine = canonicalPO?.items?.find((li: any) => li.subOrderId === target.id) || canonicalPO?.items?.[0];
+      const poLine =
+        canonicalPO?.items?.find((li: any) => li.subOrderId && li.subOrderId === target.id) ||
+        canonicalPO?.items?.find((li: any) =>
+          (target.productCode && li.productCode && li.productCode === target.productCode) ||
+          (target.itemName && li.itemName && li.itemName === target.itemName),
+        ) ||
+        canonicalPO?.items?.[0];
       const vp = poLine?.provisioningDetails;
       const vendorDoc = vp?.documentName
         ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
@@ -7444,8 +7462,14 @@ export default function MyOrderPage() {
                             title="Update digital delivery details"
                             aria-label={`Edit delivery details for ${sub.itemName}`}
                             onClick={() => {
-                              const poLine = canonicalPO?.items?.find((li: any) => li.subOrderId === sub.id) || canonicalPO?.items?.[0];
-                              const vp = poLine?.provisioningDetails;
+                              const poLine =
+                                canonicalPO?.items?.find((li: any) => li.subOrderId && li.subOrderId === sub.id) ||
+                                canonicalPO?.items?.find((li: any) =>
+                                  (sub.productCode && li.productCode && li.productCode === sub.productCode) ||
+                                  (sub.itemName && li.itemName && li.itemName === sub.itemName),
+                                ) ||
+                                canonicalPO?.items?.[0];
+                              const vp = poLine?.provisioningDetails || (sub as any).provisioningDetails;
                               const vendorDoc = vp?.documentName
                                 ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
                                 : undefined;
@@ -7460,6 +7484,7 @@ export default function MyOrderPage() {
                                 vendorActivatedAt: vp?.activatedAt,
                                 vendorNotes: vp?.notes,
                                 vendorDocument: vendorDoc,
+                                vendorSecureDeliveryUrl: vp?.secureDeliveryUrl,
                               });
                             }}
                             style={{ display: "inline-flex", padding: 0, border: 0, background: "transparent", cursor: "pointer" }}
@@ -7478,7 +7503,14 @@ export default function MyOrderPage() {
                         )}
                         <div style={{ fontSize: 10.5, color: "#9ca3af", marginTop: 4 }}>Updated on {sub.updatedOn}</div>
                         {subIsDigital && (() => {
-                          const vp = (sub as any).provisioningDetails;
+                          const poLine =
+                            canonicalPO?.items?.find((li: any) => li.subOrderId && li.subOrderId === sub.id) ||
+                            canonicalPO?.items?.find((li: any) =>
+                              (sub.productCode && li.productCode && li.productCode === sub.productCode) ||
+                              (sub.itemName && li.itemName && li.itemName === sub.itemName),
+                            ) ||
+                            canonicalPO?.items?.[0];
+                          const vp = (sub as any).provisioningDetails || poLine?.provisioningDetails;
                           if (!vp) return null;
                           const matchedVendorDoc = vp.documentName
                             ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
