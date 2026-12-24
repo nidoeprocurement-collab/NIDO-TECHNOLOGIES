@@ -1025,9 +1025,7 @@ function NewRenewalWizard({
         hasCompleteProductData &&
         values.client &&
         values.order &&
-        values.subOrders.length &&
-        values.reminders.length > 0 &&
-        values.reminders.every(reminder => reminder.trim()),
+        values.subOrders.length,
       )
     : step === 2
       ? Boolean(hasLiveProduct && hasCompleteProductData)
@@ -1263,34 +1261,6 @@ function NewRenewalWizard({
                   </WizardField>
                 </div>
               </WizardCard>
-              <WizardCard title="2. Renewal Details">
-                <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
-                     <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
-                     <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
-                   <WizardField label="Renewal Term"><WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}><option value="" disabled>Use saved term or select one</option><option>1 Year</option><option>2 Years</option><option>3 Years</option></WizardSelect></WizardField>
-                   {selectedRenewalItems.length <= 1 ? (
-                     <>
-                       <WizardField label="Quantity / Users"><div className="flex"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-500">Users</span></div></WizardField>
-                       <WizardField label="Unit Price"><WizardInput type="number" value={values.unitPrice} onChange={value => update("unitPrice", value)} placeholder="Enter unit price" /></WizardField>
-                     </>
-                   ) : (
-                     <>
-                       <WizardField label="Fallback Quantity (if missing from order)"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} placeholder="Uses each order item's saved quantity" /></WizardField>
-                       <WizardField label="Fallback Unit Price (if missing from order)"><WizardInput type="number" value={values.unitPrice} onChange={value => update("unitPrice", value)} placeholder="Uses each order item's saved price" /></WizardField>
-                     </>
-                   )}
-                </div>
-                 {selectedRenewalItems.length > 1 && <p className="mt-3 text-xs text-gray-500">Quantity and price are loaded separately for each selected product. Fallback values are used only when an order item has no saved value.</p>}
-              </WizardCard>
-              <WizardCard title="3. Renewal Notifications">
-                <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
-                   <WizardField label="Reminder Days Before Expiry" required><WizardSelect value={values.reminders[0] || ""} onChange={value => update("reminders", [value, ...values.reminders.slice(1)])}><option value="" disabled>Select reminder days</option><option>30</option><option>15</option><option>7</option></WizardSelect></WizardField>
-                </div>
-              </WizardCard>
-              <WizardCard title="4. Additional Notes (Optional)">
-                <textarea value={values.notes} onChange={event => update("notes", event.target.value)} maxLength={200} placeholder="Add any internal notes for this renewal..." className="min-h-[86px] w-full resize-none rounded-lg border border-gray-200 p-3 text-sm outline-none placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
-                <p className="mt-1 text-right text-xs text-gray-500">{values.notes.length} / 200</p>
-              </WizardCard>
             </div>
             {sidebar}
           </div>
@@ -1301,6 +1271,7 @@ function NewRenewalWizard({
             <div className="min-w-0 space-y-4">
               <WizardCard title="Renewal Details">
                 <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
+                  <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
                     <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
                   <WizardField label="Next Expiry Date"><WizardInput type="date" value={nextExpiryDate} readOnly /></WizardField>
                     <WizardField label="Renewal Term"><WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}><option value="" disabled>Use saved term or select one</option><option>1 Year</option><option>2 Years</option><option>3 Years</option></WizardSelect></WizardField>
@@ -1332,7 +1303,7 @@ function NewRenewalWizard({
             <div className="min-w-0 space-y-4">
               <WizardCard title="Reminder Settings">
                 <div className="mb-4 rounded-lg bg-blue-50 p-3 text-xs text-blue-800"><Info className="mr-2 inline h-4 w-4" />Set when you want to be notified before the renewal expiry date. You can add multiple reminders.</div>
-                <div className="grid gap-y-3 gap-x-1.5 sm:grid-cols-3">{values.reminders.map((reminder, index) => <WizardField key={index} label={`Reminder ${index + 1}`} required><div className="flex"><WizardInput value={reminder} onChange={value => updateReminder(index, value)} /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-600">Days before expiry</span></div></WizardField>)}</div>
+                <div className="grid gap-y-3 gap-x-1.5 sm:grid-cols-3">{(values.reminders.length ? values.reminders : [""]).map((reminder, index) => <WizardField key={index} label={`Reminder ${index + 1}`} required><div className="flex"><WizardInput value={reminder} onChange={value => updateReminder(index, value)} placeholder="e.g. 30" /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-600">Days before expiry</span></div></WizardField>)}</div>
                 <button type="button" onClick={addReminder} className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Plus className="h-3.5 w-3.5" /> Add Another Reminder</button>
               </WizardCard>
               <WizardCard title="Notification Recipients">
