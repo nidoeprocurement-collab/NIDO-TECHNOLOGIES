@@ -1510,6 +1510,7 @@ function RenewalDetailsPage({
   sourceClient,
   history,
   invoices,
+  isClientPortalUser = false,
 }: {
   row: Renewal;
   onBack: () => void;
@@ -1521,6 +1522,7 @@ function RenewalDetailsPage({
   sourceClient?: StoredClient;
   history: Renewal[];
   invoices: StoredInvoice[];
+  isClientPortalUser?: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<DetailTab>("Order Items");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1642,7 +1644,9 @@ function RenewalDetailsPage({
               <div className="absolute right-0 top-8 z-30 w-36 rounded-lg border border-gray-200 bg-white p-1 shadow-xl">
                 <button type="button" onClick={() => { window.print(); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-gray-700 hover:bg-gray-50">Print details</button>
                 <button type="button" onClick={() => { navigator.clipboard?.writeText(row.orderId || ""); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-gray-700 hover:bg-gray-50">Copy order ID</button>
-                <button type="button" onClick={() => { onRemove(); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-rose-600 hover:bg-rose-50">Remove renewal</button>
+                {!isClientPortalUser && (
+                  <button type="button" onClick={() => { onRemove(); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-rose-600 hover:bg-rose-50">Remove renewal</button>
+                )}
               </div>
             )}
           </div>
@@ -1844,61 +1848,65 @@ function RenewalDetailsPage({
                   </div>
                 </div>
               ))}
-              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginTop: 8 }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
-                  <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
-                    <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8, color: "#111827" }}>Add Note</div>
-                    <textarea
-                      value={noteText}
-                      onChange={event => { if (event.target.value.length <= 500) setNoteText(event.target.value); }}
-                      placeholder="Write your note here..."
-                      rows={4}
-                      style={{ width: "100%", border: "none", outline: "none", resize: "none", fontSize: 13.5, fontFamily: "inherit", color: "#374151", boxSizing: "border-box", background: "transparent" }}
-                    />
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 4 }}>
-                      <div style={{ fontSize: 12, color: "#9ca3af" }}>{noteText.length} / 500</div>
+              {!isClientPortalUser && (
+                <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginTop: 8 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
+                    <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
+                      <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8, color: "#111827" }}>Add Note</div>
+                      <textarea
+                        value={noteText}
+                        onChange={event => { if (event.target.value.length <= 500) setNoteText(event.target.value); }}
+                        placeholder="Write your note here..."
+                        rows={4}
+                        style={{ width: "100%", border: "none", outline: "none", resize: "none", fontSize: 13.5, fontFamily: "inherit", color: "#374151", boxSizing: "border-box", background: "transparent" }}
+                      />
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 4 }}>
+                        <div style={{ fontSize: 12, color: "#9ca3af" }}>{noteText.length} / 500</div>
+                      </div>
                     </div>
-                  </div>
-                  <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13, color: "#374151", marginBottom: 12 }}>Visibility</div>
-                      {[
-                        ["Internal Note", "🔒", "Only visible to internal users"],
-                        ["External Note", "🌐", "Visible to the client on the portal"],
-                      ].map(([label, icon, sub]) => (
-                        <div key={label} onClick={() => setVisibility(label as RenewalNote["visibility"])} style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 14, cursor: "pointer" }}>
-                          <div style={{ width: 16, height: 16, borderRadius: "50%", border: `2px solid ${visibility === label ? "#2563eb" : "#d1d5db"}`, background: visibility === label ? "#2563eb" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", marginTop: 2, flexShrink: 0 }}>
-                            {visibility === label && <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }} />}
+                    <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13, color: "#374151", marginBottom: 12 }}>Visibility</div>
+                        {[
+                          ["Internal Note", "🔒", "Only visible to internal users"],
+                          ["External Note", "🌐", "Visible to the client on the portal"],
+                        ].map(([label, icon, sub]) => (
+                          <div key={label} onClick={() => setVisibility(label as RenewalNote["visibility"])} style={{ display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 14, cursor: "pointer" }}>
+                            <div style={{ width: 16, height: 16, borderRadius: "50%", border: `2px solid ${visibility === label ? "#2563eb" : "#d1d5db"}`, background: visibility === label ? "#2563eb" : "#fff", display: "flex", alignItems: "center", justifyContent: "center", marginTop: 2, flexShrink: 0 }}>
+                              {visibility === label && <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }} />}
+                            </div>
+                            <div>
+                              <div style={{ fontSize: 13, fontWeight: 500, color: "#111827", display: "flex", alignItems: "center", gap: 5 }}>{icon} {label}</div>
+                              <div style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 1 }}>{sub}</div>
+                            </div>
                           </div>
-                          <div>
-                            <div style={{ fontSize: 13, fontWeight: 500, color: "#111827", display: "flex", alignItems: "center", gap: 5 }}>{icon} {label}</div>
-                            <div style={{ fontSize: 11.5, color: "#9ca3af", marginTop: 1 }}>{sub}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                      <button
-                        type="button"
-                        onClick={handleAddNote}
-                        disabled={!noteText.trim()}
-                        style={{ padding: "8px 22px", border: "none", borderRadius: 8, background: noteText.trim() ? "#2563eb" : "#93c5fd", color: "#fff", cursor: noteText.trim() ? "pointer" : "not-allowed", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
-                      >
-                        Add
-                      </button>
+                        ))}
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                        <button
+                          type="button"
+                          onClick={handleAddNote}
+                          disabled={!noteText.trim()}
+                          style={{ padding: "8px 22px", border: "none", borderRadius: 8, background: noteText.trim() ? "#2563eb" : "#93c5fd", color: "#fff", cursor: noteText.trim() ? "pointer" : "not-allowed", fontWeight: 600, fontSize: 13.5, fontFamily: "inherit" }}
+                        >
+                          Add
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           </DetailCard>
         </section>
 
         <div className="flex items-center gap-2 rounded bg-blue-50 px-3 py-2 text-[8px] text-blue-700"><ShieldCheck className="h-3 w-3" /> License keys are encrypted and visible only to authorized users. For security, sharing license keys externally is restricted.</div>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded border border-gray-200 px-3 py-1.5 text-[9px] font-medium text-gray-700 hover:bg-gray-50"><Pencil className="h-3 w-3" /> Edit Renewal</button>
-          <button type="button" onClick={onRenew} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-emerald-700"><Check className="h-3 w-3" /> Mark as Renewed</button>
-        </div>
+        {!isClientPortalUser && (
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded border border-gray-200 px-3 py-1.5 text-[9px] font-medium text-gray-700 hover:bg-gray-50"><Pencil className="h-3 w-3" /> Edit Renewal</button>
+            <button type="button" onClick={onRenew} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-emerald-700"><Check className="h-3 w-3" /> Mark as Renewed</button>
+          </div>
+        )}
       </main>
     </div>
   );
@@ -1975,6 +1983,7 @@ export default function MyRenewalsPage() {
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [searchParams, setSearchParams] = useSearchParams();
   const [showNewRenewal, setShowNewRenewal] = useState(() => {
+    if (isClientPortalUser) return false;
     const v = searchParams.get("view");
     return v === "new" || v === "success" || v === "edit";
   });
@@ -2118,6 +2127,7 @@ export default function MyRenewalsPage() {
 
   useEffect(() => {
     window.localStorage.setItem(RENEWALS_STORAGE_KEY, JSON.stringify(renewals));
+    if (isClientPortalUser) return;
     runBackgroundSupabaseSync("client renewals", async () => {
       if (!(await hasAuthenticatedSupabaseSession())) return;
       await Promise.all(
@@ -2388,6 +2398,13 @@ export default function MyRenewalsPage() {
       return;
     }
     if (view === "new" || view === "success") {
+      if (isClientPortalUser) {
+        setShowNewRenewal(false);
+        setEditingRenewal(undefined);
+        setSelectedRenewal(undefined);
+        setSearchParams({}, { replace: true });
+        return;
+      }
       setShowNewRenewal(true);
       setEditingRenewal(undefined);
       setSelectedRenewal(undefined);
@@ -2403,6 +2420,12 @@ export default function MyRenewalsPage() {
       return;
     }
     if (view === "edit" && id) {
+      if (isClientPortalUser) {
+        setShowNewRenewal(false);
+        setEditingRenewal(undefined);
+        setSearchParams({}, { replace: true });
+        return;
+      }
       const found = renewals.find(r => r.id === id);
       if (found) {
         setSelectedRenewal(undefined);
@@ -2425,7 +2448,7 @@ export default function MyRenewalsPage() {
     setActionMenuId(null);
   };
 
-  if (showNewRenewal && !editingRenewal) {
+  if (!isClientPortalUser && showNewRenewal && !editingRenewal) {
     return (
       <NewRenewalWizard
         onCancel={() => {
@@ -2461,6 +2484,7 @@ export default function MyRenewalsPage() {
         )}
         history={renewalHistory}
         invoices={liveInvoices}
+        isClientPortalUser={isClientPortalUser}
         onBack={() => {
           setSelectedRenewal(undefined);
           setSearchParams({});
@@ -2500,18 +2524,20 @@ export default function MyRenewalsPage() {
             <Download className="h-3 w-3" />
             Export
           </button>
-          <button
-            type="button"
-            className="inline-flex h-[30px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[10px] font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:scale-[0.98]"
-            onClick={() => {
-              setEditingRenewal(undefined);
-              setShowNewRenewal(true);
-              setSearchParams({ view: "new" });
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Renewal
-          </button>
+          {!isClientPortalUser && (
+            <button
+              type="button"
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[10px] font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:scale-[0.98]"
+              onClick={() => {
+                setEditingRenewal(undefined);
+                setShowNewRenewal(true);
+                setSearchParams({ view: "new" });
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Renewal
+            </button>
+          )}
         </div>
       </header>
 
@@ -2796,7 +2822,7 @@ export default function MyRenewalsPage() {
                   <th className="px-3 text-left">Renewal Status</th>
                   <th className="px-3 text-left">Auto Renew</th>
                   <th className="px-3 text-left">Status</th>
-                  <th className="px-2 text-center">Actions</th>
+                  {!isClientPortalUser && <th className="px-2 text-center">Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -2865,16 +2891,18 @@ export default function MyRenewalsPage() {
                         Active
                       </span>
                     </td>
-                    <td className="px-2 text-center align-middle">
-                      <RenewalActionMenu
-                        row={row}
-                        open={actionMenuId === row.id}
-                        onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
-                        onEdit={() => editRenewal(row)}
-                        onRenew={() => markRenewed(row)}
-                        onRemove={() => removeRenewal(row)}
-                      />
-                    </td>
+                    {!isClientPortalUser && (
+                      <td className="px-2 text-center align-middle">
+                        <RenewalActionMenu
+                          row={row}
+                          open={actionMenuId === row.id}
+                          onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
+                          onEdit={() => editRenewal(row)}
+                          onRenew={() => markRenewed(row)}
+                          onRemove={() => removeRenewal(row)}
+                        />
+                      </td>
+                    )}
                   </tr>
                 ))}
                 {visibleRows.length === 0 && (
@@ -2907,14 +2935,16 @@ export default function MyRenewalsPage() {
                     >
                       {row.id}
                     </button>
-                    <RenewalActionMenu
-                      row={row}
-                      open={actionMenuId === row.id}
-                      onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
-                      onEdit={() => editRenewal(row)}
-                      onRenew={() => markRenewed(row)}
-                      onRemove={() => removeRenewal(row)}
-                    />
+                    {!isClientPortalUser && (
+                      <RenewalActionMenu
+                        row={row}
+                        open={actionMenuId === row.id}
+                        onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
+                        onEdit={() => editRenewal(row)}
+                        onRenew={() => markRenewed(row)}
+                        onRemove={() => removeRenewal(row)}
+                      />
+                    )}
                   </div>
                   <div className="mt-3 flex items-start gap-2">
                     <BrandMark brand={row.brand} />
@@ -2987,7 +3017,7 @@ export default function MyRenewalsPage() {
         </section>
         )}
       </main>
-      {showNewRenewal && editingRenewal && (
+      {!isClientPortalUser && showNewRenewal && editingRenewal && (
         <RenewalFormModal
           initial={editingRenewal}
           onClose={() => {
