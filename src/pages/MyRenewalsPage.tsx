@@ -551,7 +551,8 @@ function isDeliveredOrderItem(
 
   // Per-sub-order state is authoritative for partially delivered/provisioned orders and
   // for an item that was changed after the master order was created.
-  const isFulfilledStatus = (s: string) => s === "delivered" || s === "provisioned";
+  const isFulfilledStatus = (s: string) =>
+    s === "delivered" || s === "provisioned" || s === "activated & completed";
   if (storedStatus) return isFulfilledStatus(storedStatus);
   return isFulfilledStatus(String(order.status || "").trim().toLowerCase());
 }
