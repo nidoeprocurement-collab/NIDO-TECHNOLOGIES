@@ -42,6 +42,7 @@ import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
+import { isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import {
   fetchClientRenewalsFromSupabase,
   upsertClientRenewalInSupabase,
@@ -559,36 +560,12 @@ function isRenewableOrderItem(
   item: NonNullable<MyOrder["cartItems"]>[number],
   catalogProduct?: CatalogProduct,
 ): boolean {
-  const fulfillmentType = String(item.fulfillmentType || "").toLowerCase();
-  const orderTypes = [
-    item.productType,
-    item.physicalType,
-    item.commercialTerms?.productType,
-    item.category,
-  ].map(value => String(value || "").trim()).filter(Boolean);
-  const isDigitalType = (value: string) =>
-    /(digital|subscription|saas|cloud|software|licen[cs]e|virtual)/i.test(value)
-    && !/(physical|hybrid|hardware|equipment)/i.test(value);
-
-  if (fulfillmentType) {
-    if (fulfillmentType !== "digital") return false;
-    return !orderTypes.some(value => /(physical|hybrid|hardware|equipment)/i.test(value));
-  }
-
-  const explicitlyNonDigital = orderTypes.some(value =>
-    /(physical|hybrid|hardware|equipment)/i.test(value),
-  );
-  if (explicitlyNonDigital) return false;
-  if (orderTypes.some(isDigitalType)) return true;
-
-  const catalogTypes = [
-    catalogProduct?.productType,
-    catalogProduct?.physicalType,
-    catalogProduct?.category,
-  ]
-    .map(value => String(value || "").trim())
-    .filter(Boolean);
-  return catalogTypes.some(isDigitalType);
+  return isDigitalDocumentProduct({
+    ...item,
+    productType: item.productType || catalogProduct?.productType,
+    physicalType: item.physicalType || catalogProduct?.physicalType,
+    category: item.category || catalogProduct?.category,
+  });
 }
 
 function createRenewalWizardProduct(
@@ -1202,7 +1179,7 @@ function NewRenewalWizard({
         )}
         {clients.length > 0 && !orders.length && (
           <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            No delivered, renewal-eligible order items were found in the saved order records. Only real delivered subscriptions or licenses can be selected.
+            No provisioned, renewal-eligible order items were found in the saved order records. Only provisioned subscriptions or licenses can be selected.
           </p>
         )}
 
@@ -1212,10 +1189,10 @@ function NewRenewalWizard({
               <WizardCard title="1. Select Order & Product">
                 <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
                   <WizardField label="Client" required><WizardSelect value={values.client} onChange={selectClient}><option value="" disabled>Select a client</option>{clients.map(client => <option key={client.id} value={client.name}>{client.name}</option>)}</WizardSelect></WizardField>
-                   <WizardField label="Order" required><WizardSelect value={values.order} onChange={selectOrder}><option value="" disabled>{values.client ? clientOrders.length ? "Select an order" : "No eligible delivered orders for this client" : "Select a client first"}</option>{clientOrders.map(order => <option key={order.id} value={order.id}>{order.id}</option>)}</WizardSelect><span className="mt-1 block text-xs text-gray-500">{values.orderDate ? `Ordered on ${wizardDateLabel(values.orderDate)}${values.deliveryDate ? ` | Delivered on ${wizardDateLabel(values.deliveryDate)}` : ""}` : "Orders and delivery dates are loaded from saved order records."}</span></WizardField>
+                   <WizardField label="Order" required><WizardSelect value={values.order} onChange={selectOrder}><option value="" disabled>{values.client ? clientOrders.length ? "Select an order" : "No eligible provisioned orders for this client" : "Select a client first"}</option>{clientOrders.map(order => <option key={order.id} value={order.id}>{order.id}</option>)}</WizardSelect><span className="mt-1 block text-xs text-gray-500">{values.orderDate ? `Ordered on ${wizardDateLabel(values.orderDate)}${values.deliveryDate ? ` | Provisioned on ${wizardDateLabel(values.deliveryDate)}` : ""}` : "Orders and provisioning dates are loaded from saved order records."}</span></WizardField>
                     <WizardField label="Sub-orders" required>
                       <SubOrderMultiSelect options={selectedOrder?.subOrders || []} selectedIds={values.subOrders} onChange={selectSubOrders} />
-                      <span className="mt-1 block text-xs text-gray-500">Select one or more delivered digital sub-orders. Only products from these selections will renew.</span>
+                      <span className="mt-1 block text-xs text-gray-500">Select one or more provisioned digital sub-orders. Only products from these selections will renew.</span>
                     </WizardField>
                    <WizardField label="Product / License" required className="sm:col-span-2">
                      {selectedRenewalItems.length ? (
