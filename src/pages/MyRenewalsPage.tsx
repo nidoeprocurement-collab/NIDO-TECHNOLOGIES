@@ -1568,11 +1568,14 @@ function RenewalDetailsPage({
     invoice.lineItems.some(item => item.subOrderId === row.subOrderId) &&
     (row.clientId ? invoice.clientId === row.clientId : invoice.clientName === row.client),
   );
-  const sourceOrderItemCount = sourceOrder?.cartItems?.length ?? 0;
+  const allOrderItems = sourceOrder?.cartItems || [];
+  const sourceOrderItems = row.subOrderId
+    ? allOrderItems.filter(item => item.subOrderId === row.subOrderId)
+    : allOrderItems.filter(item => item.name === row.product);
+  const sourceOrderItemCount = sourceOrderItems.length;
   const sourceSubOrderCount = new Set(
-    (sourceOrder?.cartItems || []).map(item => item.subOrderId).filter(Boolean),
-  ).size;
-  const sourceOrderItems = sourceOrder?.cartItems || [];
+    sourceOrderItems.map(item => item.subOrderId).filter(Boolean),
+  ).size || (row.subOrderId ? 1 : 0);
 
   useEffect(() => {
     try {
@@ -1729,7 +1732,7 @@ function RenewalDetailsPage({
                   const unitPrice = Number(item.clientSellingPriceExclGst ?? item.checkoutUnitPriceExclGst ?? item.priceNum);
                   const quantity = Number(item.quantity) || 0;
                   const itemSubOrderState = item.subOrderId ? getSavedSubOrderState(sourceOrder!.id)[item.subOrderId] : undefined;
-                  const status = String(itemSubOrderState?.itemStatus || itemSubOrderState?.status || sourceOrder?.status || "Not recorded");
+                  const status = String(item.itemStatus || itemSubOrderState?.itemStatus || itemSubOrderState?.status || sourceOrder?.status || "Not recorded");
                   return (
                     <tr key={`${item.subOrderId || item.id}-${index}`} className="border-b border-gray-100">
                       <td className="py-3">{index + 1}</td>
