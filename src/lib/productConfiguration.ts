@@ -1,7 +1,7 @@
 export type ProductConfiguration = Record<string, string>;
 
-export function formatConfigurationLabel(label: string): string {
-  const trimmed = label.trim();
+export function formatConfigurationLabel(label?: string | null): string {
+  const trimmed = String(label ?? "").trim();
   const indexedSlug = trimmed.match(/^([a-z0-9]+(?:-[a-z0-9]+)*)-\d+$/);
   if (!indexedSlug) return trimmed;
   return indexedSlug[1]

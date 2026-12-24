@@ -158,8 +158,8 @@ const SHOP_TABS: { id: ShopTab; label: string; icon: typeof Package }[] = [
   { id: "hybrid", label: "Hybrid Products", icon: Layers3 },
 ];
 
-function classifyShopTypeText(raw: string): Exclude<ShopTab, "all"> | null {
-  const value = raw.trim().toLowerCase();
+function classifyShopTypeText(raw?: string | null): Exclude<ShopTab, "all"> | null {
+  const value = String(raw ?? "").trim().toLowerCase();
   if (!value) return null;
   if (value.includes("hybrid")) return "hybrid";
   if (value === "physical" || value === "physical product") return "physical";
@@ -236,8 +236,8 @@ type CloudOption = {
   priceAdjustment: number;
 };
 
-function parseCloudOption(rawOption: string): CloudOption {
-  const raw = rawOption.trim();
+function parseCloudOption(rawOption?: string | null): CloudOption {
+  const raw = String(rawOption ?? "").trim();
   if (!raw) return { label: "", priceAdjustment: 0 };
 
   // Catalogue variation prices are optional. Support common catalogue formats
@@ -267,11 +267,12 @@ function parseCloudOption(rawOption: string): CloudOption {
 function getCatalogVariationFields(product: Product): CloudDataField[] {
   const seen = new Set<string>();
   return (product.variations || []).flatMap(variation => {
+    if (!variation) return [];
     const options = (variation.options || []).map(option => ({
-      label: option.label.trim(),
-      priceAdjustment: Number(option.priceAdjustment) || 0,
+      label: String(option?.label ?? "").trim(),
+      priceAdjustment: Number(option?.priceAdjustment) || 0,
     })).filter(option => option.label);
-    const label = variation.name.trim();
+    const label = String(variation.name ?? "").trim();
     if (!label || !options.length || seen.has(label.toLowerCase())) return [];
     seen.add(label.toLowerCase());
     return [{
@@ -286,9 +287,9 @@ function getCloudDataFields(product: Product): CloudDataField[] {
   const fields = getCatalogVariationFields(product);
   const seen = new Set(fields.map(field => field.label.toLowerCase()));
 
-  const addField = (label: string, value: string) => {
-    const cleanLabel = label.trim();
-    const cleanValue = value.trim();
+  const addField = (label?: string | null, value?: string | null) => {
+    const cleanLabel = String(label ?? "").trim();
+    const cleanValue = String(value ?? "").trim();
     if (!cleanLabel || !cleanValue) return;
     const key = cleanLabel.toLowerCase();
     if (seen.has(key)) return;
@@ -302,8 +303,11 @@ function getCloudDataFields(product: Product): CloudDataField[] {
     fields.push({ label: cleanLabel, value: cleanValue, options });
   };
 
-  (product.generalSpecs || []).forEach(spec => addField(spec.label, spec.value));
+  (product.generalSpecs || []).forEach(spec => {
+    if (spec) addField(spec.label, spec.value);
+  });
   (product.specs || []).forEach(spec => {
+    if (typeof spec !== "string") return;
     const separator = spec.indexOf(":");
     if (separator > -1) {
       addField(spec.slice(0, separator), spec.slice(separator + 1));
@@ -338,7 +342,7 @@ function toStoredCloudConfiguration(
 ): Record<string, string> {
   const configuration: Record<string, string> = {};
   fields.forEach((field, index) => {
-    const baseLabel = field.label.trim() || `Option ${index + 1}`;
+    const baseLabel = String(field.label ?? "").trim() || `Option ${index + 1}`;
     const label = Object.prototype.hasOwnProperty.call(configuration, baseLabel)
       ? `${baseLabel} (${index + 1})`
       : baseLabel;
@@ -966,7 +970,7 @@ function ConfiguredServiceProductCard({
   const storedConfiguration = toStoredCloudConfiguration(configurationFields, configuration);
   const provider = product.brand || findCloudField(dataFields, ["cloud provider", "provider"]);
   const selectedConfigurationEntries = configurationFields.flatMap((field, index) => {
-    const value = configuration[cloudFieldKey(field, index)] ?? field.options[0]?.label ?? field.value;
+    const value = String(configuration[cloudFieldKey(field, index)] ?? field.options[0]?.label ?? field.value ?? "");
     if (!value.trim()) return [];
     const selectedOption = field.options.find(option => option.label === value);
     return [{
@@ -2212,7 +2216,7 @@ export default function ShopPage() {
     ? selectedRequester
       ? catalogProducts.filter(product =>
         (product.roles || []).some(role =>
-          role.trim().toLowerCase() === selectedRequester.role.trim().toLowerCase()
+          String(role ?? "").trim().toLowerCase() === String(selectedRequester.role ?? "").trim().toLowerCase()
         )
       )
       : []
