@@ -1235,7 +1235,6 @@ function NewRenewalWizard({
               <WizardCard title="3. Renewal Notifications">
                 <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
                    <WizardField label="Reminder Days Before Expiry" required><WizardSelect value={values.reminders[0] || ""} onChange={value => update("reminders", [value, ...values.reminders.slice(1)])}><option value="" disabled>Select reminder days</option><option>30</option><option>15</option><option>7</option></WizardSelect></WizardField>
-                  <WizardField label="Notify To" required><div className="flex min-h-10 items-center rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-700">{values.notifyTo.length ? values.notifyTo.join(", ") : "Choose active recipients in Notifications"}</div></WizardField>
                 </div>
               </WizardCard>
               <WizardCard title="4. Additional Notes (Optional)">
