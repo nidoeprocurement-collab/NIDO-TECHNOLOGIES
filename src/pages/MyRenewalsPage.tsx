@@ -1022,7 +1022,6 @@ function NewRenewalWizard({
   const canContinue = step === 1
     ? Boolean(
         hasLiveProduct &&
-        hasCompleteProductData &&
         values.client &&
         values.order &&
         values.subOrders.length,
