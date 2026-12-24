@@ -1681,6 +1681,7 @@ export default function VendorOrderDetailPage() {
       hasPermission("vendors", "edit"));
   const normalizedCurrentRole = String(user?.role || "").trim().toLowerCase();
   const canEditPOAssignment = Boolean(
+    isSuperAdmin ||
     normalizedCurrentRole === "platform admin" ||
     normalizedCurrentRole === "system owner" ||
     normalizedCurrentRole === "super admin" ||
@@ -3429,7 +3430,7 @@ export default function VendorOrderDetailPage() {
                   {poAutoAssignmentEnabled && (
                     <span style={{ fontSize: 11.5, color: "#059669", fontWeight: 600 }}>Auto Assignment Active</span>
                   )}
-                  {!isCancelled && !isDraft && canEditPOAssignment && (
+                  {!isCancelled && canEditPOAssignment && (
                     <button onClick={() => setShowEditAssignment(true)} style={{ background: "none", border: "none", color: "#2563eb", cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: "inherit" }}>
                       ✎ {isPoAssignedNamePresent ? "Reassign" : "Assign"}
                     </button>
