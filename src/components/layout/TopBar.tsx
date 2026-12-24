@@ -53,7 +53,7 @@ const routeLabels: Record<string, string> = {
   'dashboard/sla': 'SLA Overview',
 };
 
-function generateBreadcrumbs(pathname: string) {
+function generateBreadcrumbs(pathname: string, search = '') {
   // Drop generic wrapper segments ('app' for admin routes, 'portal' for
   // client portal routes) so breadcrumbs read as plain page names.
   const isPortal = pathname.startsWith('/portal/');
@@ -121,6 +121,28 @@ function generateBreadcrumbs(pathname: string) {
     });
   });
 
+  const myRenewalsIndex = breadcrumbs.findIndex(b => b.path === `${routePrefix}/my-renewals`);
+  if (myRenewalsIndex !== -1 && search) {
+    const params = new URLSearchParams(search);
+    const view = params.get('view');
+    const renewalId = params.get('id');
+    if (view === 'new') {
+      breadcrumbs[myRenewalsIndex].isActive = false;
+      breadcrumbs.push({ label: 'New Renewal', path: `${routePrefix}/my-renewals?view=new`, isActive: true });
+    } else if (view === 'success') {
+      breadcrumbs[myRenewalsIndex].isActive = false;
+      breadcrumbs.push({ label: 'New Renewal', path: `${routePrefix}/my-renewals?view=new`, isActive: false });
+      breadcrumbs.push({ label: 'Success', path: `${routePrefix}/my-renewals?view=success`, isActive: true });
+    } else if (view === 'detail' && renewalId) {
+      breadcrumbs[myRenewalsIndex].isActive = false;
+      breadcrumbs.push({ label: renewalId, path: `${routePrefix}/my-renewals?view=detail&id=${encodeURIComponent(renewalId)}`, isActive: true });
+    } else if (view === 'edit' && renewalId) {
+      breadcrumbs[myRenewalsIndex].isActive = false;
+      breadcrumbs.push({ label: renewalId, path: `${routePrefix}/my-renewals?view=detail&id=${encodeURIComponent(renewalId)}`, isActive: false });
+      breadcrumbs.push({ label: 'Edit', path: `${routePrefix}/my-renewals?view=edit&id=${encodeURIComponent(renewalId)}`, isActive: true });
+    }
+  }
+
   return breadcrumbs;
 }
 
@@ -174,7 +196,7 @@ export default function TopBar() {
     timeZone,
   });
 
-  const allBreadcrumbs = generateBreadcrumbs(location.pathname);
+  const allBreadcrumbs = generateBreadcrumbs(location.pathname, location.search);
   // Client portal users should never see a link back to the owner/admin
   // dashboard, so the leading "Home" crumb is dropped entirely for them.
   const breadcrumbs = isClientPortalUser ? allBreadcrumbs.slice(1) : allBreadcrumbs;

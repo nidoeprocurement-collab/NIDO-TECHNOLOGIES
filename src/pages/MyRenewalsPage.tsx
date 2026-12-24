@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   CalendarDays,
   ArrowLeft,
@@ -30,7 +31,6 @@ import {
   Bell,
   Mail,
   Eye,
-  Home,
 } from "lucide-react";
 import { getClients, hydrateClientsFromSupabase, isClientsHydrated, isSharedClient, type StoredClient } from "@/lib/clientStore";
 import { getCatalogProducts, isCatalogHydrated, normalizeCatalogProductName, type CatalogProduct } from "@/lib/catalogStore";
@@ -938,6 +938,8 @@ function NewRenewalWizard({
   orders,
   internalUsers,
   portalUsers,
+  onStepViewChange,
+  forceFormView,
 }: {
   onCancel: () => void;
   onCreate: (values: RenewalWizardValues, selectedProducts: RenewalWizardSelectedProduct[]) => Renewal[];
@@ -947,6 +949,8 @@ function NewRenewalWizard({
   orders: RenewalWizardOrder[];
   internalUsers: NidoUser[];
   portalUsers: PortalUser[];
+  onStepViewChange?: (view: "new" | "success") => void;
+  forceFormView?: boolean;
 }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [values, setValues] = useState<RenewalWizardValues>(initialValues);
@@ -1157,14 +1161,25 @@ function NewRenewalWizard({
       : [...values.notifyTo, name]);
   };
 
-  const addReminder = () => update("reminders", [...values.reminders, ""]);
-  const updateReminder = (index: number, value: string) => update("reminders", values.reminders.map((item, itemIndex) => itemIndex === index ? value : item));
+  const addReminder = () => update("reminders", [...(values.reminders.length ? values.reminders : [""]), ""]);
+  const updateReminder = (index: number, value: string) => {
+    const base = values.reminders.length ? values.reminders : [""];
+    update("reminders", base.map((item, itemIndex) => itemIndex === index ? value : item));
+  };
 
   const goNext = () => setStep(current => Math.min(4, current + 1) as 1 | 2 | 3 | 4);
   const goBack = () => setStep(current => Math.max(1, current - 1) as 1 | 2 | 3 | 4);
   const create = () => {
-    if (canCreate) setCreatedRenewals(onCreate(values, selectedRenewalItems));
+    if (!canCreate) return;
+    setCreatedRenewals(onCreate(values, selectedRenewalItems));
+    onStepViewChange?.("success");
   };
+
+  useEffect(() => {
+    if (forceFormView && createdRenewals.length > 0) {
+      setCreatedRenewals([]);
+    }
+  }, [forceFormView, createdRenewals.length]);
 
   if (createdRenewals.length) {
     const firstCreatedRenewal = createdRenewals[0];
@@ -1172,7 +1187,6 @@ function NewRenewalWizard({
       <div className="renewals-page min-h-screen w-full max-w-full min-w-0 bg-[#fbfcfe] px-3 pb-10 pt-5 text-gray-900 sm:px-7 sm:pt-7">
         <RenewalTypography />
         <div className="mx-auto max-w-[1280px]">
-          <div className="mb-4 flex items-center gap-2 text-xs text-gray-500"><Home className="h-3.5 w-3.5" /> Home <ChevronRight className="h-3.5 w-3.5" /> Renewals <ChevronRight className="h-3.5 w-3.5" /> New Renewal <ChevronRight className="h-3.5 w-3.5" /><span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">Success</span></div>
           <section className="rounded-xl border border-emerald-100 bg-emerald-50 p-5 sm:p-7">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex items-center gap-4"><div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg"><Check className="h-9 w-9" /></div><div><h1 className="text-2xl font-bold text-gray-900">{createdRenewals.length === 1 ? "Renewal Created Successfully!" : `${createdRenewals.length} Renewals Created Successfully!`}</h1><p className="mt-1 text-sm text-gray-600">Renewals were saved for the selected digital order items.</p></div></div>
@@ -1215,7 +1229,6 @@ function NewRenewalWizard({
     <div className="renewals-page min-h-screen w-full max-w-full min-w-0 bg-[#fbfcfe] px-3 pb-10 pt-5 text-gray-900 sm:px-7 sm:pt-7">
       <RenewalTypography />
       <div className="mx-auto max-w-[1280px]">
-        <div className="mb-4 flex items-center gap-2 text-xs text-gray-500"><Home className="h-3.5 w-3.5" /> Home <ChevronRight className="h-3.5 w-3.5" /> Renewals <ChevronRight className="h-3.5 w-3.5" /><span className="rounded bg-blue-50 px-2 py-1 text-blue-700">New Renewal</span></div>
         <h1 className="text-2xl font-bold tracking-tight text-gray-900">Create New Renewal</h1>
         <p className="mt-1 text-sm text-gray-500">{step === 1 ? "Create a renewal for a product/service you have already purchased" : step === 2 ? "Set renewal details and reminder preferences" : step === 3 ? "Configure notification and reminder settings" : "Review the details and create the renewal"}</p>
         <div className="mt-5"><RenewalWizardStepper step={step} /></div>
@@ -1940,7 +1953,11 @@ export default function MyRenewalsPage() {
   const [autoRenewOnly, setAutoRenewOnly] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
-  const [showNewRenewal, setShowNewRenewal] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showNewRenewal, setShowNewRenewal] = useState(() => {
+    const v = searchParams.get("view");
+    return v === "new" || v === "success" || v === "edit";
+  });
   const [editingRenewal, setEditingRenewal] = useState<Renewal | undefined>();
   const [selectedRenewal, setSelectedRenewal] = useState<Renewal | undefined>();
   const [actionMenuId, setActionMenuId] = useState<string | null>(null);
@@ -2325,10 +2342,45 @@ export default function MyRenewalsPage() {
     setSelectedRenewal(undefined);
   };
 
+  useEffect(() => {
+    const view = searchParams.get("view");
+    const id = searchParams.get("id");
+    if (!view) {
+      setShowNewRenewal(false);
+      setEditingRenewal(undefined);
+      setSelectedRenewal(undefined);
+      return;
+    }
+    if (view === "new" || view === "success") {
+      setShowNewRenewal(true);
+      setEditingRenewal(undefined);
+      setSelectedRenewal(undefined);
+      return;
+    }
+    if (view === "detail" && id) {
+      const found = renewals.find(r => r.id === id);
+      if (found) {
+        setShowNewRenewal(false);
+        setEditingRenewal(undefined);
+        setSelectedRenewal(found);
+      }
+      return;
+    }
+    if (view === "edit" && id) {
+      const found = renewals.find(r => r.id === id);
+      if (found) {
+        setSelectedRenewal(undefined);
+        setEditingRenewal(found);
+        setShowNewRenewal(true);
+      }
+    }
+  }, [searchParams, renewals]);
+
   const editRenewal = (row: Renewal) => {
     setEditingRenewal(row);
     setShowNewRenewal(true);
     setActionMenuId(null);
+    setSearchParams({ view: "edit", id: row.id });
   };
 
   const handleTabChange = (tab: (typeof TABS)[number]) => {
@@ -2340,16 +2392,22 @@ export default function MyRenewalsPage() {
   if (showNewRenewal && !editingRenewal) {
     return (
       <NewRenewalWizard
-        onCancel={() => setShowNewRenewal(false)}
+        onCancel={() => {
+          setShowNewRenewal(false);
+          setSearchParams({});
+        }}
         onCreate={createRenewalFromWizard}
         initialValues={liveWizardInitialValues}
         clients={liveClients}
         orders={liveWizardOrders}
         internalUsers={liveUsers}
         portalUsers={livePortalUsers}
+        onStepViewChange={view => setSearchParams({ view })}
+        forceFormView={searchParams.get("view") === "new"}
         onView={renewal => {
           setShowNewRenewal(false);
           setSelectedRenewal(renewal);
+          setSearchParams({ view: "detail", id: renewal.id });
         }}
       />
     );
@@ -2367,7 +2425,10 @@ export default function MyRenewalsPage() {
         )}
         history={renewalHistory}
         invoices={liveInvoices}
-        onBack={() => setSelectedRenewal(undefined)}
+        onBack={() => {
+          setSelectedRenewal(undefined);
+          setSearchParams({});
+        }}
         onEdit={() => {
           setSelectedRenewal(undefined);
           editRenewal(selectedRenewal);
@@ -2409,6 +2470,7 @@ export default function MyRenewalsPage() {
             onClick={() => {
               setEditingRenewal(undefined);
               setShowNewRenewal(true);
+              setSearchParams({ view: "new" });
             }}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -2615,7 +2677,10 @@ export default function MyRenewalsPage() {
                         <button
                           type="button"
                           key={row.id}
-                          onClick={() => setSelectedRenewal(row)}
+                          onClick={() => {
+                            setSelectedRenewal(row);
+                            setSearchParams({ view: "detail", id: row.id });
+                          }}
                           className={`block w-full truncate rounded px-1 py-1 text-left text-[8px] font-medium ${STATUS_STYLES[row.renewalStatus]} hover:opacity-80`}
                         >
                           {row.id} · {row.product}
@@ -2711,6 +2776,7 @@ export default function MyRenewalsPage() {
                         onClick={event => {
                           event.stopPropagation();
                           setSelectedRenewal(row);
+                        setSearchParams({ view: "detail", id: row.id });
                         }}
                         className="font-semibold text-blue-600 hover:underline"
                       >
@@ -2799,6 +2865,7 @@ export default function MyRenewalsPage() {
                       onClick={event => {
                         event.stopPropagation();
                         setSelectedRenewal(row);
+                        setSearchParams({ view: "detail", id: row.id });
                       }}
                       className="font-semibold text-blue-600 hover:underline"
                     >
@@ -2890,6 +2957,7 @@ export default function MyRenewalsPage() {
           onClose={() => {
             setShowNewRenewal(false);
             setEditingRenewal(undefined);
+            setSearchParams({});
           }}
           onSave={saveRenewal}
         />
