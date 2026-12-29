@@ -74,6 +74,10 @@ export interface DbClientRenewalRow {
   auto_renew: 'Enabled' | 'Disabled';
   status: 'Upcoming' | 'Due Soon' | 'Overdue' | 'Renewed' | 'Cancelled';
   reminder_days: number;
+  reminder_days_list?: number[];
+  notify_to?: string[];
+  notification_message?: string;
+  sent_reminder_keys?: string[];
   last_reminded_at: string | null;
   notes: string;
   history: unknown[];
@@ -227,19 +231,20 @@ export async function upsertClientRenewalInSupabase(
     .select('*')
     .single();
   if (error) throw new Error(error.message || 'Unable to save client renewal.');
-  const saved = data as DbClientRenewalRow;
-  if (saved.status === 'Due Soon' || saved.status === 'Overdue') {
-    void notifyBusinessEvent({
-      category: 'contract_renewal_reminder',
-      module: 'Renewals',
-      title: `Renewal ${saved.status}`,
-      summary: `Renewal for ${saved.client_name} (${saved.product_name}) is ${saved.status}${saved.renewal_date ? ` (Due: ${saved.renewal_date})` : ''}.`,
-      documentNumber: saved.license_ref || saved.id,
-      clientId: saved.client_id,
-      dedupeKey: `renewal-${saved.id}-${saved.status}`,
+  return data as DbClientRenewalRow;
+}
+
+export async function processRenewalRemindersInSupabase(): Promise<{ ok: boolean; sent: number }> {
+  try {
+    const { data, error } = await supabase.functions.invoke('process-renewal-reminders', {
+      body: {},
     });
+    if (error) return { ok: false, sent: 0 };
+    const payload = (data ?? {}) as { ok?: boolean; sent?: number };
+    return { ok: Boolean(payload.ok), sent: Number(payload.sent || 0) };
+  } catch {
+    return { ok: false, sent: 0 };
   }
-  return saved;
 }
 
 export function evaluateContractAndRenewalReminders(

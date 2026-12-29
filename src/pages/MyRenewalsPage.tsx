@@ -46,6 +46,7 @@ import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi"
 import { isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import {
   fetchClientRenewalsFromSupabase,
+  processRenewalRemindersInSupabase,
   upsertClientRenewalInSupabase,
 } from "@/lib/stage6hOperationalApi";
 
@@ -2113,9 +2114,19 @@ export default function MyRenewalsPage() {
             currentExpiryDate: r.current_expiry_date ?? undefined,
             renewalStartDate: r.renewal_start_date ?? undefined,
             renewalTerm: r.renewal_term,
+            reminders: Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
+              ? r.reminder_days_list.map(d => String(d))
+              : r.reminder_days
+                ? [String(r.reminder_days)]
+                : undefined,
+            notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
+            notificationMessage: r.notification_message ?? undefined,
           };
         });
         setRenewals(mapped);
+        if (!isClientPortalUser) {
+          void processRenewalRemindersInSupabase();
+        }
       } catch {
         // Keep local fallback
       }
@@ -2133,8 +2144,14 @@ export default function MyRenewalsPage() {
       await Promise.all(
         renewals
           .filter((r) => r.clientId && isValidUuid(r.clientId))
-          .map((r) =>
-            upsertClientRenewalInSupabase({
+          .map((r) => {
+            const reminderDaysList = (r.reminders || [])
+              .map(v => Number.parseInt(String(v), 10))
+              .filter(n => Number.isFinite(n) && n >= 0);
+            const notifyToEmails = (r.notifyTo || [])
+              .map(e => String(e || "").trim().toLowerCase())
+              .filter(e => e.includes("@"));
+            return upsertClientRenewalInSupabase({
               id: r.supabaseId || r.id,
               license_ref: formatRenewalCode(r.id),
               client_id: r.clientId!,
@@ -2152,9 +2169,14 @@ export default function MyRenewalsPage() {
               amount: Number(String(r.amount || "0").replace(/[^0-9.]/g, "")) || 0,
               auto_renew: r.autoRenew,
               status: r.renewalStatus,
-            }),
-          ),
+              reminder_days: reminderDaysList[0] ?? 30,
+              reminder_days_list: reminderDaysList.length > 0 ? reminderDaysList : [30],
+              notify_to: notifyToEmails,
+              notification_message: r.notificationMessage || "",
+            });
+          }),
       );
+      void processRenewalRemindersInSupabase();
     });
   }, [renewals]);
 
