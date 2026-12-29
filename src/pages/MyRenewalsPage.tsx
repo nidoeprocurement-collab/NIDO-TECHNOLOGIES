@@ -1267,9 +1267,25 @@ function NewRenewalWizard({
                 <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
                   <WizardField label="Client" required><WizardSelect value={values.client} onChange={selectClient}><option value="" disabled>Select a client</option>{clients.map(client => <option key={client.id} value={client.name}>{client.name}</option>)}</WizardSelect></WizardField>
                    <WizardField label="Order" required><WizardSelect value={values.order} onChange={selectOrder}><option value="" disabled>{values.client ? clientOrders.length ? "Select an order" : "No eligible provisioned orders for this client" : "Select a client first"}</option>{clientOrders.map(order => <option key={order.id} value={order.id}>{order.id}</option>)}</WizardSelect><span className="mt-1 block text-xs text-gray-500">{values.orderDate ? `Ordered on ${wizardDateLabel(values.orderDate)}${values.deliveryDate ? ` | Provisioned on ${wizardDateLabel(values.deliveryDate)}` : ""}` : "Orders and provisioning dates are loaded from saved order records."}</span></WizardField>
-                    <WizardField label="Sub-orders" required>
-                      <SubOrderMultiSelect options={selectedOrder?.subOrders || []} selectedIds={values.subOrders} onChange={selectSubOrders} />
-                      <span className="mt-1 block text-xs text-gray-500">Select one or more provisioned digital sub-orders. Only products from these selections will renew.</span>
+                    <WizardField label="Sub-order" required>
+                      <WizardSelect
+                        value={values.subOrders[0] || ""}
+                        onChange={subOrderId => selectSubOrders(subOrderId ? [subOrderId] : [])}
+                      >
+                        <option value="" disabled>
+                          {selectedOrder
+                            ? selectedOrder.subOrders.length
+                              ? "Select a sub-order"
+                              : "No eligible sub-orders left for this order"
+                            : "Select an order first"}
+                        </option>
+                        {(selectedOrder?.subOrders || []).map(subOrder => (
+                          <option key={subOrder.id} value={subOrder.id}>
+                            {subOrder.id} — {subOrder.products.map(p => p.name).join(", ")}
+                          </option>
+                        ))}
+                      </WizardSelect>
+                      <span className="mt-1 block text-xs text-gray-500">Select one provisioned digital sub-order for this renewal.</span>
                     </WizardField>
                    <WizardField label="Product / License" required className="sm:col-span-2">
                      {selectedRenewalItems.length ? (
@@ -2000,15 +2016,29 @@ export default function MyRenewalsPage() {
     () => (portalClientId ? liveClients.filter(item => item.id === portalClientId) : liveClients),
     [liveClients, portalClientId],
   );
-  const liveWizardOrders = useMemo(
-    () => createRenewalWizardOrders(liveOrders, liveCatalog).filter(order =>
-      visibleClients.some(clientRecord =>
-        (clientRecord.id && order.clientId && clientRecord.id === order.clientId) ||
-        (clientRecord.name && order.client && clientRecord.name.trim().toLowerCase() === order.client.trim().toLowerCase()),
-      ),
-    ),
-    [liveCatalog, visibleClients, liveOrders, orderStatusVersion],
-  );
+  const liveWizardOrders = useMemo(() => {
+    const renewedSubOrderIds = new Set(
+      renewals
+        .map(r => String(r.subOrderId || "").trim())
+        .filter(Boolean),
+    );
+    return createRenewalWizardOrders(liveOrders, liveCatalog)
+      .filter(order =>
+        visibleClients.some(clientRecord =>
+          (clientRecord.id && order.clientId && clientRecord.id === order.clientId) ||
+          (clientRecord.name && order.client && clientRecord.name.trim().toLowerCase() === order.client.trim().toLowerCase()),
+        ),
+      )
+      .map(order => {
+        const remainingSubOrders = order.subOrders.filter(subOrder => !renewedSubOrderIds.has(subOrder.id));
+        return {
+          ...order,
+          subOrders: remainingSubOrders,
+          products: remainingSubOrders.flatMap(subOrder => subOrder.products),
+        };
+      })
+      .filter(order => order.subOrders.length > 0);
+  }, [liveCatalog, visibleClients, liveOrders, renewals, orderStatusVersion]);
   const liveWizardInitialValues = useMemo(
     () => ({
       ...createInitialRenewalWizardValues(),
@@ -2860,11 +2890,14 @@ export default function MyRenewalsPage() {
                         onClick={event => {
                           event.stopPropagation();
                           setSelectedRenewal(row);
-                        setSearchParams({ view: "detail", id: row.id });
+                          setSearchParams({ view: "detail", id: row.id });
                         }}
-                        className="font-semibold text-blue-600 hover:underline"
+                        className="text-left font-semibold text-blue-600 hover:underline"
                       >
-                        {row.id}
+                        <span className="block">{row.id}</span>
+                        {row.subOrderId && (
+                          <span className="mt-0.5 block text-[9px] font-normal text-gray-500">({row.subOrderId})</span>
+                        )}
                       </button>
                     </td>
                     <td className="px-3 align-middle">
@@ -2953,9 +2986,12 @@ export default function MyRenewalsPage() {
                         setSelectedRenewal(row);
                         setSearchParams({ view: "detail", id: row.id });
                       }}
-                      className="font-semibold text-blue-600 hover:underline"
+                      className="text-left font-semibold text-blue-600 hover:underline"
                     >
-                      {row.id}
+                      <span className="block">{row.id}</span>
+                      {row.subOrderId && (
+                        <span className="mt-0.5 block text-[9px] font-normal text-gray-500">({row.subOrderId})</span>
+                      )}
                     </button>
                     {!isClientPortalUser && (
                       <RenewalActionMenu
