@@ -78,6 +78,8 @@ export interface DbClientRenewalRow {
   notify_to?: string[];
   notification_message?: string;
   sent_reminder_keys?: string[];
+  archived?: boolean;
+  archived_at?: string | null;
   last_reminded_at: string | null;
   notes: string;
   history: unknown[];

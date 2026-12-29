@@ -31,6 +31,8 @@ import {
   Bell,
   Mail,
   Eye,
+  Archive,
+  RotateCcw,
 } from "lucide-react";
 import { getClients, hydrateClientsFromSupabase, isClientsHydrated, isSharedClient, type StoredClient } from "@/lib/clientStore";
 import { getCatalogProducts, isCatalogHydrated, normalizeCatalogProductName, type CatalogProduct } from "@/lib/catalogStore";
@@ -84,6 +86,8 @@ interface Renewal {
   notifyTo?: string[];
   notificationMessage?: string;
   notes?: string;
+  archived?: boolean;
+  archivedAt?: string;
 }
 
 interface RenewalNote {
@@ -337,6 +341,7 @@ function getRenewalStatus(dueDate: string): RenewalStatus {
 
 const RENEWALS_STORAGE_KEY = "nidoRenewals";
 const RENEWAL_HISTORY_STORAGE_KEY = "nidoRenewalHistory";
+const ARCHIVED_RENEWALS_STORAGE_KEY = "nidoArchivedRenewals";
 
 function readStoredRenewals(key: string): Renewal[] {
   if (typeof window === "undefined") return [];
@@ -1662,7 +1667,7 @@ function RenewalDetailsPage({
                 <button type="button" onClick={() => { window.print(); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-gray-700 hover:bg-gray-50">Print details</button>
                 <button type="button" onClick={() => { navigator.clipboard?.writeText(row.orderId || ""); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-gray-700 hover:bg-gray-50">Copy order ID</button>
                 {!isClientPortalUser && (
-                  <button type="button" onClick={() => { onRemove(); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-rose-600 hover:bg-rose-50">Remove renewal</button>
+                  <button type="button" onClick={() => { onRemove(); setMenuOpen(false); }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[9px] text-rose-600 hover:bg-rose-50">Archive renewal</button>
                 )}
               </div>
             )}
@@ -1966,7 +1971,7 @@ function RenewalActionMenu({
             <Check className="h-3 w-3 text-emerald-600" /> Mark as renewed
           </button>
           <button type="button" onClick={event => { event.stopPropagation(); onRemove(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] text-rose-600 hover:bg-rose-50">
-            <Trash2 className="h-3 w-3" /> Remove renewal
+            <Archive className="h-3 w-3" /> Archive renewal
           </button>
         </div>
       )}
@@ -1981,6 +1986,7 @@ export default function MyRenewalsPage() {
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>("Overview");
   const [renewals, setRenewals] = useState<Renewal[]>(() => readStoredRenewals(RENEWALS_STORAGE_KEY));
   const [renewalHistory, setRenewalHistory] = useState<Renewal[]>(() => readStoredRenewals(RENEWAL_HISTORY_STORAGE_KEY));
+  const [archivedRenewals, setArchivedRenewals] = useState<Renewal[]>(() => readStoredRenewals(ARCHIVED_RENEWALS_STORAGE_KEY));
   const [liveClients, setLiveClients] = useState<StoredClient[]>(() => getClients().filter(item => !isSharedClient(item.id)));
   const [liveCatalog, setLiveCatalog] = useState<CatalogProduct[]>(() => getCatalogProducts());
   const [liveUsers, setLiveUsers] = useState<NidoUser[]>(() => getUsers());
@@ -2004,6 +2010,11 @@ export default function MyRenewalsPage() {
     const v = searchParams.get("view");
     return v === "new" || v === "success" || v === "edit";
   });
+  const [showArchivedRenewals, setShowArchivedRenewals] = useState(() => {
+    if (isClientPortalUser) return false;
+    return searchParams.get("view") === "archived";
+  });
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [editingRenewal, setEditingRenewal] = useState<Renewal | undefined>();
   const [selectedRenewal, setSelectedRenewal] = useState<Renewal | undefined>();
   const [actionMenuId, setActionMenuId] = useState<string | null>(null);
@@ -2151,9 +2162,12 @@ export default function MyRenewalsPage() {
                 : undefined,
             notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
             notificationMessage: r.notification_message ?? undefined,
+            archived: Boolean(r.archived),
+            archivedAt: r.archived_at ?? undefined,
           };
         });
-        setRenewals(mapped);
+        setRenewals(mapped.filter(item => !item.archived));
+        setArchivedRenewals(mapped.filter(item => item.archived));
         if (!isClientPortalUser) {
           void processRenewalRemindersInSupabase();
         }
@@ -2168,11 +2182,16 @@ export default function MyRenewalsPage() {
 
   useEffect(() => {
     window.localStorage.setItem(RENEWALS_STORAGE_KEY, JSON.stringify(renewals));
+    window.localStorage.setItem(ARCHIVED_RENEWALS_STORAGE_KEY, JSON.stringify(archivedRenewals));
     if (isClientPortalUser) return;
     runBackgroundSupabaseSync("client renewals", async () => {
       if (!(await hasAuthenticatedSupabaseSession())) return;
+      const allToSync = [
+        ...renewals.map(r => ({ ...r, archived: false, archivedAt: undefined })),
+        ...archivedRenewals.map(r => ({ ...r, archived: true })),
+      ];
       await Promise.all(
-        renewals
+        allToSync
           .filter((r) => r.clientId && isValidUuid(r.clientId))
           .map((r) => {
             const reminderDaysList = (r.reminders || [])
@@ -2203,30 +2222,33 @@ export default function MyRenewalsPage() {
               reminder_days_list: reminderDaysList.length > 0 ? reminderDaysList : [30],
               notify_to: notifyToEmails,
               notification_message: r.notificationMessage || "",
+              archived: Boolean(r.archived),
+              archived_at: r.archived ? (r.archivedAt || new Date().toISOString()) : null,
             });
           }),
       );
       void processRenewalRemindersInSupabase();
     });
-  }, [renewals]);
+  }, [renewals, archivedRenewals]);
 
   useEffect(() => {
     window.localStorage.setItem(RENEWAL_HISTORY_STORAGE_KEY, JSON.stringify(renewalHistory));
   }, [renewalHistory]);
 
   useEffect(() => {
-    if (!actionMenuId) return;
+    if (!actionMenuId && !headerMenuOpen) return;
 
     const closeMenuOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && !target.closest("[data-renewal-action-menu]")) {
-        setActionMenuId(null);
+      if (target instanceof Element) {
+        if (!target.closest("[data-renewal-action-menu]")) setActionMenuId(null);
+        if (!target.closest("[data-renewal-header-menu]")) setHeaderMenuOpen(false);
       }
     };
 
     document.addEventListener("pointerdown", closeMenuOnOutsidePointer);
     return () => document.removeEventListener("pointerdown", closeMenuOnOutsidePointer);
-  }, [actionMenuId]);
+  }, [actionMenuId, headerMenuOpen]);
 
   const activeRows = (activeTab === "Renewal History" ? renewalHistory : renewals).filter(row =>
     !portalClientId || !row.clientId || row.clientId === portalClientId,
@@ -2379,7 +2401,7 @@ export default function MyRenewalsPage() {
     selectedItems: RenewalWizardSelectedProduct[],
   ): Renewal[] => {
     const createdAt = new Date().toISOString();
-    const baseRecords = [...renewals, ...renewalHistory];
+    const baseRecords = [...renewals, ...renewalHistory, ...archivedRenewals];
     const generatedRenewals: Renewal[] = [];
     selectedItems.forEach(({ subOrderId, product }) => {
       const renewalStartDate = values.renewalStartDate || product.renewalStartDate;
@@ -2436,8 +2458,20 @@ export default function MyRenewalsPage() {
   const removeRenewal = (row: Renewal) => {
     setRenewals(current => current.filter(item => item.id !== row.id));
     setRenewalHistory(current => current.filter(item => item.id !== row.id));
+    setArchivedRenewals(current => [
+      { ...row, archived: true, archivedAt: new Date().toISOString() },
+      ...current.filter(item => item.id !== row.id),
+    ]);
     setActionMenuId(null);
     setSelectedRenewal(undefined);
+    if (searchParams.get("view") === "detail") {
+      setSearchParams({});
+    }
+  };
+
+  const restoreRenewal = (row: Renewal) => {
+    setArchivedRenewals(current => current.filter(item => item.id !== row.id));
+    setRenewals(current => [{ ...row, archived: false, archivedAt: undefined }, ...current]);
   };
 
   useEffect(() => {
@@ -2445,10 +2479,24 @@ export default function MyRenewalsPage() {
     const id = searchParams.get("id");
     if (!view) {
       setShowNewRenewal(false);
+      setShowArchivedRenewals(false);
       setEditingRenewal(undefined);
       setSelectedRenewal(undefined);
       return;
     }
+    if (view === "archived") {
+      if (isClientPortalUser) {
+        setShowArchivedRenewals(false);
+        setSearchParams({}, { replace: true });
+        return;
+      }
+      setShowArchivedRenewals(true);
+      setShowNewRenewal(false);
+      setEditingRenewal(undefined);
+      setSelectedRenewal(undefined);
+      return;
+    }
+    setShowArchivedRenewals(false);
     if (view === "new" || view === "success") {
       if (isClientPortalUser) {
         setShowNewRenewal(false);
@@ -2499,6 +2547,85 @@ export default function MyRenewalsPage() {
     setPage(1);
     setActionMenuId(null);
   };
+
+  if (!isClientPortalUser && showArchivedRenewals) {
+    return (
+      <div className="renewals-page min-h-screen bg-white px-3 pb-10 pt-5 text-gray-900 sm:px-6 sm:pt-7">
+        <RenewalTypography />
+        <header className="flex items-start justify-between gap-4 pb-4 pt-1.5">
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowArchivedRenewals(false);
+                setSearchParams({});
+              }}
+              className="mb-2 inline-flex items-center gap-1 text-[10px] text-gray-500 hover:text-blue-600"
+            >
+              <ArrowLeft className="h-3 w-3" /> Back to Renewals
+            </button>
+            <h1 className="text-[19px] font-bold leading-6 tracking-[-0.35px] text-gray-900">
+              Archived Renewals
+            </h1>
+            <p className="mt-0.5 text-[10px] leading-4 text-gray-500">
+              View archived license and subscription renewals or restore them to the active list
+            </p>
+          </div>
+        </header>
+
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+          <table className="renewal-list-table w-full text-[10px]">
+            <thead>
+              <tr className="h-9 border-b border-gray-100 bg-gray-50/80 text-[8px] font-semibold uppercase text-gray-500">
+                <th className="px-3 text-left">Renewal ID</th>
+                <th className="px-3 text-left">Product / License</th>
+                <th className="px-3 text-left">Client</th>
+                <th className="px-3 text-left">Due Date</th>
+                <th className="px-3 text-left">Amount</th>
+                <th className="px-3 text-left">Archived On</th>
+                <th className="px-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {archivedRenewals.map((row) => (
+                <tr key={row.id} className="h-14 border-b border-gray-100 last:border-0 hover:bg-gray-50/60">
+                  <td className="px-3 align-middle font-semibold text-blue-600">
+                    <span className="block">{row.id}</span>
+                    {row.subOrderId && (
+                      <span className="mt-0.5 block text-[9px] font-normal text-gray-500">({row.subOrderId})</span>
+                    )}
+                  </td>
+                  <td className="px-3 align-middle font-medium text-gray-800">{row.product}</td>
+                  <td className="px-3 align-middle text-gray-700">{row.client}</td>
+                  <td className="px-3 align-middle text-gray-700">{row.dueDate || "—"}</td>
+                  <td className="px-3 align-middle font-semibold text-gray-800">{row.amount}</td>
+                  <td className="px-3 align-middle text-gray-500">
+                    {row.archivedAt ? wizardDateLabel(row.archivedAt.slice(0, 10)) : "—"}
+                  </td>
+                  <td className="px-3 text-right align-middle">
+                    <button
+                      type="button"
+                      onClick={() => restoreRenewal(row)}
+                      className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-[10px] font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Restore
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {archivedRenewals.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="h-40 text-center text-xs text-gray-400">
+                    No archived renewals found
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
 
   if (!isClientPortalUser && showNewRenewal && !editingRenewal) {
     return (
@@ -2568,27 +2695,70 @@ export default function MyRenewalsPage() {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
-          <button
-            type="button"
-            onClick={() => exportRenewals(sortedRenewals)}
-            className="inline-flex h-[30px] items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-[10px] font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50 active:scale-[0.98]"
-          >
-            <Download className="h-3 w-3" />
-            Export
-          </button>
-          {!isClientPortalUser && (
+          {isClientPortalUser ? (
             <button
               type="button"
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[10px] font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:scale-[0.98]"
-              onClick={() => {
-                setEditingRenewal(undefined);
-                setShowNewRenewal(true);
-                setSearchParams({ view: "new" });
-              }}
+              onClick={() => exportRenewals(sortedRenewals)}
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-[10px] font-medium text-gray-700 shadow-sm transition-colors hover:bg-gray-50 active:scale-[0.98]"
             >
-              <Plus className="h-3.5 w-3.5" />
-              New Renewal
+              <Download className="h-3 w-3" />
+              Export
             </button>
+          ) : (
+            <div data-renewal-header-menu className="relative">
+              <button
+                type="button"
+                aria-label="Renewal actions"
+                onClick={() => setHeaderMenuOpen(open => !open)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-700 shadow-sm transition-colors hover:bg-gray-50"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {headerMenuOpen && (
+                <div className="absolute right-0 top-9 z-50 w-48 rounded-lg border border-gray-200 bg-white p-1 text-left shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setEditingRenewal(undefined);
+                      setShowNewRenewal(true);
+                      setSearchParams({ view: "new" });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-blue-600" /> New Renewal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      exportRenewals(sortedRenewals);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                  >
+                    <Download className="h-3.5 w-3.5 text-gray-600" /> Export
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      setShowArchivedRenewals(true);
+                      setSearchParams({ view: "archived" });
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Archive className="h-3.5 w-3.5 text-gray-600" /> Archived Renewals
+                    </span>
+                    {archivedRenewals.length > 0 && (
+                      <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-semibold text-gray-600">
+                        {archivedRenewals.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </header>

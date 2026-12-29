@@ -129,6 +129,9 @@ function generateBreadcrumbs(pathname: string, search = '') {
     if (view === 'new') {
       breadcrumbs[myRenewalsIndex].isActive = false;
       breadcrumbs.push({ label: 'New Renewal', path: `${routePrefix}/my-renewals?view=new`, isActive: true });
+    } else if (view === 'archived') {
+      breadcrumbs[myRenewalsIndex].isActive = false;
+      breadcrumbs.push({ label: 'Archived Renewals', path: `${routePrefix}/my-renewals?view=archived`, isActive: true });
     } else if (view === 'success') {
       breadcrumbs[myRenewalsIndex].isActive = false;
       breadcrumbs.push({ label: 'New Renewal', path: `${routePrefix}/my-renewals?view=new`, isActive: false });
