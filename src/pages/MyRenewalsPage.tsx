@@ -1,5 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import {
   CalendarDays,
   ArrowLeft,
@@ -1192,8 +1193,11 @@ function NewRenewalWizard({
   const goBack = () => setStep(current => Math.max(1, current - 1) as 1 | 2 | 3 | 4);
   const create = () => {
     if (!canCreate) return;
-    setCreatedRenewals(onCreate(values, selectedRenewalItems));
-    onStepViewChange?.("success");
+    const created = onCreate(values, selectedRenewalItems);
+    if (created.length > 0) {
+      toast.success(`Renewal ${created.map(r => r.id).join(", ")} created successfully.`);
+    }
+    onCancel();
   };
 
   useEffect(() => {
