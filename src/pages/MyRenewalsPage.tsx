@@ -329,12 +329,27 @@ function displayDateFromInputDate(value: string): string {
 }
 
 function getDueDays(row: Renewal): number {
+  const iso = formatSourceDate(row.dueDate);
+  if (iso) {
+    const dueMs = new Date(`${iso}T00:00:00`).getTime();
+    const now = new Date();
+    const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return Math.ceil((dueMs - todayMs) / (24 * 60 * 60 * 1000));
+  }
   const match = row.dueIn.match(/(\d+)\s*days?/i);
   if (match) return row.dueIn.toLowerCase().includes("overdue") ? -Number(match[1]) : Number(match[1]);
   const dueDate = new Date(row.dueDate);
   return Number.isNaN(dueDate.getTime())
     ? Number.POSITIVE_INFINITY
     : Math.ceil((dueDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+}
+
+function formatRenewalDueIn(row: Renewal): string {
+  const dueDays = getDueDays(row);
+  if (!Number.isFinite(dueDays)) return row.dueIn || "—";
+  if (dueDays < 0) return `Overdue by ${Math.abs(dueDays)} day${Math.abs(dueDays) === 1 ? "" : "s"}`;
+  if (dueDays === 0) return "Due today";
+  return `Due in ${dueDays} day${dueDays === 1 ? "" : "s"}`;
 }
 
 function getRenewalStatus(dueDate: string): RenewalStatus {
@@ -958,6 +973,8 @@ function RenewalProductSummary({
 function NewRenewalWizard({
   onCancel,
   onCreate,
+  onSaveEdit,
+  editingRenewal,
   onView,
   initialValues,
   clients,
@@ -969,6 +986,8 @@ function NewRenewalWizard({
 }: {
   onCancel: () => void;
   onCreate: (values: RenewalWizardValues, selectedProducts: RenewalWizardSelectedProduct[]) => Renewal[];
+  onSaveEdit?: (editing: Renewal, values: RenewalWizardValues, selectedProducts: RenewalWizardSelectedProduct[]) => void;
+  editingRenewal?: Renewal;
   onView: (renewal: Renewal) => void;
   initialValues: RenewalWizardValues;
   clients: StoredClient[];
@@ -980,6 +999,10 @@ function NewRenewalWizard({
 }) {
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [values, setValues] = useState<RenewalWizardValues>(initialValues);
+  useEffect(() => {
+    setValues(initialValues);
+    setStep(1);
+  }, [initialValues, editingRenewal?.id]);
   const [createdRenewals, setCreatedRenewals] = useState<Renewal[]>([]);
   const selectedClientRecord = clients.find(client => client.name === values.client);
   const notificationRecipients = useMemo(() => {
@@ -1197,6 +1220,10 @@ function NewRenewalWizard({
   const goBack = () => setStep(current => Math.max(1, current - 1) as 1 | 2 | 3 | 4);
   const create = () => {
     if (!canCreate) return;
+    if (editingRenewal && onSaveEdit) {
+      onSaveEdit(editingRenewal, values, selectedRenewalItems);
+      return;
+    }
     const created = onCreate(values, selectedRenewalItems);
     if (created.length > 0) {
       toast.success(`Renewal ${created.map(r => r.id).join(", ")} created successfully.`);
@@ -1258,7 +1285,9 @@ function NewRenewalWizard({
     <div className="renewals-page min-h-screen w-full max-w-full min-w-0 bg-[#fbfcfe] px-3 pb-10 pt-5 text-gray-900 sm:px-7 sm:pt-7">
       <RenewalTypography />
       <div className="mx-auto max-w-[1280px]">
-        <h1 className="text-2xl font-bold tracking-tight text-gray-900">Create New Renewal</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-gray-900">
+          {editingRenewal ? `Edit Renewal (${editingRenewal.id})` : "Create New Renewal"}
+        </h1>
         <p className="mt-1 text-sm text-gray-500">{step === 1 ? "Create a renewal for a product/service you have already purchased" : step === 2 ? "Set renewal details and reminder preferences" : step === 3 ? "Configure notification and reminder settings" : "Review the details and create the renewal"}</p>
         <div className="mt-5"><RenewalWizardStepper step={step} /></div>
 
@@ -1427,7 +1456,7 @@ function NewRenewalWizard({
 
         <div className="mt-5 flex items-center justify-between gap-3">
           <button type="button" onClick={step === 1 ? onCancel : goBack} className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"><ArrowLeft className="h-4 w-4" /> {step === 1 ? "Cancel" : "Back"}</button>
-           {step < 4 ? <button type="button" onClick={goNext} disabled={!canContinue} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">Next <ChevronRight className="h-4 w-4" /></button> : <button type="button" onClick={create} disabled={!canCreate} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" /> Create Renewal</button>}
+           {step < 4 ? <button type="button" onClick={goNext} disabled={!canContinue} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">Next <ChevronRight className="h-4 w-4" /></button> : <button type="button" onClick={create} disabled={!canCreate} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" /> {editingRenewal ? (editingRenewal.renewalStatus === "Draft" ? "Confirm & Save Renewal" : "Save Renewal") : "Create Renewal"}</button>}
         </div>
       </div>
     </div>
@@ -2051,10 +2080,11 @@ export default function MyRenewalsPage() {
     [liveClients, portalClientId],
   );
   const liveWizardOrders = useMemo(() => {
+    const editingSubOrderId = String(editingRenewal?.subOrderId || "").trim();
     const renewedSubOrderIds = new Set(
       renewals
         .map(r => String(r.subOrderId || "").trim())
-        .filter(Boolean),
+        .filter(id => Boolean(id) && id !== editingSubOrderId),
     );
     return createRenewalWizardOrders(liveOrders, liveCatalog)
       .filter(order =>
@@ -2072,14 +2102,45 @@ export default function MyRenewalsPage() {
         };
       })
       .filter(order => order.subOrders.length > 0);
-  }, [liveCatalog, visibleClients, liveOrders, renewals, orderStatusVersion]);
-  const liveWizardInitialValues = useMemo(
-    () => ({
+  }, [liveCatalog, visibleClients, liveOrders, renewals, editingRenewal?.subOrderId, orderStatusVersion]);
+  const liveWizardInitialValues = useMemo(() => {
+    if (editingRenewal) {
+      const parsedUnitPrice = editingRenewal.unitPrice ||
+        (() => {
+          const amt = Number(String(editingRenewal.amount || "0").replace(/[^0-9.]/g, "")) || 0;
+          const qty = Number(editingRenewal.quantity || editingRenewal.seats || 1) || 1;
+          const yrs = renewalTermYears(editingRenewal.renewalTerm || "1 Year") || 1;
+          return amt > 0 ? String(Math.round((amt / (qty * yrs)) * 100) / 100) : "";
+        })();
+      return {
+        ...createInitialRenewalWizardValues(),
+        client: editingRenewal.client,
+        order: editingRenewal.orderId || "",
+        subOrders: editingRenewal.subOrderId ? [editingRenewal.subOrderId] : [],
+        product: editingRenewal.product,
+        brand: editingRenewal.brand,
+        licenseType: editingRenewal.licenseType,
+        orderDate: formatSourceDate(editingRenewal.orderDate),
+        deliveryDate: formatSourceDate(editingRenewal.deliveryDate),
+        currentExpiryDate: formatSourceDate(editingRenewal.currentExpiryDate),
+        renewalStartDate: formatSourceDate(editingRenewal.renewalStartDate),
+        renewalTerm: editingRenewal.renewalTerm || "1 Year",
+        quantity: editingRenewal.quantity || editingRenewal.seats || "1",
+        unitPrice: parsedUnitPrice,
+        contractNo: editingRenewal.contractNo || "",
+        purchaseOrderNo: editingRenewal.purchaseOrderNo || "",
+        autoRenew: editingRenewal.autoRenew === "Enabled",
+        reminders: editingRenewal.reminders?.length ? editingRenewal.reminders : ["30"],
+        notifyTo: editingRenewal.notifyTo || [],
+        notificationMessage: editingRenewal.notificationMessage || "",
+        notes: editingRenewal.notes || "",
+      };
+    }
+    return {
       ...createInitialRenewalWizardValues(),
       ...(isClientPortalUser && visibleClients.length === 1 ? { client: visibleClients[0].name } : {}),
-    }),
-    [isClientPortalUser, visibleClients],
-  );
+    };
+  }, [isClientPortalUser, visibleClients, editingRenewal]);
 
   useEffect(() => {
     const reloadLiveSources = () => {
@@ -2779,14 +2840,68 @@ export default function MyRenewalsPage() {
     );
   }
 
-  if (!isClientPortalUser && showNewRenewal && !editingRenewal) {
+  const saveEditedRenewalFromWizard = (
+    editing: Renewal,
+    values: RenewalWizardValues,
+    selectedItems: RenewalWizardSelectedProduct[],
+  ) => {
+    const firstItem = selectedItems[0];
+    const renewalStartDate = values.renewalStartDate || firstItem?.product.renewalStartDate || "";
+    const renewalTerm = values.renewalTerm || firstItem?.product.renewalTerm || "1 Year";
+    const dueDateInput = wizardNextExpiryDate(renewalStartDate, renewalTerm) || formatSourceDate(editing.dueDate);
+    const dueDays = Math.ceil((new Date(`${dueDateInput}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+    const quantity = firstItem ? renewalProductQuantity(firstItem.product, values, 1) : values.quantity;
+    const unitPrice = firstItem ? renewalProductUnitPrice(firstItem.product, values, 1) : values.unitPrice;
+    const total = (Number(quantity) || 0) * (Number(unitPrice) || 0) * renewalTermYears(renewalTerm);
+    const updatedRow: Renewal = {
+      ...editing,
+      product: firstItem?.product.name || editing.product,
+      brand: firstItem?.product.brand || editing.brand,
+      client: values.client || editing.client,
+      clientId: liveWizardOrders.find(order => order.id === values.order)?.clientId ?? editing.clientId,
+      licenseType: firstItem?.product.licenseType || editing.licenseType,
+      seats: quantity || editing.seats,
+      dueDate: wizardDateLabel(dueDateInput),
+      dueIn: Number.isFinite(dueDays)
+        ? (dueDays < 0 ? `Overdue by ${Math.abs(dueDays)} days` : `Due in ${dueDays} days`)
+        : editing.dueIn,
+      amount: formatCurrencyAmount(String(total)),
+      renewalStatus: getRenewalStatus(dueDateInput),
+      autoRenew: values.autoRenew ? "Enabled" : "Disabled",
+      orderId: values.order || editing.orderId,
+      subOrderId: firstItem?.subOrderId || values.subOrders[0] || editing.subOrderId,
+      orderDate: values.orderDate || editing.orderDate,
+      deliveryDate: values.deliveryDate || editing.deliveryDate,
+      currentExpiryDate: values.currentExpiryDate || editing.currentExpiryDate,
+      renewalStartDate,
+      renewalTerm,
+      quantity,
+      unitPrice,
+      contractNo: values.contractNo,
+      purchaseOrderNo: values.purchaseOrderNo,
+      reminders: values.reminders,
+      notifyTo: values.notifyTo,
+      notificationMessage: values.notificationMessage,
+      notes: values.notes,
+    };
+    setRenewals(current => current.map(item => (item.id === editing.id ? updatedRow : item)));
+    setShowNewRenewal(false);
+    setEditingRenewal(undefined);
+    setSearchParams({});
+    toast.success(`Renewal ${editing.id} updated.`);
+  };
+
+  if (!isClientPortalUser && showNewRenewal) {
     return (
       <NewRenewalWizard
         onCancel={() => {
           setShowNewRenewal(false);
+          setEditingRenewal(undefined);
           setSearchParams({});
         }}
         onCreate={createRenewalFromWizard}
+        onSaveEdit={saveEditedRenewalFromWizard}
+        editingRenewal={editingRenewal}
         initialValues={liveWizardInitialValues}
         clients={visibleClients}
         orders={liveWizardOrders}
@@ -2796,6 +2911,7 @@ export default function MyRenewalsPage() {
         forceFormView={searchParams.get("view") === "new"}
         onView={renewal => {
           setShowNewRenewal(false);
+          setEditingRenewal(undefined);
           setSelectedRenewal(renewal);
           setSearchParams({ view: "detail", id: renewal.id });
         }}
@@ -3243,9 +3359,11 @@ export default function MyRenewalsPage() {
                       <p className="leading-[14px] text-gray-700">{row.seats}</p>
                     </td>
                     <td className="px-3 align-middle">
-                      <p className="text-gray-700">{row.dueDate}</p>
-                      <p className={`mt-0.5 ${row.renewalStatus === "Overdue" ? "text-rose-600" : row.renewalStatus === "Due Soon" ? "text-amber-600" : "text-amber-600"}`}>
-                        {row.dueIn}
+                      <p className="text-gray-700">
+                        {formatSourceDate(row.dueDate) ? wizardDateLabel(formatSourceDate(row.dueDate)) : (row.dueDate || "—")}
+                      </p>
+                      <p className={`mt-0.5 text-[9px] font-medium ${row.renewalStatus === "Overdue" ? "text-rose-600" : "text-amber-600"}`}>
+                        {formatRenewalDueIn(row)}
                       </p>
                     </td>
                     <td className="px-3 align-middle font-semibold text-gray-800">{row.amount}</td>
@@ -3400,17 +3518,6 @@ export default function MyRenewalsPage() {
         </section>
         )}
       </main>
-      {!isClientPortalUser && showNewRenewal && editingRenewal && (
-        <RenewalFormModal
-          initial={editingRenewal}
-          onClose={() => {
-            setShowNewRenewal(false);
-            setEditingRenewal(undefined);
-            setSearchParams({});
-          }}
-          onSave={saveRenewal}
-        />
-      )}
     </div>
   );
 }
