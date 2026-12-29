@@ -587,23 +587,34 @@ export default function AddVendorProductsPage() {
     }
   }, [productTypeParam]);
 
-  // In edit mode: pre-populate with the existing product
+  // In edit mode: pre-populate with the existing product (supports both cached and async-hydrated data)
+  const initializedEditKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!isEditMode || !editProductId) return;
-    const existing = getVendorProducts(vendorId).find((p) => p.id === editProductId);
+    if (!isEditMode || !editProductId) {
+      initializedEditKeyRef.current = null;
+      return;
+    }
+    const editKey = `${vendorId}:${editProductId}`;
+    if (initializedEditKeyRef.current === editKey) return;
+
+    const existing =
+      vendorProducts.find((p) => p.id === editProductId) ??
+      getVendorProducts(vendorId).find((p) => p.id === editProductId);
     if (!existing) return;
-    const allCatalog = getCatalogProducts();
+
+    const allCatalog = catalog.length > 0 ? catalog : getCatalogProducts();
     const catalogProduct: CatalogProduct =
       allCatalog.find(
         (p) =>
           p.id === editProductId ||
           (existing.masterProductCode &&
+            p.masterProductCode &&
             p.masterProductCode.toLowerCase() === existing.masterProductCode.toLowerCase())
       ) || {
         id: existing.id,
         masterProductCode: existing.masterProductCode || "",
         skuCode: existing.skuCode || "",
-        productName: existing.productName,
+        productName: existing.productName || "Unnamed Product",
         productType: existing.physicalType || "Physical Product",
         physicalType: existing.physicalType || "Physical Product",
         category: existing.category || "General",
@@ -613,29 +624,33 @@ export default function AddVendorProductsPage() {
         description: "",
         specifications: [],
         generalSpecs: [],
-        variations: existing.variations || [],
+        variations: Array.isArray(existing.variations) ? existing.variations : [],
         productNotes: "",
         videoUrl: "",
-        images: existing.images || [],
+        images: Array.isArray(existing.images) ? existing.images : [],
         publishStatus: "published",
         price: Number(existing.price) || 0,
         moq: Number(existing.moq) || 1,
         leadTime: Number(existing.leadTime) || 0,
         warranty: "",
       };
+    const digital = isDigitalCatalogProduct(catalogProduct);
+    initializedEditKeyRef.current = editKey;
     setSelectedIds(new Set([editProductId]));
-    setSelectedProductTab(isDigitalCatalogProduct(catalogProduct) ? "digital" : "physical");
+    setSelectedProductTab(digital ? "digital" : "physical");
     setSelectedRows([{
       catalogProduct,
-      price: isDigitalCatalogProduct(catalogProduct) ? "0" : existing.price,
-      moq: existing.moq,
-      leadTime: existing.leadTime,
-      stock: existing.stock,
-      vendorProductCode: existing.vendorProductCode,
+      price: digital ? "0" : String(existing.price ?? ""),
+      moq: String(existing.moq ?? "1"),
+      leadTime: String(existing.leadTime ?? ""),
+      stock: String(existing.stock ?? "0"),
+      vendorProductCode: String(existing.vendorProductCode ?? ""),
       variations: Array.isArray(existing.variations) ? existing.variations : [],
-      digitalAvailability: isDigitalCatalogProduct(row.catalogProduct) ? "available" : undefined,
+      digitalAvailability: digital
+        ? (existing.digitalAvailability === "not_available" ? "not_available" : "available")
+        : "available",
     }]);
-  }, [editProductId, isEditMode, vendorId]);
+  }, [editProductId, isEditMode, vendorId, vendorProducts, catalog]);
 
   const toggleSelect = useCallback((product: CatalogProduct) => {
     setSelectedIds((prev) => {

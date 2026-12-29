@@ -523,7 +523,17 @@ function AppRoutes() {
               <Route path="vendors/onboarding" element={<VendorOnboardingPage />} />
               <Route path="vendors/:id/edit" element={<VendorEditPage />} />
               <Route path="vendors/:id" element={<VendorDetailPage />} />
-              <Route path="vendors/:id/add-products" element={<AddVendorProductsPage />} />
+              <Route
+                path="vendors/:id/add-products"
+                element={
+                  <PageErrorBoundary
+                    title="Vendor product editor failed to load"
+                    resetKey={location.pathname + location.search}
+                  >
+                    <AddVendorProductsPage />
+                  </PageErrorBoundary>
+                }
+              />
               <Route
                 path="procure/orders/:id"
                 element={
