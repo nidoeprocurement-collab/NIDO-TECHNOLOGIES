@@ -14,6 +14,7 @@ import { loadClientPricingSettingsFromSupabase } from "@/lib/clientPriceEngineAp
 import { isSupabaseUuid } from "@/lib/nidoRolesApi";
 import { getCatalogProducts, type CatalogVariation } from "@/lib/catalogStore";
 import { getClients as getStoredClients, hydrateClientsFromSupabase, isClientsHydrated } from "@/lib/clientStore";
+import { getClientDisplayCode } from "@/lib/clientOrganizationsApi";
 import {
   getAllProductPricing,
   updateWinningVendorMoq,
@@ -58,7 +59,7 @@ import { getPortalUsersByClient } from "@/lib/portalUserStore";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-type Client = { id: string; name: string };
+type Client = { id: string; clientCode?: string; name: string };
 
 type Product = {
   id: string;
@@ -463,7 +464,7 @@ function entryToProduct(e: ClientCatalogEntry, vendorMatches: Map<string, Vendor
 
 function loadClients(): Client[] {
   const stored = getStoredClients();
-  return stored.map((c) => ({ id: c.id, name: c.name }));
+  return stored.map((c) => ({ id: c.id, clientCode: c.clientCode, name: c.name }));
 }
 
 // ── Product Detail Dialog ────────────────────────────────────────────────────
@@ -2340,7 +2341,7 @@ export default function ShopPage() {
                       }`}
                   >
                     <span className="block font-medium">{c.name}</span>
-                    <span className="block text-[10px] text-gray-400">{c.id}</span>
+                    <span className="block text-[10px] text-gray-400">{getClientDisplayCode(c)}</span>
                   </button>
                 ))}
                 {clients.length === 0 && <div className="px-3 py-3 text-xs text-gray-400">No clients found</div>}

@@ -866,7 +866,7 @@ export default function ClientsPageUI() {
                       <tbody className="divide-y divide-emerald-50">
                         {bulkImportSummary.imported.map((client) => (
                           <tr key={client.id} className="bg-white">
-                            <td className="px-3 py-2 font-medium text-blue-600 whitespace-nowrap">{client.id}</td>
+                            <td className="px-3 py-2 font-medium text-blue-600 whitespace-nowrap">{getClientDisplayCode(client)}</td>
                             <td className="px-3 py-2 text-gray-800 font-medium">{client.name}</td>
                           </tr>
                         ))}

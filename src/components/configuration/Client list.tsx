@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { getClientDisplayCode } from "@/lib/clientOrganizationsApi";
 import { mockDataService } from "@/lib/mockData";
 
 export default function ClientListPage() {
@@ -68,7 +69,7 @@ export default function ClientListPage() {
               className="grid grid-cols-6 px-2 py-2 border-b cursor-pointer hover:bg-gray-50 text-sm"
             >
               <div className="text-blue-600 font-medium">
-                {client.id}
+                {getClientDisplayCode(client)}
               </div>
 
               <div>{client.name}</div>
