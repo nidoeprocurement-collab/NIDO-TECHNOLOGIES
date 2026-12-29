@@ -53,7 +53,7 @@ import {
   upsertClientRenewalInSupabase,
 } from "@/lib/stage6hOperationalApi";
 
-type RenewalStatus = "Overdue" | "Upcoming" | "Due Soon";
+type RenewalStatus = "Draft" | "Overdue" | "Upcoming" | "Due Soon";
 type AutoRenew = "Enabled" | "Disabled";
 
 interface Renewal {
@@ -89,6 +89,8 @@ interface Renewal {
   notes?: string;
   archived?: boolean;
   archivedAt?: string;
+  assignedToName?: string;
+  assignedToEmail?: string;
 }
 
 interface RenewalNote {
@@ -194,6 +196,7 @@ const LEGACY_SAMPLE_RENEWAL_SIGNATURES = new Set([
 ]);
 
 const STATUS_STYLES: Record<RenewalStatus, string> = {
+  Draft: "bg-slate-100 text-slate-700",
   Overdue: "bg-rose-50 text-rose-600",
   Upcoming: "bg-blue-50 text-blue-600",
   "Due Soon": "bg-amber-50 text-amber-700",
@@ -1530,6 +1533,7 @@ function RenewalDetailsPage({
   onBack,
   onEdit,
   onRenew,
+  onConfirmDraft,
   onRemove,
   onManageRenewal,
   sourceOrder,
@@ -1542,6 +1546,7 @@ function RenewalDetailsPage({
   onBack: () => void;
   onEdit: () => void;
   onRenew: () => void;
+  onConfirmDraft: () => void;
   onRemove: () => void;
   onManageRenewal: () => void;
   sourceOrder?: MyOrder;
@@ -1930,7 +1935,11 @@ function RenewalDetailsPage({
         {!isClientPortalUser && (
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded border border-gray-200 px-3 py-1.5 text-[9px] font-medium text-gray-700 hover:bg-gray-50"><Pencil className="h-3 w-3" /> Edit Renewal</button>
-            <button type="button" onClick={onRenew} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-emerald-700"><Check className="h-3 w-3" /> Mark as Renewed</button>
+            {row.renewalStatus === "Draft" ? (
+              <button type="button" onClick={onConfirmDraft} className="inline-flex items-center gap-1 rounded bg-blue-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-blue-700"><Check className="h-3 w-3" /> Confirm Renewal</button>
+            ) : (
+              <button type="button" onClick={onRenew} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-emerald-700"><Check className="h-3 w-3" /> Mark as Renewed</button>
+            )}
           </div>
         )}
       </main>
@@ -1944,6 +1953,7 @@ function RenewalActionMenu({
   onToggle,
   onEdit,
   onRenew,
+  onConfirmDraft,
   onRemove,
 }: {
   row: Renewal;
@@ -1951,6 +1961,7 @@ function RenewalActionMenu({
   onToggle: () => void;
   onEdit: () => void;
   onRenew: () => void;
+  onConfirmDraft?: () => void;
   onRemove: () => void;
 }) {
   return (
@@ -1971,9 +1982,15 @@ function RenewalActionMenu({
           <button type="button" onClick={event => { event.stopPropagation(); onEdit(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] text-gray-700 hover:bg-gray-50">
             <Pencil className="h-3 w-3" /> Edit renewal
           </button>
-          <button type="button" onClick={event => { event.stopPropagation(); onRenew(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] text-gray-700 hover:bg-gray-50">
-            <Check className="h-3 w-3 text-emerald-600" /> Mark as renewed
-          </button>
+          {row.renewalStatus === "Draft" && onConfirmDraft ? (
+            <button type="button" onClick={event => { event.stopPropagation(); onConfirmDraft(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] font-medium text-blue-700 hover:bg-blue-50">
+              <Check className="h-3 w-3 text-blue-600" /> Confirm renewal
+            </button>
+          ) : (
+            <button type="button" onClick={event => { event.stopPropagation(); onRenew(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] text-gray-700 hover:bg-gray-50">
+              <Check className="h-3 w-3 text-emerald-600" /> Mark as renewed
+            </button>
+          )}
           <button type="button" onClick={event => { event.stopPropagation(); onRemove(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] text-rose-600 hover:bg-rose-50">
             <Archive className="h-3 w-3" /> Archive renewal
           </button>
@@ -2168,6 +2185,8 @@ export default function MyRenewalsPage() {
             notificationMessage: r.notification_message ?? undefined,
             archived: Boolean(r.archived),
             archivedAt: r.archived_at ?? undefined,
+            assignedToName: r.assigned_to_name ?? undefined,
+            assignedToEmail: r.assigned_to_email ?? undefined,
           };
         });
         setRenewals(mapped.filter(item => !item.archived));
@@ -2228,6 +2247,8 @@ export default function MyRenewalsPage() {
               notification_message: r.notificationMessage || "",
               archived: Boolean(r.archived),
               archived_at: r.archived ? (r.archivedAt || new Date().toISOString()) : null,
+              assigned_to_name: r.assignedToName || null,
+              assigned_to_email: r.assignedToEmail || null,
             });
           }),
       );
@@ -2254,9 +2275,22 @@ export default function MyRenewalsPage() {
     return () => document.removeEventListener("pointerdown", closeMenuOnOutsidePointer);
   }, [actionMenuId, headerMenuOpen]);
 
-  const activeRows = (activeTab === "Renewal History" ? renewalHistory : renewals).filter(row =>
-    !portalClientId || !row.clientId || row.clientId === portalClientId,
-  );
+  const canViewRenewalRow = (row: Renewal) => {
+    if (portalClientId && row.clientId && row.clientId !== portalClientId) return false;
+    if (row.renewalStatus !== "Draft") return true;
+    if (isClientPortalUser) return false;
+    const assignedName = String(row.assignedToName || "").trim().toLowerCase();
+    const assignedEmail = String(row.assignedToEmail || "").trim().toLowerCase();
+    if (!assignedName && !assignedEmail) return true;
+    const currentName = String(user?.name || "").trim().toLowerCase();
+    const currentEmail = String(user?.email || "").trim().toLowerCase();
+    return Boolean(
+      (currentName && assignedName && currentName === assignedName) ||
+      (currentEmail && assignedEmail && currentEmail === assignedEmail),
+    );
+  };
+
+  const activeRows = (activeTab === "Renewal History" ? renewalHistory : renewals).filter(canViewRenewalRow);
 
   const filteredRenewals = useMemo(() => {
     return activeRows.filter((row) => {
@@ -2457,6 +2491,27 @@ export default function MyRenewalsPage() {
     setRenewalHistory(current => [{ ...row, dueIn: `Renewed ${new Date().toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}` }, ...current]);
     setActionMenuId(null);
     setSelectedRenewal(undefined);
+  };
+
+  const confirmDraftRenewal = (row: Renewal) => {
+    const dueDateIso = formatSourceDate(row.dueDate) || row.dueDate;
+    const dueDays = Math.ceil((new Date(`${dueDateIso}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+    const nextStatus: RenewalStatus = Number.isFinite(dueDays) ? getRenewalStatus(dueDateIso) : "Upcoming";
+    const dueInText = Number.isFinite(dueDays)
+      ? (dueDays < 0 ? `Overdue by ${Math.abs(dueDays)} days` : `Due in ${dueDays} days`)
+      : "Confirmed";
+    setRenewals(current => current.map(item =>
+      item.id === row.id
+        ? { ...item, renewalStatus: nextStatus, dueIn: dueInText }
+        : item,
+    ));
+    setSelectedRenewal(current =>
+      current && current.id === row.id
+        ? { ...current, renewalStatus: nextStatus, dueIn: dueInText }
+        : current,
+    );
+    setActionMenuId(null);
+    toast.success(`Renewal ${row.id} confirmed.`);
   };
 
   const removeRenewal = (row: Renewal) => {
@@ -2677,6 +2732,7 @@ export default function MyRenewalsPage() {
           editRenewal(selectedRenewal);
         }}
         onRenew={() => markRenewed(selectedRenewal)}
+        onConfirmDraft={() => confirmDraftRenewal(selectedRenewal)}
         onRemove={() => removeRenewal(selectedRenewal)}
         onManageRenewal={() => {
           setSelectedRenewal(undefined);
@@ -3116,8 +3172,8 @@ export default function MyRenewalsPage() {
                       </span>
                     </td>
                     <td className="px-3 align-middle">
-                      <span className="inline-flex rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-semibold text-emerald-600">
-                        Active
+                      <span className={`inline-flex rounded-full px-2 py-1 text-[9px] font-semibold ${row.renewalStatus === "Draft" ? "bg-slate-100 text-slate-700" : "bg-emerald-50 text-emerald-600"}`}>
+                        {row.renewalStatus === "Draft" ? "Draft" : "Active"}
                       </span>
                     </td>
                     {!isClientPortalUser && (
@@ -3128,6 +3184,7 @@ export default function MyRenewalsPage() {
                           onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
                           onEdit={() => editRenewal(row)}
                           onRenew={() => markRenewed(row)}
+                          onConfirmDraft={() => confirmDraftRenewal(row)}
                           onRemove={() => removeRenewal(row)}
                         />
                       </td>
@@ -3174,6 +3231,7 @@ export default function MyRenewalsPage() {
                         onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
                         onEdit={() => editRenewal(row)}
                         onRenew={() => markRenewed(row)}
+                        onConfirmDraft={() => confirmDraftRenewal(row)}
                         onRemove={() => removeRenewal(row)}
                       />
                     )}

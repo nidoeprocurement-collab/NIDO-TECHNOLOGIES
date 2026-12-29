@@ -72,7 +72,9 @@ export interface DbClientRenewalRow {
   renewal_term: string;
   amount: number;
   auto_renew: 'Enabled' | 'Disabled';
-  status: 'Upcoming' | 'Due Soon' | 'Overdue' | 'Renewed' | 'Cancelled';
+  status: 'Draft' | 'Upcoming' | 'Due Soon' | 'Overdue' | 'Renewed' | 'Cancelled';
+  assigned_to_name?: string | null;
+  assigned_to_email?: string | null;
   reminder_days: number;
   reminder_days_list?: number[];
   notify_to?: string[];
@@ -246,6 +248,138 @@ export async function processRenewalRemindersInSupabase(): Promise<{ ok: boolean
     return { ok: Boolean(payload.ok), sent: Number(payload.sent || 0) };
   } catch {
     return { ok: false, sent: 0 };
+  }
+}
+
+export async function createDraftRenewalForActivatedItem(input: {
+  clientId?: string | null;
+  clientName: string;
+  orderId: string;
+  subOrderId: string;
+  productName: string;
+  brand?: string;
+  licenseType?: string;
+  quantity?: number | string;
+  unitPrice?: number;
+  orderDate?: string;
+  assignedToName?: string;
+  assignedToEmail?: string;
+}): Promise<void> {
+  const RENEWALS_KEY = 'nidoRenewals';
+  const ARCHIVED_KEY = 'nidoArchivedRenewals';
+  const readList = (key: string): Array<Record<string, unknown>> => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(key) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const activeList = readList(RENEWALS_KEY);
+  const archivedList = readList(ARCHIVED_KEY);
+  const alreadyExists = [...activeList, ...archivedList].some(
+    (r) => String(r.subOrderId || '').trim() === input.subOrderId && String(r.orderId || '').trim() === input.orderId,
+  );
+  if (alreadyExists) return;
+
+  const highestId = [...activeList, ...archivedList].reduce((max, r) => {
+    const m = String(r.id || '').match(/^REN-(\d+)$/i);
+    return m ? Math.max(max, Number(m[1])) : max;
+  }, 0);
+  const renewalCode = `REN-${String(highestId + 1).padStart(5, '0')}`;
+
+  const today = new Date();
+  const toIso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const expiryDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const startDate = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate() + 1);
+  const nextExpiry = new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1);
+
+  const currentExpiryIso = toIso(expiryDate);
+  const renewalStartIso = toIso(startDate);
+  const nextExpiryIso = toIso(nextExpiry);
+  const qtyNum = Number(input.quantity) || 1;
+  const unitPriceNum = Number(input.unitPrice) || 0;
+  const totalAmount = qtyNum * unitPriceNum;
+
+  const formatDisplayDate = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  };
+
+  const brandRaw = String(input.brand || input.productName || '').toLowerCase();
+  const brand = brandRaw.includes('microsoft')
+    ? 'microsoft'
+    : brandRaw.includes('adobe')
+      ? 'adobe'
+      : brandRaw.includes('vmware')
+        ? 'vmware'
+        : brandRaw.includes('fortinet')
+          ? 'fortinet'
+          : 'other';
+
+  const draftRecord = {
+    id: renewalCode,
+    product: input.productName,
+    brand,
+    client: input.clientName,
+    clientId: input.clientId || undefined,
+    licenseType: input.licenseType || 'Digital License',
+    seats: String(qtyNum),
+    dueDate: formatDisplayDate(nextExpiryIso),
+    dueIn: 'Draft — awaiting confirmation',
+    amount: `₹${totalAmount.toLocaleString('en-IN')}`,
+    renewalStatus: 'Draft',
+    autoRenew: 'Disabled',
+    orderId: input.orderId,
+    subOrderId: input.subOrderId,
+    orderDate: input.orderDate || toIso(today),
+    deliveryDate: toIso(today),
+    currentExpiryDate: currentExpiryIso,
+    renewalStartDate: renewalStartIso,
+    renewalTerm: '1 Year',
+    quantity: String(qtyNum),
+    unitPrice: String(unitPriceNum),
+    reminders: ['30'],
+    notifyTo: [],
+    createdAt: today.toISOString(),
+    createdBy: input.assignedToName || 'NIDO Staff',
+    assignedToName: input.assignedToName || undefined,
+    assignedToEmail: input.assignedToEmail || undefined,
+  };
+
+  window.localStorage.setItem(RENEWALS_KEY, JSON.stringify([draftRecord, ...activeList]));
+
+  if (input.clientId && isValidUuid(input.clientId)) {
+    await upsertClientRenewalInSupabase({
+      license_ref: renewalCode,
+      client_id: input.clientId,
+      client_name: input.clientName,
+      order_id: input.orderId,
+      sub_order_id: input.subOrderId,
+      product_name: input.productName,
+      brand,
+      license_type: input.licenseType || 'Digital License',
+      seats: String(qtyNum),
+      renewal_date: nextExpiryIso,
+      current_expiry_date: currentExpiryIso,
+      renewal_start_date: renewalStartIso,
+      renewal_term: '1 Year',
+      amount: totalAmount,
+      auto_renew: 'Disabled',
+      status: 'Draft',
+      reminder_days: 30,
+      reminder_days_list: [30],
+      notify_to: [],
+      notification_message: '',
+      assigned_to_name: input.assignedToName || null,
+      assigned_to_email: input.assignedToEmail || null,
+    }).catch(() => {});
   }
 }
 

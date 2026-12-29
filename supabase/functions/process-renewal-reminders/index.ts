@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
     const { data: renewals, error: fetchErr } = await admin
       .from('client_renewals')
       .select('*')
-      .not('status', 'in', '("Renewed","Cancelled")');
+      .not('status', 'in', '("Draft","Renewed","Cancelled")');
 
     if (fetchErr) {
       throw new HttpError(500, fetchErr.message || 'Unable to load client renewals.');

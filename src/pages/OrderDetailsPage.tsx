@@ -45,6 +45,7 @@ import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, updatePOAndPersist, appendPOActivity, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, formatVendorOrderNumber, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
 import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrderHistoryFromSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
+import { createDraftRenewalForActivatedItem } from "@/lib/stage6hOperationalApi";
 import {
   completeReturnPickupInSupabase,
   loadReturnRequestsFromSupabase,
@@ -4883,6 +4884,21 @@ export default function MyOrderPage() {
         });
     } else {
       appendOrderActivity(orderId, noteText, { actor, eventType: "status-change" });
+    }
+    if (savedStatus === "Activated & Completed" && isDigitalDocumentProduct(target)) {
+      void createDraftRenewalForActivatedItem({
+        clientId: orderClientId || clientInfo?.id || order?.clientId,
+        clientName: order?.client || clientInfo?.name || "Client",
+        orderId,
+        subOrderId: subId,
+        productName: target.itemName,
+        licenseType: target.productType || "Digital License",
+        quantity: target.qty,
+        unitPrice: Number(target.clientSellingPriceExclGst ?? target.unitPriceNum ?? target.priceNum ?? 0),
+        orderDate: order?.orderDate,
+        assignedToName: user?.name || order?.assigned || undefined,
+        assignedToEmail: user?.email || undefined,
+      });
     }
   };
 
