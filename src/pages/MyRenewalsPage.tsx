@@ -40,6 +40,7 @@ import { getCatalogProducts, isCatalogHydrated, normalizeCatalogProductName, typ
 import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { useMyOrders, type MyOrder } from "@/contexts/MyOrdersContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore";
 import { getPortalUsers, type PortalUser } from "@/lib/portalUserStore";
 import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
@@ -2002,6 +2003,7 @@ function RenewalActionMenu({
 
 export default function MyRenewalsPage() {
   const { user, isClientPortalUser } = useAuth();
+  const { isSuperAdmin } = usePermissions();
   const portalClientId = isClientPortalUser ? user?.clientId : undefined;
   const { orders: liveOrders } = useMyOrders();
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>("Overview");
@@ -2204,6 +2206,96 @@ export default function MyRenewalsPage() {
   }, []);
 
   useEffect(() => {
+    if (isClientPortalUser || liveOrders.length === 0) return;
+    const existingSubOrderIds = new Set(
+      [...renewals, ...renewalHistory, ...archivedRenewals]
+        .map(r => String(r.subOrderId || "").trim())
+        .filter(Boolean),
+    );
+    const missingDrafts: Renewal[] = [];
+    const baseRecords = [...renewals, ...renewalHistory, ...archivedRenewals];
+
+    for (const order of liveOrders) {
+      const savedSubState = getSavedSubOrderState(order.id);
+      const items = order.cartItems || [];
+      items.forEach((item, index) => {
+        const subOrderId = item.subOrderId || `SO-${order.id}-${String(index + 1).padStart(3, "0")}`;
+        if (existingSubOrderIds.has(subOrderId)) return;
+
+        const itemObj = item as unknown as Record<string, unknown>;
+        const localState = savedSubState[subOrderId];
+        const statusStr = String(
+          itemObj.itemStatus || itemObj.status || localState?.itemStatus || localState?.status || order.status || "",
+        ).trim().toLowerCase();
+        if (statusStr !== "activated & completed") return;
+
+        const productCode = String(itemObj.productCode || itemObj.skuCode || itemObj.masterProductCode || "").trim().toLowerCase();
+        const catalogProduct = liveCatalog.find(product =>
+          productCode && [product.masterProductCode, product.skuCode]
+            .some(code => String(code || "").trim().toLowerCase() === productCode),
+        );
+        if (!isDigitalDocumentProduct({
+          ...item,
+          productType: item.productType || catalogProduct?.productType,
+          physicalType: item.physicalType || catalogProduct?.physicalType,
+          category: item.category || catalogProduct?.category,
+        })) return;
+
+        existingSubOrderIds.add(subOrderId);
+        const today = new Date();
+        const toIso = (d: Date) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const expiryDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+        const startDate = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate() + 1);
+        const nextExpiry = new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1);
+        const currentExpiryIso = toIso(expiryDate);
+        const renewalStartIso = toIso(startDate);
+        const nextExpiryIso = toIso(nextExpiry);
+        const qtyNum = Number(item.quantity) || 1;
+        const unitPriceNum = Number(item.clientSellingPriceExclGst ?? item.checkoutUnitPriceExclGst ?? item.priceNum ?? 0) || 0;
+        const total = qtyNum * unitPriceNum;
+        const assignedName =
+          order.assigned && order.assigned !== "Unassigned" && order.assigned !== "Assignment pending"
+            ? order.assigned
+            : user?.name;
+
+        missingDrafts.push({
+          id: nextRenewalId([...baseRecords, ...missingDrafts]),
+          product: item.name,
+          brand: normalizeRenewalBrand(item.name || catalogProduct?.brand),
+          client: order.client,
+          clientId: order.clientId,
+          licenseType: item.productType || catalogProduct?.productType || "Digital License",
+          seats: String(qtyNum),
+          dueDate: wizardDateLabel(nextExpiryIso),
+          dueIn: "Draft — awaiting confirmation",
+          amount: formatCurrencyAmount(String(total)),
+          renewalStatus: "Draft",
+          autoRenew: "Disabled",
+          orderId: order.id,
+          subOrderId,
+          orderDate: formatSourceDate(order.orderDate) || toIso(today),
+          deliveryDate: toIso(today),
+          currentExpiryDate: currentExpiryIso,
+          renewalStartDate: renewalStartIso,
+          renewalTerm: "1 Year",
+          quantity: String(qtyNum),
+          unitPrice: String(unitPriceNum),
+          reminders: ["30"],
+          notifyTo: [],
+          createdAt: today.toISOString(),
+          createdBy: assignedName || "NIDO Staff",
+          assignedToName: assignedName || undefined,
+        });
+      });
+    }
+
+    if (missingDrafts.length > 0) {
+      setRenewals(current => [...missingDrafts, ...current]);
+    }
+  }, [isClientPortalUser, liveOrders, liveCatalog, renewals, renewalHistory, archivedRenewals, user?.name]);
+
+  useEffect(() => {
     window.localStorage.setItem(RENEWALS_STORAGE_KEY, JSON.stringify(renewals));
     window.localStorage.setItem(ARCHIVED_RENEWALS_STORAGE_KEY, JSON.stringify(archivedRenewals));
     if (isClientPortalUser) return;
@@ -2279,6 +2371,7 @@ export default function MyRenewalsPage() {
     if (portalClientId && row.clientId && row.clientId !== portalClientId) return false;
     if (row.renewalStatus !== "Draft") return true;
     if (isClientPortalUser) return false;
+    if (isSuperAdmin) return true;
     const assignedName = String(row.assignedToName || "").trim().toLowerCase();
     const assignedEmail = String(row.assignedToEmail || "").trim().toLowerCase();
     if (!assignedName && !assignedEmail) return true;

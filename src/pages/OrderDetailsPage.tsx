@@ -4886,6 +4886,10 @@ export default function MyOrderPage() {
       appendOrderActivity(orderId, noteText, { actor, eventType: "status-change" });
     }
     if (savedStatus === "Activated & Completed" && isDigitalDocumentProduct(target)) {
+      const assignedOperator =
+        order?.assigned && order.assigned !== "Unassigned" && order.assigned !== "Assignment pending"
+          ? order.assigned
+          : user?.name;
       void createDraftRenewalForActivatedItem({
         clientId: orderClientId || clientInfo?.id || order?.clientId,
         clientName: order?.client || clientInfo?.name || "Client",
@@ -4896,8 +4900,8 @@ export default function MyOrderPage() {
         quantity: target.qty,
         unitPrice: Number(target.clientSellingPriceExclGst ?? target.unitPriceNum ?? target.priceNum ?? 0),
         orderDate: order?.orderDate,
-        assignedToName: user?.name || order?.assigned || undefined,
-        assignedToEmail: user?.email || undefined,
+        assignedToName: assignedOperator || undefined,
+        assignedToEmail: assignedOperator && assignedOperator === user?.name ? user?.email : undefined,
       });
     }
   };
