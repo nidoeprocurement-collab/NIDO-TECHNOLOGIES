@@ -1765,6 +1765,13 @@ export default function VendorOrderDetailPage() {
   const isPOCancelled = lifecycleStatus === "Cancelled" || orderStatus === "Cancelled" || cancelled;
   const isCancelled = isPOCancelled || isMasterOrderCancelled;
   const isDelivered = orderStatus === "Delivered";
+  const isOrderCompletedOrDelivered =
+    isDelivered ||
+    orderStatus === "Activated & Completed" ||
+    orderStatus === "Completed" ||
+    effectiveMasterOrder?.status === "Activated & Completed" ||
+    effectiveMasterOrder?.status === "Completed" ||
+    effectiveMasterOrder?.status === "Delivered";
   const isCancelPODisabled =
     isDraft ||
     items.some(
@@ -2737,7 +2744,7 @@ export default function VendorOrderDetailPage() {
     setNotes(nextNotes);
   };
   const handleAddNote = () => {
-    if (isDelivered || isCancelled || !canEditVendorOrders || !noteText.trim()) return;
+    if (isOrderCompletedOrDelivered || isCancelled || !canEditVendorOrders || !noteText.trim()) return;
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const actor = getActivityActor("System Owner");
@@ -3855,7 +3862,11 @@ export default function VendorOrderDetailPage() {
                     <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
                       🔒 Notes are read-only because your role has view-only access. Existing conversation history is preserved for viewing.
                     </div>
-                  ) : !isDelivered ? (
+                  ) : isOrderCompletedOrDelivered ? (
+                    <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "14px 16px", marginBottom: 18, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
+                      🔒 Notes are read-only because this order is completed/delivered. Existing conversation history is preserved for viewing.
+                    </div>
+                  ) : (
                     <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 18 }}>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
                         <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
@@ -3896,7 +3907,7 @@ export default function VendorOrderDetailPage() {
                         </div>
                       </div>
                     </div>
-                  ) : null}
+                  )}
                   {/* Note list */}
                   {sortNotesSequentially(notes).map((note, i, arr) => {
                     const isAssignmentEvent =

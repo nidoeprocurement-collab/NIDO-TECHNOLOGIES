@@ -2612,7 +2612,7 @@ function DocumentsNotesTab({
           <div style={{ padding: "14px 18px 18px" }}>
         {locked ? (
           <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: "16px", marginTop: 8, background: "#f9fafb", color: "#6b7280", fontSize: 13 }}>
-            🔒 Notes are read-only while this order is cancelled, delivered, or pickup is complete. Existing conversation history is preserved.
+            🔒 Notes are read-only while this order is cancelled, delivered, activated & completed, or pickup is complete. Existing conversation history is preserved.
           </div>
         ) : (
           <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginTop: 8, marginBottom: 18 }}>
@@ -4606,6 +4606,10 @@ export default function MyOrderPage() {
   // changes or processing are allowed on it.
   const isOrderCancelled = masterStatus === "Cancelled";
   const isOrderDelivered = masterStatus === "Delivered";
+  const isOrderCompleted =
+    isOrderDelivered ||
+    masterStatus === "Activated & Completed" ||
+    masterStatus === "Completed";
   // Keep the 72-hour return action current even if the page stays open past
   // the deadline without another order/status update.
   const [, setReturnWindowTick] = useState(0);
@@ -4628,7 +4632,7 @@ export default function MyOrderPage() {
   const hasActiveReturnWorkflow = subOrders.some(
     sub => sub.itemStatus === "Return Request Raised" || sub.itemStatus === "Pickup Scheduled",
   );
-  const documentsLocked = isOrderCancelled || (isOrderDelivered && !hasActiveReturnWorkflow);
+  const documentsLocked = isOrderCancelled || (isOrderCompleted && !hasActiveReturnWorkflow);
   const hasPhysicalItems = subOrders.some((sub) =>
     !isDigitalDocumentProduct({
       productType: sub.commercialTerms?.productType,
