@@ -3430,15 +3430,14 @@ export default function MyRenewalsPage() {
             <table className="renewal-list-table text-[10px]">
               <colgroup>
                 <col style={{ width: "9%" }} />
-                <col style={{ width: "16%" }} />
-                <col style={{ width: "12%" }} />
+                <col style={{ width: "18%" }} />
+                <col style={{ width: "14%" }} />
                 <col style={{ width: "12%" }} />
                 <col style={{ width: "11%" }} />
                 <col style={{ width: "10%" }} />
-                <col style={{ width: "10%" }} />
+                <col style={{ width: "11%" }} />
                 <col style={{ width: "8%" }} />
-                <col style={{ width: "5%" }} />
-                <col style={{ width: "7%" }} />
+                {!isClientPortalUser && <col style={{ width: "7%" }} />}
               </colgroup>
               <thead>
                 <tr className="h-8 border-b border-gray-100 bg-gray-50/80 text-[8px] font-semibold uppercase text-gray-500">
@@ -3482,7 +3481,6 @@ export default function MyRenewalsPage() {
                   <th className="px-3 text-left">Amount</th>
                   <th className="px-3 text-left">Renewal Status</th>
                   <th className="px-3 text-left">Auto Renew</th>
-                  <th className="px-3 text-left">Status</th>
                   {!isClientPortalUser && <th className="px-2 text-center">Actions</th>}
                 </tr>
               </thead>
@@ -3552,11 +3550,6 @@ export default function MyRenewalsPage() {
                         {row.autoRenew}
                       </span>
                     </td>
-                    <td className="px-3 align-middle">
-                      <span className={`inline-flex rounded-full px-2 py-1 text-[9px] font-semibold ${row.renewalStatus === "Draft" ? "bg-slate-100 text-slate-700" : "bg-emerald-50 text-emerald-600"}`}>
-                        {row.renewalStatus === "Draft" ? "Draft" : "Active"}
-                      </span>
-                    </td>
                     {!isClientPortalUser && (
                       <td className="px-2 text-center align-middle">
                         <RenewalActionMenu
@@ -3574,7 +3567,7 @@ export default function MyRenewalsPage() {
                 ))}
                 {visibleRows.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="h-40 text-center text-xs text-gray-400">
+                    <td colSpan={isClientPortalUser ? 8 : 9} className="h-40 text-center text-xs text-gray-400">
                       No renewals match the selected filters
                     </td>
                   </tr>
