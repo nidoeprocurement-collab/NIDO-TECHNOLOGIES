@@ -390,9 +390,9 @@ export async function createDraftRenewalForActivatedItem(input: {
   const toIso = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const resolvedTenure = extractTenureFromConfiguration(input.configuration, input.renewalTerm) || '1 Year';
-  const orderBaseIso = normalizeDateToIso(input.orderDate) || toIso(today);
-  const currentExpiryIso = addTenureToIsoDate(orderBaseIso, resolvedTenure) || toIso(today);
-  const renewalStartIso = addDaysToIsoDate(currentExpiryIso, 1) || toIso(today);
+  const activatedBaseIso = toIso(today);
+  const currentExpiryIso = addTenureToIsoDate(activatedBaseIso, resolvedTenure) || activatedBaseIso;
+  const renewalStartIso = addDaysToIsoDate(currentExpiryIso, 1) || activatedBaseIso;
   const nextExpiryIso = addTenureToIsoDate(renewalStartIso, resolvedTenure) || currentExpiryIso;
   const qtyNum = Number(input.quantity) || 1;
   const unitPriceNum = Number(input.unitPrice) || 0;

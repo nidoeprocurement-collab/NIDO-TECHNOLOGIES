@@ -668,9 +668,13 @@ function createRenewalWizardProduct(
     itemSource.configuration as Record<string, unknown> | undefined,
     valueFromItemOrOrder(["renewalTerm", "licenseTerm", "subscriptionTerm", "term"]),
   ) || "1 Year";
-  const orderBaseIso = formatSourceDate(order.orderDate);
+  const subStateForDate = order.id && item.subOrderId ? getSavedSubOrderState(order.id)[item.subOrderId] : undefined;
+  const activatedBaseIso =
+    formatSourceDate(valueFromItemOrOrder(["deliveredAt", "provisionedAt", "deliveryDate"])) ||
+    formatSourceDate(subStateForDate?.updatedOn) ||
+    formatSourceDate(order.orderDate);
   const savedExpiryIso = formatSourceDate(valueFromItemOrOrder(["currentExpiryDate", "expiryDate", "licenseExpiryDate", "expiresOn"]));
-  const computedExpiryIso = savedExpiryIso || (orderBaseIso ? addTenureToIsoDate(orderBaseIso, resolvedRenewalTerm) : "");
+  const computedExpiryIso = savedExpiryIso || (activatedBaseIso ? addTenureToIsoDate(activatedBaseIso, resolvedRenewalTerm) : "");
   const savedStartIso = formatSourceDate(valueFromItemOrOrder(["renewalStartDate", "licenseStartDate", "subscriptionStartDate"]));
   const computedStartIso = savedStartIso || (computedExpiryIso ? addDaysToIsoDate(computedExpiryIso, 1) : "");
 
@@ -2660,8 +2664,11 @@ export default function MyRenewalsPage() {
           (item as { configuration?: Record<string, unknown> }).configuration,
           (item as { renewalTerm?: string }).renewalTerm,
         ) || "1 Year";
-        const orderBaseIso = formatSourceDate(order.orderDate) || toIso(today);
-        const currentExpiryIso = addTenureToIsoDate(orderBaseIso, itemTenure) || toIso(today);
+        const activatedBaseIso =
+          formatSourceDate((item as { deliveredAt?: string }).deliveredAt) ||
+          formatSourceDate(savedSubOrderState[subOrderId]?.updatedOn) ||
+          toIso(today);
+        const currentExpiryIso = addTenureToIsoDate(activatedBaseIso, itemTenure) || toIso(today);
         const renewalStartIso = addDaysToIsoDate(currentExpiryIso, 1) || toIso(today);
         const nextExpiryIso = addTenureToIsoDate(renewalStartIso, itemTenure) || currentExpiryIso;
         const qtyNum = Number(item.quantity) || 1;
