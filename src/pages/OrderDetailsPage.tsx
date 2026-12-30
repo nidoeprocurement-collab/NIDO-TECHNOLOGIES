@@ -3851,8 +3851,18 @@ function cartItemsToSubOrders(
         normalizeCatalogProductName(cp.productName) === normalizeCatalogProductName(item.name),
     );
     const catalogSpecs = [
-      ...(catalogMatch?.specifications || []).map((s) => `${s.name}: ${s.value}`),
-      ...(catalogMatch?.generalSpecs || []).map((s) => `${s.name}: ${s.value}`),
+      ...(catalogMatch?.specifications || [])
+        .map((s) => {
+          const label = String(s.specification || "").trim();
+          const val = [s.value, s.unit].filter(Boolean).join(" ").trim();
+          return label && val ? `${label}: ${val}` : val || label;
+        }),
+      ...(catalogMatch?.generalSpecs || [])
+        .map((s) => {
+          const label = String(s.category || "").trim();
+          const val = String(s.attributeValue || "").trim();
+          return label && val ? `${label}: ${val}` : val || label;
+        }),
     ].filter(Boolean);
     const itemSpecs = Array.isArray(item.specs) ? item.specs.filter(Boolean) : (item.specs ? [item.specs] : []);
     const mergedSpecs = itemSpecs.length > 0 ? itemSpecs : catalogSpecs;

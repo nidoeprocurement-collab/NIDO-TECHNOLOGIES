@@ -1498,40 +1498,50 @@ function storedPOToDetail(po: StoredPO) {
               normalizeCatalogProductName(cp.productName) === normalizeCatalogProductName(li.item),
           );
           const catalogSpecs = [
-            ...(catalogMatch?.specifications || []).map((s) => `${s.name}: ${s.value}`),
-            ...(catalogMatch?.generalSpecs || []).map((s) => `${s.name}: ${s.value}`),
+            ...(catalogMatch?.specifications || [])
+              .map((s) => {
+                const label = String(s.specification || "").trim();
+                const val = [s.value, s.unit].filter(Boolean).join(" ").trim();
+                return label && val ? `${label}: ${val}` : val || label;
+              }),
+            ...(catalogMatch?.generalSpecs || [])
+              .map((s) => {
+                const label = String(s.category || "").trim();
+                const val = String(s.attributeValue || "").trim();
+                return label && val ? `${label}: ${val}` : val || label;
+              }),
           ].filter(Boolean);
           const mergedSpecs = Array.isArray(li.specs) && li.specs.length > 0 ? li.specs : catalogSpecs;
           return {
-          id: `i${i + 1}`,
-          num: i + 1,
-          subOrderId: li.subOrderId,
-          name: li.item,
-          image: "📦",
-          description: (li as any).description || catalogMatch?.description || "",
-          referenceNumber: li.referenceNumber || "",
-          serialNumber: li.serialNumber || "",
-          specs: mergedSpecs,
-          configuration: li.configuration || {},
-          configurationPriceAdjustment: li.configurationPriceAdjustment || 0,
-          productType: li.productType,
-          physicalType: (li as any).physicalType,
-          commercialTerms: li.commercialTerms,
-          qty: li.qty,
-          unitPrice: fmtINR(li.unitPrice),
-          total: fmtINR(li.lineSubtotal),
-          status: po.status === "Cancelled"
-            ? "Cancelled"
-            : (po.status === "Draft"
-              ? "Pending"
-              : ((!li.status || li.status === "Pending" || li.status === "Confirmed")
-                ? "Processing"
-                : (li.status || getPODisplayStatus(po.status)))),
-          expectedDelivery: po.requestedDelivery || "Within 30 days",
-          tracking: li.tracking || null,
-          cancelReason: li.cancelReason,
-          provisioningDetails: li.provisioningDetails,
-        };
+            id: `i${i + 1}`,
+            num: i + 1,
+            subOrderId: li.subOrderId,
+            name: li.item,
+            image: "📦",
+            description: (li as any).description || catalogMatch?.description || "",
+            referenceNumber: li.referenceNumber || "",
+            serialNumber: li.serialNumber || "",
+            specs: mergedSpecs,
+            configuration: li.configuration || {},
+            configurationPriceAdjustment: li.configurationPriceAdjustment || 0,
+            productType: li.productType,
+            physicalType: (li as any).physicalType,
+            commercialTerms: li.commercialTerms,
+            qty: li.qty,
+            unitPrice: fmtINR(li.unitPrice),
+            total: fmtINR(li.lineSubtotal),
+            status: po.status === "Cancelled"
+              ? "Cancelled"
+              : (po.status === "Draft"
+                ? "Pending"
+                : ((!li.status || li.status === "Pending" || li.status === "Confirmed")
+                  ? "Processing"
+                  : (li.status || getPODisplayStatus(po.status)))),
+            expectedDelivery: po.requestedDelivery || "Within 30 days",
+            tracking: li.tracking || null,
+            cancelReason: li.cancelReason,
+            provisioningDetails: li.provisioningDetails,
+          };
         })
         : [
           {

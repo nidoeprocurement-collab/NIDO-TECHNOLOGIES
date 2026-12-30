@@ -1880,7 +1880,7 @@ function RenewalDetailsPage({
               <h1 className="text-[17px] font-bold leading-6 tracking-[-0.25px] text-gray-900">Renewal Details / #{row.id}</h1>
               <span className={`rounded-full px-2 py-0.5 text-[8px] font-semibold ${STATUS_STYLES[row.renewalStatus]}`}>{row.renewalStatus}</span>
             </div>
-            <p className="mt-0.5 text-[9px] text-gray-500">Source Order {row.orderId || "Not recorded"} · Created on {row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : "Not recorded"}</p>
+            <p className="mt-0.5 text-[9px] text-gray-500">Source Order {row.orderId || "Not recorded"} · Created on {(row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : (sourceOrder?.orderDate ? wizardDateLabel(formatSourceDate(sourceOrder.orderDate)) : "—"))}</p>
           </div>
           <div className="relative flex shrink-0 items-center gap-1.5">
             <button type="button" onClick={() => downloadRenewalFile(row, "renewal")} className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 text-[9px] font-medium text-gray-700 shadow-sm hover:bg-gray-50">
@@ -1948,7 +1948,7 @@ function RenewalDetailsPage({
             <DetailField label="Sub Orders" value={sourceOrder ? (sourceSubOrderCount || "Not recorded") : (row.subOrderId ? "1" : "Not recorded")} />
             <DetailField label="Total Items" value={sourceOrder ? (sourceOrderItemCount || "Not recorded") : "Not recorded"} />
             <DetailField label={row.amount && Number(String(row.amount).replace(/[^0-9.]/g, "")) > 0 ? "Renewal Amount" : (sourceOrder ? "Source Order Amount" : "Renewal Estimate")} value={<span className="font-bold">{(Number(String(row.amount || "0").replace(/[^0-9.]/g, "")) > 0 ? row.amount : sourceOrder?.totalAmount) || row.amount || "Not recorded"}</span>} />
-            <DetailField label="Created On" value={row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : "Not recorded"} />
+            <DetailField label="Created On" value={row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : (sourceOrder?.orderDate ? wizardDateLabel(formatSourceDate(sourceOrder.orderDate)) : "—")} />
           </div>
         </DetailCard>
       </div>
@@ -2044,7 +2044,7 @@ function RenewalDetailsPage({
             <div className="grid gap-4 md:grid-cols-3">
                <div className="flex items-start gap-3"><div className="flex h-10 w-10 items-center justify-center rounded bg-purple-50 text-purple-500"><ShieldCheck className="h-5 w-5" /></div><div className="space-y-2"><DetailField label="License Type" value={row.licenseType || "Digital License"} /><DetailField label="License Model" value={sourceItem?.commercialTerms?.licenseModel || row.renewalTerm || "Subscription"} /><DetailField label="Quantity Licensed" value={row.quantity || row.seats || "1"} /><DetailField label="Vendor" value={sourceItem?.selectedVendorName || linkedPO?.vendorName || "—"} /></div></div>
                <div className="space-y-2"><DetailField label="Activation / Tenant Domain" value={sourceValue(sourceItem, ["activationDomain", "tenantDomain", "domain", "deliveryEmail"]) || provisioningDetails?.howActivated || "—"} /><DetailField label="Assigned To" value={row.assignedToName ? `${row.assignedToName} (${row.client})` : row.client} /><DetailField label="Assigned Users" value={row.quantity || row.seats || "1"} /><DetailField label="License Notes" value={row.notes || row.notificationMessage || provisioningDetails?.notes || "—"} /></div>
-               <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /><DetailField label="Next Expiry Date" value={row.dueDate || "Not recorded"} /><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
+               <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /><DetailField label="Next Expiry Date" value={row.dueDate ? (formatSourceDate(row.dueDate) ? wizardDateLabel(formatSourceDate(row.dueDate)) : row.dueDate) : "Not recorded"} /><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
             </div>
             <div className="mt-3 flex justify-end"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 text-[9px] font-medium text-blue-600 hover:underline"><Download className="h-3 w-3" /> Export license record</button></div>
           </DetailCard>
@@ -2531,6 +2531,8 @@ export default function MyRenewalsPage() {
             currentExpiryDate: r.current_expiry_date ?? undefined,
             renewalStartDate: r.renewal_start_date ?? undefined,
             renewalTerm: r.renewal_term,
+            createdAt: r.created_at || undefined,
+            deliveryDate: r.created_at ? r.created_at.slice(0, 10) : undefined,
             reminders: mappedReminders,
             notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
             notificationMessage: r.notification_message ?? undefined,
@@ -2590,6 +2592,8 @@ export default function MyRenewalsPage() {
               currentExpiryDate: r.current_expiry_date ?? undefined,
               renewalStartDate: r.renewal_start_date ?? undefined,
               renewalTerm: r.renewal_term,
+              createdAt: r.created_at || undefined,
+              deliveryDate: r.created_at ? r.created_at.slice(0, 10) : undefined,
               reminders: liveMappedReminders,
               notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
               notificationMessage: r.notification_message ?? undefined,
@@ -2741,6 +2745,60 @@ export default function MyRenewalsPage() {
       setRenewals(current =>
         current.map(r => {
           const patch = zeroAmountUpdates.get(r.id);
+          return patch ? { ...r, ...patch } : r;
+        }),
+      );
+    }
+
+    // Backfill legacy renewals that were created with the old (today + 1 day) placeholder expiry
+    const legacyDateUpdates = new Map<string, Partial<Renewal>>();
+    for (const r of renewals) {
+      if (!r.orderId) continue;
+      const srcOrder = liveOrders.find(o => o.id === r.orderId);
+      if (!srcOrder) continue;
+      const items = srcOrder.cartItems || [];
+      const matchedItem = items.find((it, idx) => {
+        const subId = it.subOrderId || `SO-${srcOrder.id}-${String(idx + 1).padStart(3, "0")}`;
+        return (r.subOrderId && subId === r.subOrderId) ||
+          normalizeCatalogProductName(it.name) === normalizeCatalogProductName(r.product);
+      });
+      const subState = r.subOrderId ? getSavedSubOrderState(srcOrder.id)[r.subOrderId] : undefined;
+      const activatedBaseIso =
+        formatSourceDate((matchedItem as { deliveredAt?: string } | undefined)?.deliveredAt) ||
+        formatSourceDate(subState?.updatedOn) ||
+        formatSourceDate(r.deliveryDate) ||
+        formatSourceDate(r.createdAt?.slice(0, 10)) ||
+        formatSourceDate(srcOrder.orderDate);
+      if (!activatedBaseIso) continue;
+      const tenure =
+        extractTenureFromConfiguration(
+          (matchedItem as { configuration?: Record<string, unknown> } | undefined)?.configuration,
+          r.renewalTerm,
+        ) || "1 Year";
+      const existingExpIso = formatSourceDate(r.currentExpiryDate);
+      const baseMs = Date.parse(`${activatedBaseIso}T00:00:00Z`);
+      const expMs = existingExpIso ? Date.parse(`${existingExpIso}T00:00:00Z`) : NaN;
+      const diffDays = Number.isFinite(expMs) ? Math.round((expMs - baseMs) / 86_400_000) : 0;
+      // Only repair if currentExpiryDate is missing or within 2 days of activation (old placeholder) while tenure > 2 days
+      if (!existingExpIso || (diffDays >= 0 && diffDays <= 2 && tenureDurationYears(tenure) > 0.01)) {
+        const newExpiryIso = addTenureToIsoDate(activatedBaseIso, tenure);
+        const newStartIso = newExpiryIso ? addDaysToIsoDate(newExpiryIso, 1) : "";
+        const newDueIso = newStartIso ? addTenureToIsoDate(newStartIso, tenure) : "";
+        if (newExpiryIso && newStartIso && newDueIso) {
+          legacyDateUpdates.set(r.id, {
+            currentExpiryDate: newExpiryIso,
+            renewalStartDate: newStartIso,
+            dueDate: wizardDateLabel(newDueIso),
+            renewalTerm: tenure,
+            renewalStatus: r.renewalStatus === "Draft" ? "Draft" : getRenewalStatus(newDueIso, r.reminders),
+          });
+        }
+      }
+    }
+    if (legacyDateUpdates.size > 0) {
+      setRenewals(current =>
+        current.map(r => {
+          const patch = legacyDateUpdates.get(r.id);
           return patch ? { ...r, ...patch } : r;
         }),
       );
