@@ -46,7 +46,6 @@ import { getPortalUsers, type PortalUser } from "@/lib/portalUserStore";
 import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { getAllPOs } from "@/lib/purchaseOrderStore";
-import { readOrderNotes } from "@/lib/orderActivityStore";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
 import { isDigitalDocumentProduct } from "@/lib/productDocumentRules";
@@ -1526,7 +1525,57 @@ function NewRenewalWizard({
   );
 }
 
-type DetailTab = "Order Items" | "License Details" | "Renewals" | "Downloads" | "Invoices" | "Activity Log" | "Notes";
+interface RenewalActivityEntry {
+  id: string;
+  author: string;
+  role?: string;
+  date: string;
+  text: string;
+  eventType: "created" | "confirmed" | "edited" | "renewed" | "archived" | "restored" | "note";
+}
+
+const RENEWAL_ACTIVITY_EVENT = "nidoRenewalActivityUpdated";
+
+function readRenewalActivity(renewalId: string): RenewalActivityEntry[] {
+  if (typeof window === "undefined" || !renewalId) return [];
+  try {
+    const raw = window.localStorage.getItem(`nido_renewal_activity_${renewalId}`);
+    const parsed = JSON.parse(raw || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendRenewalActivity(
+  renewalId: string,
+  text: string,
+  options: { author?: string; role?: string; eventType?: RenewalActivityEntry["eventType"] } = {},
+): void {
+  if (typeof window === "undefined" || !renewalId || !text.trim()) return;
+  const now = new Date();
+  const date =
+    now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) +
+    " " +
+    now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+  const entry: RenewalActivityEntry = {
+    id: `ra_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    author: options.author || "System",
+    role: options.role,
+    date,
+    text: text.trim(),
+    eventType: options.eventType || "edited",
+  };
+  const next = [entry, ...readRenewalActivity(renewalId)];
+  try {
+    window.localStorage.setItem(`nido_renewal_activity_${renewalId}`, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(RENEWAL_ACTIVITY_EVENT, { detail: { renewalId } }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+type DetailTab = "Order Items" | "License Details" | "Renewals" | "Downloads" | "Invoices" | "Notes" | "Activity Log";
 
 const DETAIL_TABS: DetailTab[] = [
   "Order Items",
@@ -1534,8 +1583,8 @@ const DETAIL_TABS: DetailTab[] = [
   "Renewals",
   "Downloads",
   "Invoices",
-  "Activity Log",
   "Notes",
+  "Activity Log",
 ];
 
 function formatCurrencyAmount(value: string): string {
@@ -1648,12 +1697,14 @@ function RenewalDetailsPage({
   invoices: StoredInvoice[];
   isClientPortalUser?: boolean;
 }) {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<DetailTab>("Order Items");
   const [menuOpen, setMenuOpen] = useState(false);
   const notesKey = `nido_renewal_notes_${row.id}`;
   const [noteText, setNoteText] = useState("");
   const [visibility, setVisibility] = useState<RenewalNote["visibility"]>("Internal Note");
   const [notes, setNotes] = useState<RenewalNote[]>([]);
+  const [activityEntries, setActivityEntries] = useState<RenewalActivityEntry[]>(() => readRenewalActivity(row.id));
   const sourceItem = sourceOrder?.cartItems?.find(item =>
     (row.subOrderId && item.subOrderId === row.subOrderId) ||
     normalizeCatalogProductName(item.name) === normalizeCatalogProductName(row.product),
@@ -1751,10 +1802,17 @@ function RenewalDetailsPage({
   const sourceSubOrderCount = new Set(
     sourceOrderItems.map(item => item.subOrderId).filter(Boolean),
   ).size || (row.subOrderId ? 1 : 0);
-  const linkedOrderNotes = useMemo(
-    () => (row.orderId ? readOrderNotes(row.orderId) : []),
-    [row.orderId],
-  );
+
+  useEffect(() => {
+    const syncActivity = () => setActivityEntries(readRenewalActivity(row.id));
+    syncActivity();
+    window.addEventListener(RENEWAL_ACTIVITY_EVENT, syncActivity);
+    window.addEventListener("storage", syncActivity);
+    return () => {
+      window.removeEventListener(RENEWAL_ACTIVITY_EVENT, syncActivity);
+      window.removeEventListener("storage", syncActivity);
+    };
+  }, [row.id]);
 
   useEffect(() => {
     try {
@@ -1775,18 +1833,29 @@ function RenewalDetailsPage({
     }
   }, [notes, notesKey]);
 
+  const visibleNotes = isClientPortalUser
+    ? notes.filter(n => n.visibility !== "Internal Note")
+    : notes;
+
   const handleAddNote = () => {
     if (!noteText.trim()) return;
     const now = new Date();
     const date = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
       + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+    const author = user?.name || user?.email || "System Owner";
+    const trimmed = noteText.trim();
     setNotes(current => [{
       id: `n${Date.now()}`,
-      author: "System Owner",
+      author,
       date,
-      text: noteText.trim(),
+      text: trimmed,
       visibility,
     }, ...current]);
+    appendRenewalActivity(row.id, `Note added (${visibility}): "${trimmed}"`, {
+      author,
+      role: user?.role,
+      eventType: "note",
+    });
     setNoteText("");
   };
   const scrollToTab = (tab: DetailTab) => {
@@ -2025,38 +2094,15 @@ function RenewalDetailsPage({
           </DetailCard>
         </section>
 
-        <section id="renewal-detail-activity-log">
-          <DetailCard title="Activity Log">
-            <div className="space-y-3 text-[9px]">
-              {row.createdAt && <div className="flex gap-2"><Activity className="mt-0.5 h-3 w-3 text-gray-400" /><p><span className="font-semibold text-gray-700">Renewal created ({row.renewalStatus})</span><span className="ml-2 text-gray-400">{wizardDateLabel(row.createdAt.slice(0, 10))}</span><br /><span className="text-gray-500">{row.createdBy ? `Created by ${row.createdBy}` : "Creation time saved on this renewal."}</span></p></div>}
-              {(row.reminders?.length || row.notifyTo?.length) ? (
-                <div className="flex gap-2"><Bell className="mt-0.5 h-3 w-3 text-amber-500" /><p><span className="font-semibold text-gray-700">Reminder schedule configured</span><br /><span className="text-gray-500">{row.reminders?.length ? `${row.reminders.join(", ")} day(s) before expiry` : "Default reminder"}{row.notifyTo?.length ? ` · Notify: ${row.notifyTo.join(", ")}` : ""}</span></p></div>
-              ) : null}
-              {linkedOrderNotes.slice(0, 8).map(entry => (
-                <div key={entry.id} className="flex gap-2">
-                  <Activity className="mt-0.5 h-3 w-3 text-blue-500" />
-                  <p>
-                    <span className="font-semibold text-gray-700">{entry.author}</span>
-                    <span className="ml-2 text-gray-400">{entry.date}</span>
-                    <br />
-                    <span className="text-gray-500">{entry.text}</span>
-                  </p>
-                </div>
-              ))}
-              {!row.createdAt && linkedOrderNotes.length === 0 && <p className="py-4 text-center text-gray-400">No activity is recorded for this renewal.</p>}
-            </div>
-          </DetailCard>
-        </section>
-
         <section id="renewal-detail-notes">
           <DetailCard title="Notes">
-            <div style={{ marginBottom: 28 }}>
+            <div style={{ marginBottom: 12 }}>
               <div style={{ fontWeight: 700, fontSize: 14.5, color: "#111827", marginBottom: 1 }}>Notes</div>
               <div style={{ fontSize: 12.5, color: "#6b7280", marginBottom: 14 }}>
-                {notes.length} note{notes.length !== 1 ? "s" : ""}
+                {visibleNotes.length} note{visibleNotes.length !== 1 ? "s" : ""}
               </div>
-              {notes.map((item, index) => (
-                <div key={item.id} style={{ display: "flex", gap: 12, marginBottom: 14, paddingBottom: 14, borderBottom: index < notes.length - 1 ? "1px solid #f3f4f6" : "none" }}>
+              {visibleNotes.map((item, index) => (
+                <div key={item.id} style={{ display: "flex", gap: 12, marginBottom: 14, paddingBottom: 14, borderBottom: index < visibleNotes.length - 1 ? "1px solid #f3f4f6" : "none" }}>
                   <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>
                     {(item.author?.[0] || "S").toUpperCase()}
                   </div>
@@ -2119,6 +2165,79 @@ function RenewalDetailsPage({
                     </div>
                   </div>
                 </div>
+              )}
+            </div>
+          </DetailCard>
+        </section>
+
+        <section id="renewal-detail-activity-log">
+          <DetailCard title="Activity Log">
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {activityEntries.map((entry, idx) => (
+                <div
+                  key={entry.id}
+                  style={{
+                    display: "flex",
+                    gap: 12,
+                    padding: "10px 12px",
+                    borderLeft: "3px solid #2563eb",
+                    background: "#f8fafc",
+                    borderRadius: 7,
+                    borderBottom: idx < activityEntries.length - 1 ? "1px solid #f1f5f9" : "none",
+                  }}
+                >
+                  <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
+                    {(entry.author?.[0] || "R").toUpperCase()}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 2 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, color: "#111827" }}>
+                        {entry.author}{entry.role ? ` (${entry.role})` : ""}
+                      </span>
+                      <span style={{ fontSize: 11.5, color: "#9ca3af" }}>{entry.date}</span>
+                      <span style={{ fontSize: 10.5, background: "#eff6ff", color: "#1d4ed8", padding: "1px 7px", borderRadius: 999, fontWeight: 600, textTransform: "uppercase" }}>
+                        {entry.eventType}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.5 }}>{entry.text}</div>
+                  </div>
+                </div>
+              ))}
+              {row.createdAt && (
+                <div style={{ display: "flex", gap: 12, padding: "10px 12px", borderLeft: "3px solid #94a3b8", background: "#f8fafc", borderRadius: 7 }}>
+                  <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#64748b", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
+                    {(row.createdBy?.[0] || "S").toUpperCase()}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 2 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, color: "#111827" }}>{row.createdBy || "System"}</span>
+                      <span style={{ fontSize: 11.5, color: "#9ca3af" }}>{wizardDateLabel(row.createdAt.slice(0, 10))}</span>
+                      <span style={{ fontSize: 10.5, background: "#f1f5f9", color: "#475569", padding: "1px 7px", borderRadius: 999, fontWeight: 600, textTransform: "uppercase" }}>
+                        CREATED
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.5 }}>
+                      Renewal {row.id} created for {row.product} ({row.renewalStatus}).
+                    </div>
+                  </div>
+                </div>
+              )}
+              {(row.reminders?.length || row.notifyTo?.length) ? (
+                <div style={{ display: "flex", gap: 12, padding: "10px 12px", borderLeft: "3px solid #f59e0b", background: "#fffbeb", borderRadius: 7 }}>
+                  <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#d97706", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <Bell className="h-3.5 w-3.5" />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13, color: "#111827", marginBottom: 2 }}>Reminder Schedule Configured</div>
+                    <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.5 }}>
+                      {row.reminders?.length ? `${row.reminders.join(", ")} day(s) before expiry` : "Default reminder"}
+                      {row.notifyTo?.length ? ` · Notify: ${row.notifyTo.join(", ")}` : ""}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              {!row.createdAt && activityEntries.length === 0 && (
+                <p className="py-4 text-center text-xs text-gray-400">No renewal activity is recorded yet.</p>
               )}
             </div>
           </DetailCard>
@@ -2910,12 +3029,24 @@ export default function MyRenewalsPage() {
       });
     });
     setRenewals(current => [...generatedRenewals, ...current]);
+    generatedRenewals.forEach(item => {
+      appendRenewalActivity(item.id, `Renewal ${item.id} created for ${item.product} (${item.renewalTerm || "1 Year"}).`, {
+        author: user?.name || user?.email || "System",
+        role: user?.role,
+        eventType: "created",
+      });
+    });
     return generatedRenewals;
   };
 
   const markRenewed = (row: Renewal) => {
     setRenewals(current => current.filter(item => item.id !== row.id));
     setRenewalHistory(current => [{ ...row, dueIn: `Renewed ${new Date().toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}` }, ...current]);
+    appendRenewalActivity(row.id, `Renewal ${row.id} marked as renewed.`, {
+      author: user?.name || user?.email || "System",
+      role: user?.role,
+      eventType: "renewed",
+    });
     setActionMenuId(null);
     setSelectedRenewal(undefined);
   };
@@ -2937,6 +3068,11 @@ export default function MyRenewalsPage() {
         ? { ...current, renewalStatus: nextStatus, dueIn: dueInText }
         : current,
     );
+    appendRenewalActivity(row.id, `Draft renewal ${row.id} confirmed. Status updated to ${nextStatus}.`, {
+      author: user?.name || user?.email || "System",
+      role: user?.role,
+      eventType: "confirmed",
+    });
     setActionMenuId(null);
     toast.success(`Renewal ${row.id} confirmed.`);
   };
@@ -2948,6 +3084,11 @@ export default function MyRenewalsPage() {
       { ...row, archived: true, archivedAt: new Date().toISOString() },
       ...current.filter(item => item.id !== row.id),
     ]);
+    appendRenewalActivity(row.id, `Renewal ${row.id} archived.`, {
+      author: user?.name || user?.email || "System",
+      role: user?.role,
+      eventType: "archived",
+    });
     setActionMenuId(null);
     setSelectedRenewal(undefined);
     if (searchParams.get("view") === "detail") {
@@ -2958,6 +3099,11 @@ export default function MyRenewalsPage() {
   const restoreRenewal = (row: Renewal) => {
     setArchivedRenewals(current => current.filter(item => item.id !== row.id));
     setRenewals(current => [{ ...row, archived: false, archivedAt: undefined }, ...current]);
+    appendRenewalActivity(row.id, `Renewal ${row.id} restored from archive.`, {
+      author: user?.name || user?.email || "System",
+      role: user?.role,
+      eventType: "restored",
+    });
   };
 
   useEffect(() => {
@@ -3158,6 +3304,17 @@ export default function MyRenewalsPage() {
       notes: values.notes,
     };
     setRenewals(current => current.map(item => (item.id === editing.id ? updatedRow : item)));
+    appendRenewalActivity(
+      editing.id,
+      editing.renewalStatus === "Draft"
+        ? `Draft renewal ${editing.id} confirmed & updated (${updatedRow.renewalStatus}).`
+        : `Renewal ${editing.id} details updated (${updatedRow.renewalTerm || "1 Year"}, due ${updatedRow.dueDate}).`,
+      {
+        author: user?.name || user?.email || "System",
+        role: user?.role,
+        eventType: editing.renewalStatus === "Draft" ? "confirmed" : "edited",
+      },
+    );
     setShowNewRenewal(false);
     setEditingRenewal(undefined);
     setSearchParams({});
