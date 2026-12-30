@@ -30,6 +30,7 @@ import { sortByDropdownLabel } from "@/lib/alphabeticalDropdowns";
 import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { sendOrderShippedEmail } from "@/lib/orderConfirmationEmail";
 import { getVendorById, replaceVendorsFromSupabase } from "@/lib/vendorDataStore";
+import { getCatalogProducts, normalizeCatalogProductName } from "@/lib/catalogStore";
 import { loadVendorsFromSupabase } from "@/lib/vendorsApi";
 import { loadVendorProductsFromSupabase } from "@/lib/vendorProductsApi";
 import {
@@ -3832,16 +3833,31 @@ function cartItemsToSubOrders(
       ? checkoutUnitPriceInclusive
       : unitPriceExclGst * (1 + taxRate / 100);
 
+    const catalogProducts = getCatalogProducts();
+    const catalogMatch = catalogProducts.find(
+      (cp) =>
+        (item.masterCatalogueItemId && cp.id === item.masterCatalogueItemId) ||
+        (item.productCode && (cp.skuCode === item.productCode || cp.masterProductCode === item.productCode)) ||
+        normalizeCatalogProductName(cp.productName) === normalizeCatalogProductName(item.name),
+    );
+    const catalogSpecs = [
+      ...(catalogMatch?.specifications || []).map((s) => `${s.name}: ${s.value}`),
+      ...(catalogMatch?.generalSpecs || []).map((s) => `${s.name}: ${s.value}`),
+    ].filter(Boolean);
+    const itemSpecs = Array.isArray(item.specs) ? item.specs.filter(Boolean) : (item.specs ? [item.specs] : []);
+    const mergedSpecs = itemSpecs.length > 0 ? itemSpecs : catalogSpecs;
+
     return {
       num: idx + 1,
       // New orders carry a stable generated ID. The legacy fallback intentionally
       // retains the historical SO- value for existing stored orders.
       id: item.subOrderId || `SO-${orderId}-${String(idx + 1).padStart(3, "0")}`,
       itemName: item.name,
+      description: item.description || catalogMatch?.description || "",
       image: item.image || "",
       sku: item.productCode || `${getPrefix("sku") || "SKU-"}${item.id}`,
       category: item.category || "General",
-      specs: Array.isArray(item.specs) ? item.specs : (item.specs ? [item.specs] : []),
+      specs: mergedSpecs,
       productCode: item.productCode || "",
       referenceNumber: item.referenceNumber || "",
       serialNumber: Array.isArray(item.serialNumbers) && item.serialNumbers.length > 0 ? item.serialNumbers.join(", ") : "",

@@ -33,6 +33,7 @@ import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { derivePOFulfillmentStatus, promoteOrderSubItemsToProcessingForPO } from "@/lib/orderFulfillmentStatus";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
 import { getProductSpecLines } from "@/lib/productConfiguration";
+import { getCatalogProducts, normalizeCatalogProductName } from "@/lib/catalogStore";
 import { useMyOrders, isOrderAssignmentCompleted } from "@/contexts/MyOrdersContext";
 import { appendOrderActivity, createActivityNote, getActivityActor } from "@/lib/orderActivityStore";
 import { toast } from "sonner";
@@ -1489,15 +1490,28 @@ function storedPOToDetail(po: StoredPO) {
     })(),
     items:
       po.items && po.items.length > 0
-        ? po.items.map((li, i) => ({
+        ? po.items.map((li, i) => {
+          const catalogProducts = getCatalogProducts();
+          const catalogMatch = catalogProducts.find(
+            (cp) =>
+              (li.productCode && (cp.skuCode === li.productCode || cp.masterProductCode === li.productCode)) ||
+              normalizeCatalogProductName(cp.productName) === normalizeCatalogProductName(li.item),
+          );
+          const catalogSpecs = [
+            ...(catalogMatch?.specifications || []).map((s) => `${s.name}: ${s.value}`),
+            ...(catalogMatch?.generalSpecs || []).map((s) => `${s.name}: ${s.value}`),
+          ].filter(Boolean);
+          const mergedSpecs = Array.isArray(li.specs) && li.specs.length > 0 ? li.specs : catalogSpecs;
+          return {
           id: `i${i + 1}`,
           num: i + 1,
           subOrderId: li.subOrderId,
           name: li.item,
           image: "📦",
+          description: (li as any).description || catalogMatch?.description || "",
           referenceNumber: li.referenceNumber || "",
           serialNumber: li.serialNumber || "",
-          specs: li.specs || [],
+          specs: mergedSpecs,
           configuration: li.configuration || {},
           configurationPriceAdjustment: li.configurationPriceAdjustment || 0,
           productType: li.productType,
@@ -1517,7 +1531,8 @@ function storedPOToDetail(po: StoredPO) {
           tracking: li.tracking || null,
           cancelReason: li.cancelReason,
           provisioningDetails: li.provisioningDetails,
-        }))
+        };
+        })
         : [
           {
             id: "i1",
@@ -3500,8 +3515,13 @@ export default function VendorOrderDetailPage() {
                     <div style={{ width: 40, height: 40, background: "#f3f4f6", borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>{item.image}</div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 13.5 }}>{item.name}</div>
+                      {item.description && (
+                        <div style={{ marginTop: 3, fontSize: 11, color: "#6b7280", lineHeight: 1.35 }}>
+                          {item.description}
+                        </div>
+                      )}
                       {(() => {
-                        const keyFeatures = getProductSpecLines(item.specs, item.configuration).slice(0, 3);
+                        const keyFeatures = getProductSpecLines(item.specs, item.configuration);
                         return keyFeatures.length > 0 ? (
                           <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 2 }}>
                             {keyFeatures.map((feature, fIdx) => (
@@ -3512,6 +3532,10 @@ export default function VendorOrderDetailPage() {
                           </div>
                         ) : null;
                       })()}
+                      <ProductConfigurationSummary
+                        configuration={item.configuration}
+                        priceAdjustment={item.configurationPriceAdjustment}
+                      />
                       {!isDigitalOrder && !isDigitalDocumentProduct(item) && (
                         <div style={{ marginTop: 6, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, maxWidth: 260 }}>
                           <div style={{ fontSize: 10.5, color: "#6b7280" }}>
@@ -3533,6 +3557,10 @@ export default function VendorOrderDetailPage() {
                 </div>
                 <div>
                   {getProductSpecLines(item.specs, item.configuration).map(s => <div key={s} style={{ fontSize: 11.5, color: "#6b7280" }}>• {s}</div>)}
+                  <ProductConfigurationSummary
+                    configuration={item.configuration}
+                    priceAdjustment={item.configurationPriceAdjustment}
+                  />
                 </div>
                 {!isDigitalOrder && (
                   <>
