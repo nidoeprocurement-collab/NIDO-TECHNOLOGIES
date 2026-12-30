@@ -304,6 +304,22 @@ export function addTenureToIsoDate(startIso: string, tenure: string): string {
   return `${expiry.getFullYear()}-${String(expiry.getMonth() + 1).padStart(2, '0')}-${String(expiry.getDate()).padStart(2, '0')}`;
 }
 
+export function addDaysToIsoDate(startIso: string, daysToAdd: number): string {
+  const [year, month, day] = String(startIso || '').split('-').map(Number);
+  if (!year || !month || !day) return '';
+  const d = new Date(year, month - 1, day + daysToAdd);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function normalizeDateToIso(raw?: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+}
+
 export function tenureDurationYears(tenure: string): number {
   const clean = String(tenure || '').trim();
   if (!clean) return 0;
@@ -373,14 +389,11 @@ export async function createDraftRenewalForActivatedItem(input: {
   const today = new Date();
   const toIso = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const expiryDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-  const startDate = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate() + 1);
-  const nextExpiry = new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1);
-
   const resolvedTenure = extractTenureFromConfiguration(input.configuration, input.renewalTerm) || '1 Year';
-  const currentExpiryIso = toIso(expiryDate);
-  const renewalStartIso = toIso(startDate);
-  const nextExpiryIso = addTenureToIsoDate(renewalStartIso, resolvedTenure) || toIso(nextExpiry);
+  const orderBaseIso = normalizeDateToIso(input.orderDate) || toIso(today);
+  const currentExpiryIso = addTenureToIsoDate(orderBaseIso, resolvedTenure) || toIso(today);
+  const renewalStartIso = addDaysToIsoDate(currentExpiryIso, 1) || toIso(today);
+  const nextExpiryIso = addTenureToIsoDate(renewalStartIso, resolvedTenure) || currentExpiryIso;
   const qtyNum = Number(input.quantity) || 1;
   const unitPriceNum = Number(input.unitPrice) || 0;
   const totalAmount = qtyNum * unitPriceNum;

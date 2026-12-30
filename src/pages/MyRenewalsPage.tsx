@@ -51,6 +51,7 @@ import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
 import { isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import {
+  addDaysToIsoDate,
   addTenureToIsoDate,
   extractTenureFromConfiguration,
   fetchClientRenewalsFromSupabase,
@@ -59,7 +60,7 @@ import {
   upsertClientRenewalInSupabase,
 } from "@/lib/stage6hOperationalApi";
 
-type RenewalStatus = "Draft" | "Overdue" | "Upcoming" | "Due Soon";
+type RenewalStatus = "Draft" | "Activated" | "Overdue" | "Upcoming" | "Due Soon";
 type AutoRenew = "Enabled" | "Disabled";
 
 interface Renewal {
@@ -203,6 +204,7 @@ const LEGACY_SAMPLE_RENEWAL_SIGNATURES = new Set([
 
 const STATUS_STYLES: Record<RenewalStatus, string> = {
   Draft: "bg-slate-100 text-slate-700",
+  Activated: "bg-emerald-50 text-emerald-700",
   Overdue: "bg-rose-50 text-rose-600",
   Upcoming: "bg-blue-50 text-blue-600",
   "Due Soon": "bg-amber-50 text-amber-700",
@@ -357,11 +359,22 @@ function formatRenewalDueIn(row: Renewal): string {
   return `Due in ${dueDays} day${dueDays === 1 ? "" : "s"}`;
 }
 
-function getRenewalStatus(dueDate: string): RenewalStatus {
-  const dueDays = Math.ceil((new Date(`${dueDate}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+function getRenewalStatus(dueDate: string, reminders?: Array<string | number>): RenewalStatus {
+  const dueIso = formatSourceDate(dueDate) || dueDate;
+  const dueDays = Math.ceil((new Date(`${dueIso}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+  if (!Number.isFinite(dueDays)) return "Activated";
   if (dueDays < 0) return "Overdue";
-  if (dueDays <= 30) return "Upcoming";
-  return "Due Soon";
+  const reminderDays = (reminders || [])
+    .map(v => Number.parseInt(String(v), 10))
+    .filter(n => Number.isFinite(n) && n >= 0);
+  const threshold = reminderDays.length > 0 ? Math.max(...reminderDays) : 10;
+  if (dueDays <= threshold) return "Due Soon";
+  return "Activated";
+}
+
+function resolveLiveRenewalStatus(status: string, dueDate: string, reminders?: Array<string | number>): RenewalStatus {
+  if (status === "Draft") return "Draft";
+  return getRenewalStatus(dueDate, reminders);
 }
 
 const RENEWALS_STORAGE_KEY = "nidoRenewals";
@@ -652,6 +665,16 @@ function createRenewalWizardProduct(
   const notifyTo = sourceArray(itemSource, ["notifyTo", "renewalNotifyTo"])
     .concat(sourceArray(orderSource, ["notifyTo", "renewalNotifyTo"]));
 
+  const resolvedRenewalTerm = extractTenureFromConfiguration(
+    itemSource.configuration as Record<string, unknown> | undefined,
+    valueFromItemOrOrder(["renewalTerm", "licenseTerm", "subscriptionTerm", "term"]),
+  ) || "1 Year";
+  const orderBaseIso = formatSourceDate(order.orderDate);
+  const savedExpiryIso = formatSourceDate(valueFromItemOrOrder(["currentExpiryDate", "expiryDate", "licenseExpiryDate", "expiresOn"]));
+  const computedExpiryIso = savedExpiryIso || (orderBaseIso ? addTenureToIsoDate(orderBaseIso, resolvedRenewalTerm) : "");
+  const savedStartIso = formatSourceDate(valueFromItemOrOrder(["renewalStartDate", "licenseStartDate", "subscriptionStartDate"]));
+  const computedStartIso = savedStartIso || (computedExpiryIso ? addDaysToIsoDate(computedExpiryIso, 1) : "");
+
   return {
     name: item.name,
     image: item.image || catalogProduct?.images?.[0] || "",
@@ -660,12 +683,9 @@ function createRenewalWizardProduct(
     licenseType: item.productType || catalogProduct?.productType || "",
     quantity: String(item.quantity || ""),
     unitPrice: String(resolveOrderItemUnitPriceInclusive(item, catalogProduct?.price) || ""),
-    currentExpiryDate: formatSourceDate(valueFromItemOrOrder(["currentExpiryDate", "expiryDate", "licenseExpiryDate", "expiresOn"])),
-    renewalStartDate: formatSourceDate(valueFromItemOrOrder(["renewalStartDate", "licenseStartDate", "subscriptionStartDate"])),
-    renewalTerm: extractTenureFromConfiguration(
-      itemSource.configuration as Record<string, unknown> | undefined,
-      valueFromItemOrOrder(["renewalTerm", "licenseTerm", "subscriptionTerm", "term"]),
-    ),
+    currentExpiryDate: computedExpiryIso,
+    renewalStartDate: computedStartIso,
+    renewalTerm: resolvedRenewalTerm,
     contractNo: valueFromItemOrOrder(["contractNo", "contractNumber"]),
     purchaseOrderNo: order.poNumber || valueFromItemOrOrder(["purchaseOrderNo", "purchaseOrderNumber"]),
     notes: valueFromItemOrOrder(["notes", "renewalNotes"]),
@@ -2364,7 +2384,12 @@ export default function MyRenewalsPage() {
           const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
             ? formatRenewalCode(r.license_ref.trim())
             : `REN-${String(index + 1).padStart(5, "0")}`;
-          return {
+            const mappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
+              ? r.reminder_days_list.map(d => String(d))
+              : r.reminder_days
+                ? [String(r.reminder_days)]
+                : undefined;
+            return {
             id: displayId,
             supabaseId: r.id,
             product: r.product_name,
@@ -2376,18 +2401,14 @@ export default function MyRenewalsPage() {
             dueDate: r.renewal_date || "",
             dueIn: "",
             amount: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
-            renewalStatus: (r.status === "Renewed" || r.status === "Cancelled" ? "Upcoming" : r.status) as RenewalStatus,
+            renewalStatus: resolveLiveRenewalStatus(r.status, r.renewal_date || "", mappedReminders),
             autoRenew: r.auto_renew,
             orderId: r.order_id ?? undefined,
             subOrderId: r.sub_order_id ?? undefined,
             currentExpiryDate: r.current_expiry_date ?? undefined,
             renewalStartDate: r.renewal_start_date ?? undefined,
             renewalTerm: r.renewal_term,
-            reminders: Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
-              ? r.reminder_days_list.map(d => String(d))
-              : r.reminder_days
-                ? [String(r.reminder_days)]
-                : undefined,
+            reminders: mappedReminders,
             notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
             notificationMessage: r.notification_message ?? undefined,
             archived: Boolean(r.archived),
@@ -2422,6 +2443,11 @@ export default function MyRenewalsPage() {
             const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
               ? formatRenewalCode(r.license_ref.trim())
               : `REN-${String(index + 1).padStart(5, "0")}`;
+            const liveMappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
+              ? r.reminder_days_list.map(d => String(d))
+              : r.reminder_days
+                ? [String(r.reminder_days)]
+                : undefined;
             return {
               id: displayId,
               supabaseId: r.id,
@@ -2434,18 +2460,14 @@ export default function MyRenewalsPage() {
               dueDate: r.renewal_date || "",
               dueIn: "",
               amount: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
-              renewalStatus: (r.status === "Renewed" || r.status === "Cancelled" ? "Upcoming" : r.status) as RenewalStatus,
+              renewalStatus: resolveLiveRenewalStatus(r.status, r.renewal_date || "", liveMappedReminders),
               autoRenew: r.auto_renew,
               orderId: r.order_id ?? undefined,
               subOrderId: r.sub_order_id ?? undefined,
               currentExpiryDate: r.current_expiry_date ?? undefined,
               renewalStartDate: r.renewal_start_date ?? undefined,
               renewalTerm: r.renewal_term,
-              reminders: Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
-                ? r.reminder_days_list.map(d => String(d))
-                : r.reminder_days
-                  ? [String(r.reminder_days)]
-                  : undefined,
+              reminders: liveMappedReminders,
               notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
               notificationMessage: r.notification_message ?? undefined,
               archived: Boolean(r.archived),
@@ -2519,11 +2541,10 @@ export default function MyRenewalsPage() {
           (item as { configuration?: Record<string, unknown> }).configuration,
           (item as { renewalTerm?: string }).renewalTerm,
         ) || "1 Year";
-        const expiryDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-        const startDate = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate() + 1);
-        const currentExpiryIso = toIso(expiryDate);
-        const renewalStartIso = toIso(startDate);
-        const nextExpiryIso = addTenureToIsoDate(renewalStartIso, itemTenure) || toIso(new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1));
+        const orderBaseIso = formatSourceDate(order.orderDate) || toIso(today);
+        const currentExpiryIso = addTenureToIsoDate(orderBaseIso, itemTenure) || toIso(today);
+        const renewalStartIso = addDaysToIsoDate(currentExpiryIso, 1) || toIso(today);
+        const nextExpiryIso = addTenureToIsoDate(renewalStartIso, itemTenure) || currentExpiryIso;
         const qtyNum = Number(item.quantity) || 1;
         const unitPriceNum = resolveOrderItemUnitPriceInclusive(item, catalogProduct?.price);
         const total = qtyNum * unitPriceNum;
@@ -2855,6 +2876,7 @@ export default function MyRenewalsPage() {
       const unitPrice = renewalProductUnitPrice(product, values, selectedItems.length);
       const total = (Number(quantity) || 0) * (Number(unitPrice) || 0) * renewalTermYears(renewalTerm);
 
+      const effectiveReminders = values.reminders.length ? values.reminders : product.reminders;
       generatedRenewals.push({
         id: nextRenewalId([...baseRecords, ...generatedRenewals]),
         product: product.name,
@@ -2867,7 +2889,7 @@ export default function MyRenewalsPage() {
         dueDate: wizardDateLabel(dueDateInput),
         dueIn: dueDays < 0 ? `Overdue by ${Math.abs(dueDays)} days` : `Due in ${dueDays} days`,
         amount: formatCurrencyAmount(String(total)),
-        renewalStatus: getRenewalStatus(dueDateInput),
+        renewalStatus: getRenewalStatus(dueDateInput, effectiveReminders),
         autoRenew: values.autoRenew ? "Enabled" : "Disabled",
         orderId: values.order,
         subOrderId,
@@ -2901,7 +2923,7 @@ export default function MyRenewalsPage() {
   const confirmDraftRenewal = (row: Renewal) => {
     const dueDateIso = formatSourceDate(row.dueDate) || row.dueDate;
     const dueDays = Math.ceil((new Date(`${dueDateIso}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-    const nextStatus: RenewalStatus = Number.isFinite(dueDays) ? getRenewalStatus(dueDateIso) : "Upcoming";
+    const nextStatus: RenewalStatus = Number.isFinite(dueDays) ? getRenewalStatus(dueDateIso, row.reminders) : "Activated";
     const dueInText = Number.isFinite(dueDays)
       ? (dueDays < 0 ? `Overdue by ${Math.abs(dueDays)} days` : `Due in ${dueDays} days`)
       : "Confirmed";
@@ -3117,7 +3139,7 @@ export default function MyRenewalsPage() {
         ? (dueDays < 0 ? `Overdue by ${Math.abs(dueDays)} days` : `Due in ${dueDays} days`)
         : editing.dueIn,
       amount: formatCurrencyAmount(String(total)),
-      renewalStatus: getRenewalStatus(dueDateInput),
+      renewalStatus: getRenewalStatus(dueDateInput, values.reminders.length ? values.reminders : editing.reminders),
       autoRenew: values.autoRenew ? "Enabled" : "Disabled",
       orderId: values.order || editing.orderId,
       subOrderId: firstItem?.subOrderId || values.subOrders[0] || editing.subOrderId,
@@ -3348,7 +3370,7 @@ export default function MyRenewalsPage() {
             <SelectField
               label="Renewal Status"
               value={renewalStatus}
-              options={["All", "Upcoming", "Due Soon", "Overdue"]}
+              options={["All", "Draft", "Activated", "Due Soon", "Overdue"]}
               onChange={(value) => {
                 setRenewalStatus(value);
                 setPage(1);
