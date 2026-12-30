@@ -4900,6 +4900,7 @@ export default function MyOrderPage() {
         quantity: target.qty,
         unitPrice: Number(target.clientSellingPriceExclGst ?? target.unitPriceNum ?? target.priceNum ?? 0),
         orderDate: order?.orderDate,
+        configuration: target.configuration as Record<string, unknown> | undefined,
         assignedToName: assignedOperator || undefined,
         assignedToEmail: assignedOperator && assignedOperator === user?.name ? user?.email : undefined,
       });

@@ -49,8 +49,11 @@ import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
 import { isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import {
+  addTenureToIsoDate,
+  extractTenureFromConfiguration,
   fetchClientRenewalsFromSupabase,
   processRenewalRemindersInSupabase,
+  tenureDurationYears,
   upsertClientRenewalInSupabase,
 } from "@/lib/stage6hOperationalApi";
 
@@ -641,7 +644,10 @@ function createRenewalWizardProduct(
     unitPrice: String(item.clientSellingPriceExclGst ?? item.priceNum ?? catalogProduct?.price ?? ""),
     currentExpiryDate: formatSourceDate(valueFromItemOrOrder(["currentExpiryDate", "expiryDate", "licenseExpiryDate", "expiresOn"])),
     renewalStartDate: formatSourceDate(valueFromItemOrOrder(["renewalStartDate", "licenseStartDate", "subscriptionStartDate"])),
-    renewalTerm: valueFromItemOrOrder(["renewalTerm", "licenseTerm", "subscriptionTerm", "term"]),
+    renewalTerm: extractTenureFromConfiguration(
+      itemSource.configuration as Record<string, unknown> | undefined,
+      valueFromItemOrOrder(["renewalTerm", "licenseTerm", "subscriptionTerm", "term"]),
+    ),
     contractNo: valueFromItemOrOrder(["contractNo", "contractNumber"]),
     purchaseOrderNo: order.poNumber || valueFromItemOrOrder(["purchaseOrderNo", "purchaseOrderNumber"]),
     notes: valueFromItemOrOrder(["notes", "renewalNotes"]),
@@ -740,16 +746,12 @@ function addDaysToIsoDate(isoDate: string, days: number): string {
 }
 
 function wizardNextExpiryDate(startDate: string, term: string): string {
-  const [year, month, day] = startDate.split("-").map(Number);
-  const years = Number.parseInt(term, 10);
-  if (!year || !month || !day || !years) return "";
-  const expiry = new Date(year + years, month - 1, day);
-  expiry.setDate(expiry.getDate() - 1);
-  return `${expiry.getFullYear()}-${String(expiry.getMonth() + 1).padStart(2, "0")}-${String(expiry.getDate()).padStart(2, "0")}`;
+  if (!startDate || !String(term || "").trim()) return "";
+  return addTenureToIsoDate(startDate, term);
 }
 
 function renewalTermYears(term: string): number {
-  return Number.parseInt(term, 10) || 0;
+  return tenureDurationYears(term);
 }
 
 function WizardCard({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
@@ -1367,7 +1369,23 @@ function NewRenewalWizard({
                   <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
                     <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
                   <WizardField label="Next Expiry Date"><WizardInput type="date" value={nextExpiryDate} readOnly /></WizardField>
-                    <WizardField label="Renewal Term"><WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}><option value="" disabled>Use saved term or select one</option><option>1 Year</option><option>2 Years</option><option>3 Years</option></WizardSelect></WizardField>
+                    <WizardField label="Renewal Term">
+                      <WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}>
+                        <option value="" disabled>Use saved term or select one</option>
+                        {Array.from(new Set([
+                          "1 Month",
+                          "3 Months",
+                          "6 Months",
+                          "1 Year",
+                          "2 Years",
+                          "3 Years",
+                          ...(commonSourceTerm ? [commonSourceTerm] : []),
+                          ...(values.renewalTerm ? [values.renewalTerm] : []),
+                        ])).map(termOption => (
+                          <option key={termOption} value={termOption}>{termOption}</option>
+                        ))}
+                      </WizardSelect>
+                    </WizardField>
                   {selectedRenewalItems.length <= 1 ? (
                     <>
                       <WizardField label="Quantity / Users"><div className="flex"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-500">Users</span></div></WizardField>
@@ -2379,12 +2397,15 @@ export default function MyRenewalsPage() {
         const today = new Date();
         const toIso = (d: Date) =>
           `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const itemTenure = extractTenureFromConfiguration(
+          (item as { configuration?: Record<string, unknown> }).configuration,
+          (item as { renewalTerm?: string }).renewalTerm,
+        ) || "1 Year";
         const expiryDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
         const startDate = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate() + 1);
-        const nextExpiry = new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1);
         const currentExpiryIso = toIso(expiryDate);
         const renewalStartIso = toIso(startDate);
-        const nextExpiryIso = toIso(nextExpiry);
+        const nextExpiryIso = addTenureToIsoDate(renewalStartIso, itemTenure) || toIso(new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1));
         const qtyNum = Number(item.quantity) || 1;
         const unitPriceNum = Number(item.clientSellingPriceExclGst ?? item.checkoutUnitPriceExclGst ?? item.priceNum ?? 0) || 0;
         const total = qtyNum * unitPriceNum;
@@ -2412,7 +2433,7 @@ export default function MyRenewalsPage() {
           deliveryDate: toIso(today),
           currentExpiryDate: currentExpiryIso,
           renewalStartDate: renewalStartIso,
-          renewalTerm: "1 Year",
+          renewalTerm: itemTenure,
           quantity: String(qtyNum),
           unitPrice: String(unitPriceNum),
           reminders: ["30"],

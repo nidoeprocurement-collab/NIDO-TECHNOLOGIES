@@ -251,6 +251,69 @@ export async function processRenewalRemindersInSupabase(): Promise<{ ok: boolean
   }
 }
 
+export function extractTenureFromConfiguration(
+  configuration?: Record<string, unknown> | null,
+  fallbackTerm?: unknown,
+): string {
+  if (configuration && typeof configuration === 'object') {
+    for (const [key, rawVal] of Object.entries(configuration)) {
+      if (/^t(e|er)nure$/i.test(key.trim())) {
+        const val = String(rawVal ?? '').trim();
+        if (val) return val;
+      }
+    }
+    for (const [key, rawVal] of Object.entries(configuration)) {
+      if (/tenure|ternure|term|billing\s*cycle|duration/i.test(key.trim())) {
+        const val = String(rawVal ?? '').trim();
+        if (val) return val;
+      }
+    }
+  }
+  return String(fallbackTerm ?? '').trim();
+}
+
+export function parseTenureDuration(tenure: string): { years: number; months: number; days: number } {
+  const clean = String(tenure || '').trim().toLowerCase();
+  if (!clean) return { years: 1, months: 0, days: 0 };
+  if (clean === 'monthly') return { years: 0, months: 1, days: 0 };
+  if (clean === 'quarterly') return { years: 0, months: 3, days: 0 };
+  if (clean.includes('half') || clean.includes('semi')) return { years: 0, months: 6, days: 0 };
+  if (clean === 'annual' || clean === 'annually' || clean === 'yearly') return { years: 1, months: 0, days: 0 };
+
+  const monthMatch = clean.match(/(\d+)\s*month/);
+  if (monthMatch) return { years: 0, months: Math.max(1, Number.parseInt(monthMatch[1], 10)), days: 0 };
+
+  const dayMatch = clean.match(/(\d+)\s*day/);
+  if (dayMatch) return { years: 0, months: 0, days: Math.max(1, Number.parseInt(dayMatch[1], 10)) };
+
+  const yearMatch = clean.match(/(\d+)\s*year/);
+  if (yearMatch) return { years: Math.max(1, Number.parseInt(yearMatch[1], 10)), months: 0, days: 0 };
+
+  const numMatch = clean.match(/^(\d+)$/);
+  if (numMatch) return { years: Math.max(1, Number.parseInt(numMatch[1], 10)), months: 0, days: 0 };
+
+  return { years: 1, months: 0, days: 0 };
+}
+
+export function addTenureToIsoDate(startIso: string, tenure: string): string {
+  const [year, month, day] = String(startIso || '').split('-').map(Number);
+  if (!year || !month || !day) return '';
+  const { years, months, days } = parseTenureDuration(tenure);
+  const expiry = new Date(year + years, month - 1 + months, day + days);
+  expiry.setDate(expiry.getDate() - 1);
+  return `${expiry.getFullYear()}-${String(expiry.getMonth() + 1).padStart(2, '0')}-${String(expiry.getDate()).padStart(2, '0')}`;
+}
+
+export function tenureDurationYears(tenure: string): number {
+  const clean = String(tenure || '').trim();
+  if (!clean) return 0;
+  const { years, months, days } = parseTenureDuration(clean);
+  if (years > 0) return years;
+  if (months > 0) return months / 12;
+  if (days > 0) return days / 365;
+  return 1;
+}
+
 export async function createDraftRenewalForActivatedItem(input: {
   clientId?: string | null;
   clientName: string;
@@ -262,6 +325,8 @@ export async function createDraftRenewalForActivatedItem(input: {
   quantity?: number | string;
   unitPrice?: number;
   orderDate?: string;
+  renewalTerm?: string;
+  configuration?: Record<string, unknown> | null;
   assignedToName?: string;
   assignedToEmail?: string;
 }): Promise<void> {
@@ -312,9 +377,10 @@ export async function createDraftRenewalForActivatedItem(input: {
   const startDate = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate() + 1);
   const nextExpiry = new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1);
 
+  const resolvedTenure = extractTenureFromConfiguration(input.configuration, input.renewalTerm) || '1 Year';
   const currentExpiryIso = toIso(expiryDate);
   const renewalStartIso = toIso(startDate);
-  const nextExpiryIso = toIso(nextExpiry);
+  const nextExpiryIso = addTenureToIsoDate(renewalStartIso, resolvedTenure) || toIso(nextExpiry);
   const qtyNum = Number(input.quantity) || 1;
   const unitPriceNum = Number(input.unitPrice) || 0;
   const totalAmount = qtyNum * unitPriceNum;
@@ -358,7 +424,7 @@ export async function createDraftRenewalForActivatedItem(input: {
     deliveryDate: toIso(today),
     currentExpiryDate: currentExpiryIso,
     renewalStartDate: renewalStartIso,
-    renewalTerm: '1 Year',
+    renewalTerm: resolvedTenure,
     quantity: String(qtyNum),
     unitPrice: String(unitPriceNum),
     reminders: ['30'],
@@ -385,7 +451,7 @@ export async function createDraftRenewalForActivatedItem(input: {
       renewal_date: nextExpiryIso,
       current_expiry_date: currentExpiryIso,
       renewal_start_date: renewalStartIso,
-      renewal_term: '1 Year',
+      renewal_term: resolvedTenure,
       amount: totalAmount,
       auto_renew: 'Disabled',
       status: 'Draft',

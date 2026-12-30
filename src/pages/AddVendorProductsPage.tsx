@@ -84,22 +84,47 @@ function createVariationId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function isTenureVariationName(name: string): boolean {
+  return /^t(e|er)nure$/i.test(String(name || "").trim());
+}
+
+function normalizeDigitalVariations(list: CatalogVariation[], isDigital: boolean): CatalogVariation[] {
+  const cloned = list.map(variation => ({
+    ...variation,
+    options: (variation.options || []).map(option => ({ ...option })),
+  }));
+  if (!isDigital) return cloned;
+  const tenureIndex = cloned.findIndex(v => isTenureVariationName(v.name));
+  if (tenureIndex >= 0) {
+    const tenureVar = { ...cloned[tenureIndex], name: "Tenure" };
+    const others = cloned.filter((_, idx) => idx !== tenureIndex);
+    return [tenureVar, ...others];
+  }
+  return [
+    {
+      id: createVariationId("vendor-variation"),
+      name: "Tenure",
+      options: [{ id: createVariationId("vendor-option"), label: "", priceAdjustment: 0 }],
+    },
+    ...cloned,
+  ];
+}
+
 function VendorVariationsDialog({
   productName,
   initialVariations,
+  isDigital = false,
   onCancel,
   onSave,
 }: {
   productName: string;
   initialVariations: CatalogVariation[];
+  isDigital?: boolean;
   onCancel: () => void;
   onSave: (variations: CatalogVariation[]) => void;
 }) {
   const [variations, setVariations] = useState<CatalogVariation[]>(
-    () => initialVariations.map(variation => ({
-      ...variation,
-      options: variation.options.map(option => ({ ...option })),
-    })),
+    () => normalizeDigitalVariations(initialVariations, isDigital),
   );
 
   const addVariation = () => {
@@ -174,9 +199,9 @@ function VendorVariationsDialog({
 
   const save = () => {
     const cleaned = variations
-      .map(variation => ({
+      .map((variation, idx) => ({
         ...variation,
-        name: variation.name.trim(),
+        name: isDigital && idx === 0 ? "Tenure" : variation.name.trim(),
         options: variation.options
           .map(option => ({
             ...option,
@@ -186,6 +211,13 @@ function VendorVariationsDialog({
           .filter(option => option.label),
       }))
       .filter(variation => variation.name && variation.options.length > 0);
+    if (isDigital) {
+      const tenureVar = cleaned.find(v => isTenureVariationName(v.name));
+      if (!tenureVar || tenureVar.options.length === 0) {
+        toast.error("Please add at least one Tenure option (e.g. 1 Year, 6 Months) before saving.");
+        return;
+      }
+    }
     onSave(cleaned);
   };
 
@@ -210,26 +242,44 @@ function VendorVariationsDialog({
               No variations yet. Add fields such as Users, Plan, Storage, Region, Support, or Billing Cycle.
             </div>
           ) : (
-            variations.map((variation, variationIndex) => (
+            variations.map((variation, variationIndex) => {
+              const isFixedTenure = isDigital && variationIndex === 0;
+              return (
               <div key={variation.id} className="rounded-xl border border-blue-100 bg-blue-50/30 p-4">
                 <div className="flex items-start gap-3">
                   <label className="flex-1">
-                    <span className="text-xs font-semibold text-gray-700">Variation field {variationIndex + 1}</span>
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700">
+                      Variation field {variationIndex + 1}
+                      {isFixedTenure && (
+                        <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                          Mandatory · Fixed
+                        </span>
+                      )}
+                    </span>
                     <input
-                      value={variation.name}
-                      onChange={event => updateVariation(variation.id, event.target.value)}
+                      value={isFixedTenure ? "Tenure" : variation.name}
+                      readOnly={isFixedTenure}
+                      onChange={event => {
+                        if (!isFixedTenure) updateVariation(variation.id, event.target.value);
+                      }}
                       placeholder="e.g. Users, Plan, Storage, Region"
-                      className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none focus:border-blue-400"
+                      className={`mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none ${
+                        isFixedTenure
+                          ? "cursor-not-allowed bg-gray-100 font-semibold text-gray-700"
+                          : "bg-white text-gray-800 focus:border-blue-400"
+                      }`}
                     />
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => removeVariation(variation.id)}
-                    className="mt-5 rounded-lg p-2 text-red-400 hover:bg-red-50 hover:text-red-600"
-                    aria-label={`Remove variation ${variationIndex + 1}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {!isFixedTenure && (
+                    <button
+                      type="button"
+                      onClick={() => removeVariation(variation.id)}
+                      className="mt-5 rounded-lg p-2 text-red-400 hover:bg-red-50 hover:text-red-600"
+                      aria-label={`Remove variation ${variationIndex + 1}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="mt-3 space-y-2">
@@ -239,7 +289,7 @@ function VendorVariationsDialog({
                       <input
                         value={option.label}
                         onChange={event => updateOption(variation.id, option.id, "label", event.target.value)}
-                        placeholder={`Option ${optionIndex + 1}`}
+                        placeholder={isFixedTenure ? `e.g. 1 Year, 6 Months (Option ${optionIndex + 1})` : `Option ${optionIndex + 1}`}
                         className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-800 outline-none focus:border-blue-400"
                       />
                       <div className="relative">
@@ -272,7 +322,8 @@ function VendorVariationsDialog({
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
 
           <button
@@ -825,6 +876,20 @@ export default function AddVendorProductsPage() {
         });
       }
 
+      if (digital) {
+        const tenureVariation = (row.variations || []).find(v => isTenureVariationName(v.name));
+        const hasTenureOption = Boolean(
+          tenureVariation && tenureVariation.options.some(opt => String(opt.label || "").trim() !== ""),
+        );
+        if (!hasTenureOption) {
+          issues.push({
+            field: "Tenure Variation",
+            reason: "Mandatory Tenure variation is missing or has no options.",
+            action: "Click 'Add Variations' and add at least one Tenure option (e.g. 1 Year, 6 Months).",
+          });
+        }
+      }
+
       if (!digital) {
         const basePrice = Number(row.price);
         if (!row.price || row.price.trim() === "") {
@@ -874,6 +939,20 @@ export default function AddVendorProductsPage() {
           reason: `${ltField} cannot be negative.`,
           action: "Enter 0 or a positive number.",
         });
+      }
+
+      if (digital) {
+        const tenureVariation = (row.variations || []).find(v => isTenureVariationName(v.name));
+        const hasTenureOption = Boolean(
+          tenureVariation && tenureVariation.options.some(opt => String(opt.label || "").trim() !== ""),
+        );
+        if (!hasTenureOption) {
+          issues.push({
+            field: "Tenure Variation",
+            reason: "Mandatory Tenure variation is missing or has no options.",
+            action: "Click 'Add Variations' and add at least one Tenure option (e.g. 1 Year, 6 Months).",
+          });
+        }
       }
 
       if (!digital) {
@@ -1197,6 +1276,7 @@ export default function AddVendorProductsPage() {
         <VendorVariationsDialog
           productName={variationRow.catalogProduct.productName}
           initialVariations={variationRow.variations}
+          isDigital={isDigitalCatalogProduct(variationRow.catalogProduct)}
           onCancel={() => setVariationRow(null)}
           onSave={saveRowVariations}
         />

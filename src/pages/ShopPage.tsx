@@ -267,7 +267,7 @@ function parseCloudOption(rawOption?: string | null): CloudOption {
 
 function getCatalogVariationFields(product: Product): CloudDataField[] {
   const seen = new Set<string>();
-  return (product.variations || []).flatMap(variation => {
+  const fields = (product.variations || []).flatMap(variation => {
     if (!variation) return [];
     const options = (variation.options || []).map(option => ({
       label: String(option?.label ?? "").trim(),
@@ -281,6 +281,13 @@ function getCatalogVariationFields(product: Product): CloudDataField[] {
       value: options[0].label,
       options,
     }];
+  });
+  return fields.sort((a, b) => {
+    const aTenure = /^t(e|er)nure$/i.test(a.label);
+    const bTenure = /^t(e|er)nure$/i.test(b.label);
+    if (aTenure && !bTenure) return -1;
+    if (!aTenure && bTenure) return 1;
+    return 0;
   });
 }
 
