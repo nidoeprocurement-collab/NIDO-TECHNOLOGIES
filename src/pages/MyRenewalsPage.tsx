@@ -395,9 +395,16 @@ function formatRenewalCode(rawId: string): string {
   return `REN-${String(num).padStart(5, "0")}`;
 }
 
+function parseRenewalNumericId(rawId: string): number {
+  const match = String(rawId || "").trim().match(/^REN-(\d+)$/i);
+  if (!match) return Number.MAX_SAFE_INTEGER;
+  const num = Number.parseInt(match[1], 10);
+  return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+}
+
 function nextRenewalId(records: Renewal[]): string {
   const highestId = records.reduce((highest, record) => {
-    const match = record.id.match(/^REN-(\d+)$/);
+    const match = String(record.id || "").trim().match(/^REN-(\d+)$/i);
     return match ? Math.max(highest, Number(match[1])) : highest;
   }, 0);
   return `REN-${String(highestId + 1).padStart(5, "0")}`;
@@ -2055,6 +2062,7 @@ export default function MyRenewalsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [autoRenewOnly, setAutoRenewOnly] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+  const [sortField, setSortField] = useState<"id" | "dueDate">("id");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [searchParams, setSearchParams] = useSearchParams();
   const [showNewRenewal, setShowNewRenewal] = useState(() => {
@@ -2490,10 +2498,27 @@ export default function MyRenewalsPage() {
 
   const sortedRenewals = useMemo(
     () => [...filteredRenewals].sort((first, second) => {
-      const difference = new Date(first.dueDate).getTime() - new Date(second.dueDate).getTime();
+      if (sortField === "id") {
+        const numDiff = parseRenewalNumericId(first.id) - parseRenewalNumericId(second.id);
+        const cmp = numDiff !== 0 ? numDiff : first.id.localeCompare(second.id);
+        return sortDirection === "asc" ? cmp : -cmp;
+      }
+      const firstTime = new Date(first.dueDate).getTime();
+      const secondTime = new Date(second.dueDate).getTime();
+      const validFirst = Number.isFinite(firstTime);
+      const validSecond = Number.isFinite(secondTime);
+      let difference = 0;
+      if (validFirst && validSecond) {
+        difference = firstTime - secondTime;
+      } else if (validFirst !== validSecond) {
+        difference = validFirst ? -1 : 1;
+      }
+      if (difference === 0) {
+        difference = parseRenewalNumericId(first.id) - parseRenewalNumericId(second.id);
+      }
       return sortDirection === "asc" ? difference : -difference;
     }),
-    [filteredRenewals, sortDirection],
+    [filteredRenewals, sortField, sortDirection],
   );
   const totalPages = Math.max(1, Math.ceil(sortedRenewals.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -2572,7 +2597,7 @@ export default function MyRenewalsPage() {
     const dueDays = Math.ceil((new Date(`${values.dueDate}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
     const renewal: Renewal = {
       ...values,
-      id: editingRenewal?.id ?? nextRenewalId([...renewals, ...renewalHistory]),
+      id: editingRenewal?.id ?? nextRenewalId([...renewals, ...renewalHistory, ...archivedRenewals]),
       clientId: editingRenewal?.clientId ?? liveClients.find(item => item.name === values.client)?.id,
       createdAt: editingRenewal?.createdAt ?? new Date().toISOString(),
       dueDate: displayDateFromInputDate(values.dueDate),
@@ -3293,7 +3318,23 @@ export default function MyRenewalsPage() {
               </colgroup>
               <thead>
                 <tr className="h-8 border-b border-gray-100 bg-gray-50/80 text-[8px] font-semibold uppercase text-gray-500">
-                  <th className="px-3 text-left">Renewal ID</th>
+                  <th className="px-3 text-left">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (sortField === "id") {
+                          setSortDirection(direction => direction === "asc" ? "desc" : "asc");
+                        } else {
+                          setSortField("id");
+                          setSortDirection("asc");
+                        }
+                        setPage(1);
+                      }}
+                      className="inline-flex items-center gap-1 hover:text-gray-800"
+                    >
+                      Renewal ID <span className="text-gray-400">{sortField === "id" ? (sortDirection === "asc" ? "↑" : "↓") : ""}</span>
+                    </button>
+                  </th>
                   <th className="px-3 text-left">Product / License</th>
                   <th className="px-3 text-left">Client</th>
                   <th className="px-3 text-left">License Type</th>
@@ -3301,12 +3342,17 @@ export default function MyRenewalsPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setSortDirection(direction => direction === "asc" ? "desc" : "asc");
+                        if (sortField === "dueDate") {
+                          setSortDirection(direction => direction === "asc" ? "desc" : "asc");
+                        } else {
+                          setSortField("dueDate");
+                          setSortDirection("asc");
+                        }
                         setPage(1);
                       }}
                       className="inline-flex items-center gap-1 hover:text-gray-800"
                     >
-                      Due Date <span className="text-gray-400">{sortDirection === "asc" ? "↑" : "↓"}</span>
+                      Due Date <span className="text-gray-400">{sortField === "dueDate" ? (sortDirection === "asc" ? "↑" : "↓") : ""}</span>
                     </button>
                   </th>
                   <th className="px-3 text-left">Amount</th>
