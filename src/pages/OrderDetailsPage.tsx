@@ -44,7 +44,7 @@ import { loadClientInvoiceByIdFromSupabase } from "@/lib/financeApi";
 import { autoGenerateProformaInvoiceForOrderItem } from "@/lib/autoProformaInvoice";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import { savePO, generatePoNumber, updatePO, updatePOAndPersist, appendPOActivity, getAllPOs, deleteDraftPO, cancelDraftPOsForOrder, removeSubOrderFromDraftPOs, getPOAggregateAfterLineCancellation, formatVendorOrderNumber, type StoredPO, type POLineItem } from "@/lib/purchaseOrderStore";
-import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrderHistoryFromSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
+import { cancelPOInSupabase, createDraftPOsForOrderInSupabase, loadPurchaseOrderByNumberFromSupabase, loadPurchaseOrderHistoryFromSupabase, loadPurchaseOrdersFromSupabase, raisePOAndConsumeStockInSupabase, savePOToSupabase } from "@/lib/purchaseOrdersApi";
 import { cancelProcurementOrderItemInSupabase, reassignProcurementItemVendorInSupabase, updateProcurementOrderItemStatusInSupabase } from "@/lib/itemLifecycleApi";
 import { createDraftRenewalForActivatedItem } from "@/lib/stage6hOperationalApi";
 import {
@@ -2962,6 +2962,16 @@ function ProvisionedDeliveryModal({
   const [mailNotes, setMailNotes] = useState(vendorNotes || "");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (vendorMethod) setMethod(vendorMethod);
+    if (vendorHowActivated !== undefined) setHowActivated(vendorHowActivated);
+    if (vendorActivatedAt) setActivatedAt(vendorActivatedAt);
+    if (vendorNotes !== undefined) {
+      setActivationNotes(vendorNotes);
+      setMailNotes(vendorNotes);
+    }
+  }, [vendorMethod, vendorHowActivated, vendorActivatedAt, vendorNotes]);
   const isVendorLocked = Boolean(lockedMethod);
   const readOnlyFieldStyle = isVendorLocked
     ? { ...inSt, background: "#f9fafb", color: "#374151", cursor: "default" as const }
@@ -4304,6 +4314,29 @@ export default function MyOrderPage() {
   // Incremented whenever a PO is created, updated, or has a line removed so
   // derived PO status/lock state refreshes immediately in this page.
   const [poRefreshKey, setPoRefreshKey] = useState(0);
+  useEffect(() => {
+    const refreshPOs = () => {
+      setPoRefreshKey(k => k + 1);
+      void hasAuthenticatedSupabaseSession().then((authed) => {
+        if (!authed) return;
+        void loadPurchaseOrdersFromSupabase(true)
+          .then(() => setPoRefreshKey(k => k + 1))
+          .catch(() => undefined);
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshPOs();
+    };
+    const onLocalPOUpdate = () => setPoRefreshKey(k => k + 1);
+    window.addEventListener("purchaseOrdersUpdated", onLocalPOUpdate);
+    window.addEventListener("focus", refreshPOs);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("purchaseOrdersUpdated", onLocalPOUpdate);
+      window.removeEventListener("focus", refreshPOs);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
   const orderPOs = useMemo(
     () => (poRefreshKey >= 0 ? getAllPOs() : []).filter(po => po.orderId === orderId),
     [poRefreshKey, orderId],
@@ -4794,25 +4827,41 @@ export default function MyOrderPage() {
       && !metadata.deliveryMode
       && !isClientPortalUser
     ) {
-      const canonicalPO = getCanonicalPOForSubOrder(orderPOs, target);
-      const poLine = canonicalPO ? findPOLineForSubOrder(canonicalPO, target.id, target) : undefined;
-      const vp = poLine?.provisioningDetails;
-      const vendorDoc = vp?.documentName
-        ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
-        : undefined;
-      setProvisionedDeliveryTarget({
-        subId,
-        itemName: target.itemName,
-        deliveryMode: target.deliveryMode || target.commercialTerms?.deliveryMode || "Email",
-        deliveryEmail: target.deliveryEmail || "",
-        advanceStatus: true,
-        vendorMethod: vp?.method,
-        vendorHowActivated: vp?.howActivated,
-        vendorActivatedAt: vp?.activatedAt,
-        vendorNotes: vp?.notes,
-        vendorDocument: vendorDoc,
-        vendorSecureDeliveryUrl: vp?.secureDeliveryUrl,
-      });
+      void (async () => {
+        let canonicalPO = getCanonicalPOForSubOrder(orderPOs, target);
+        let poLine = canonicalPO ? findPOLineForSubOrder(canonicalPO, target.id, target) : undefined;
+        if (canonicalPO?.poNumber && !poLine?.provisioningDetails) {
+          try {
+            if (await hasAuthenticatedSupabaseSession()) {
+              const freshPO = await loadPurchaseOrderByNumberFromSupabase(canonicalPO.poNumber);
+              if (freshPO) {
+                canonicalPO = freshPO;
+                poLine = findPOLineForSubOrder(freshPO, target.id, target);
+                setPoRefreshKey(k => k + 1);
+              }
+            }
+          } catch {
+            // Use cached PO line if offline
+          }
+        }
+        const vp = poLine?.provisioningDetails || (target as any).provisioningDetails;
+        const vendorDoc = vp?.documentName
+          ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
+          : undefined;
+        setProvisionedDeliveryTarget({
+          subId,
+          itemName: target.itemName,
+          deliveryMode: target.deliveryMode || target.commercialTerms?.deliveryMode || "Email",
+          deliveryEmail: target.deliveryEmail || "",
+          advanceStatus: true,
+          vendorMethod: vp?.method,
+          vendorHowActivated: vp?.howActivated,
+          vendorActivatedAt: vp?.activatedAt,
+          vendorNotes: vp?.notes,
+          vendorDocument: vendorDoc,
+          vendorSecureDeliveryUrl: vp?.secureDeliveryUrl,
+        });
+      })();
       return;
     }
     if (status === "Delivered" && target.itemStatus !== "Shipped") return;
