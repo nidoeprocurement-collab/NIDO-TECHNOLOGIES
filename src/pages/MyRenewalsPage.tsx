@@ -620,6 +620,22 @@ function isRenewableOrderItem(
   });
 }
 
+function resolveOrderItemUnitPriceInclusive(item: any, fallbackCatalogPrice?: number): number {
+  const inclusive = Number(item?.checkoutUnitPriceInclusive);
+  if (Number.isFinite(inclusive) && inclusive > 0) return inclusive;
+  const gstRate = Number.isFinite(Number(item?.checkoutGstRate))
+    ? Number(item.checkoutGstRate)
+    : Number.isFinite(Number(item?.gstSnapshot))
+      ? Number(item.gstSnapshot)
+      : 18;
+  const excl = Number(item?.checkoutUnitPriceExclGst ?? item?.clientSellingPriceExclGst);
+  if (Number.isFinite(excl) && excl > 0) {
+    return excl * (1 + gstRate / 100);
+  }
+  const priceNum = Number(item?.priceNum ?? item?.unitPrice ?? fallbackCatalogPrice ?? 0);
+  return Number.isFinite(priceNum) && priceNum > 0 ? priceNum : 0;
+}
+
 function createRenewalWizardProduct(
   item: NonNullable<MyOrder["cartItems"]>[number],
   order: MyOrder,
@@ -641,7 +657,7 @@ function createRenewalWizardProduct(
     brand: normalizeRenewalBrand(sourceValue(itemSource, ["brand"]) || catalogProduct?.brand),
     licenseType: item.productType || catalogProduct?.productType || "",
     quantity: String(item.quantity || ""),
-    unitPrice: String(item.clientSellingPriceExclGst ?? item.priceNum ?? catalogProduct?.price ?? ""),
+    unitPrice: String(resolveOrderItemUnitPriceInclusive(item, catalogProduct?.price) || ""),
     currentExpiryDate: formatSourceDate(valueFromItemOrOrder(["currentExpiryDate", "expiryDate", "licenseExpiryDate", "expiresOn"])),
     renewalStartDate: formatSourceDate(valueFromItemOrOrder(["renewalStartDate", "licenseStartDate", "subscriptionStartDate"])),
     renewalTerm: extractTenureFromConfiguration(
@@ -1784,7 +1800,7 @@ function RenewalDetailsPage({
             <DetailField label="Master Order ID" value={sourceOrder?.id || row.orderId || "Not recorded"} />
             <DetailField label="Sub Orders" value={sourceOrder ? (sourceSubOrderCount || "Not recorded") : (row.subOrderId ? "1" : "Not recorded")} />
             <DetailField label="Total Items" value={sourceOrder ? (sourceOrderItemCount || "Not recorded") : "Not recorded"} />
-            <DetailField label={sourceOrder ? "Source Order Amount" : "Renewal Estimate"} value={<span className="font-bold">{sourceOrder?.totalAmount || row.amount || "Not recorded"}</span>} />
+            <DetailField label={row.amount && Number(String(row.amount).replace(/[^0-9.]/g, "")) > 0 ? "Renewal Amount" : (sourceOrder ? "Source Order Amount" : "Renewal Estimate")} value={<span className="font-bold">{(Number(String(row.amount || "0").replace(/[^0-9.]/g, "")) > 0 ? row.amount : sourceOrder?.totalAmount) || row.amount || "Not recorded"}</span>} />
             <DetailField label="Created On" value={row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : "Not recorded"} />
           </div>
         </DetailCard>
@@ -1820,7 +1836,7 @@ function RenewalDetailsPage({
               <thead><tr className="border-b border-gray-100 text-left text-[8px] uppercase text-gray-400"><th className="pb-2">#</th><th className="pb-2">Item Details</th><th className="pb-2">Type</th><th className="pb-2">Qty</th><th className="pb-2">Unit Price</th><th className="pb-2">Total</th><th className="pb-2">Status</th><th className="pb-2">Vendor</th></tr></thead>
               <tbody>
                 {sourceOrderItems.length ? sourceOrderItems.map((item, index) => {
-                  const unitPrice = Number(item.clientSellingPriceExclGst ?? item.checkoutUnitPriceExclGst ?? item.priceNum);
+                  const unitPrice = resolveOrderItemUnitPriceInclusive(item);
                   const quantity = Number(item.quantity) || 0;
                   const itemSubOrderState = item.subOrderId ? getSavedSubOrderState(sourceOrder!.id)[item.subOrderId] : undefined;
                   const status = String(item.itemStatus || itemSubOrderState?.itemStatus || itemSubOrderState?.status || sourceOrder?.status || "Not recorded");
@@ -2407,7 +2423,7 @@ export default function MyRenewalsPage() {
         const renewalStartIso = toIso(startDate);
         const nextExpiryIso = addTenureToIsoDate(renewalStartIso, itemTenure) || toIso(new Date(startDate.getFullYear() + 1, startDate.getMonth(), startDate.getDate() - 1));
         const qtyNum = Number(item.quantity) || 1;
-        const unitPriceNum = Number(item.clientSellingPriceExclGst ?? item.checkoutUnitPriceExclGst ?? item.priceNum ?? 0) || 0;
+        const unitPriceNum = resolveOrderItemUnitPriceInclusive(item, catalogProduct?.price);
         const total = qtyNum * unitPriceNum;
         const assignedName =
           order.assigned && order.assigned !== "Unassigned" && order.assigned !== "Assignment pending"
@@ -2447,6 +2463,38 @@ export default function MyRenewalsPage() {
 
     if (missingDrafts.length > 0) {
       setRenewals(current => [...missingDrafts, ...current]);
+    }
+
+    // Backfill any existing ₹0 renewal rows from their source order item's Order Details price
+    const zeroAmountUpdates = new Map<string, { amount: string; unitPrice: string }>();
+    for (const r of renewals) {
+      const parsedAmt = Number(String(r.amount || "0").replace(/[^0-9.]/g, "")) || 0;
+      if (parsedAmt > 0 || !r.orderId) continue;
+      const srcOrder = liveOrders.find(o => o.id === r.orderId);
+      if (!srcOrder) continue;
+      const items = srcOrder.cartItems || [];
+      const matchedItem = items.find((it, idx) => {
+        const subId = it.subOrderId || `SO-${srcOrder.id}-${String(idx + 1).padStart(3, "0")}`;
+        return (r.subOrderId && subId === r.subOrderId) ||
+          normalizeCatalogProductName(it.name) === normalizeCatalogProductName(r.product);
+      });
+      if (!matchedItem) continue;
+      const unitPriceNum = resolveOrderItemUnitPriceInclusive(matchedItem);
+      if (unitPriceNum <= 0) continue;
+      const qtyNum = Number(r.quantity || r.seats || matchedItem.quantity || 1) || 1;
+      const total = qtyNum * unitPriceNum;
+      zeroAmountUpdates.set(r.id, {
+        amount: formatCurrencyAmount(String(total)),
+        unitPrice: String(unitPriceNum),
+      });
+    }
+    if (zeroAmountUpdates.size > 0) {
+      setRenewals(current =>
+        current.map(r => {
+          const patch = zeroAmountUpdates.get(r.id);
+          return patch ? { ...r, ...patch } : r;
+        }),
+      );
     }
   }, [isClientPortalUser, liveOrders, liveCatalog, renewals, renewalHistory, archivedRenewals, user?.name]);
 

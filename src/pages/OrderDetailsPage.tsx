@@ -4961,7 +4961,14 @@ export default function MyOrderPage() {
         productName: target.itemName,
         licenseType: target.productType || "Digital License",
         quantity: target.qty,
-        unitPrice: Number(target.clientSellingPriceExclGst ?? target.unitPriceNum ?? target.priceNum ?? 0),
+        unitPrice: Number(
+          target.unitPriceInclusive ??
+          target.unitPriceExclGst ??
+          target.clientSellingPriceExclGst ??
+          target.unitPriceNum ??
+          target.priceNum ??
+          0,
+        ),
         orderDate: order?.orderDate,
         configuration: target.configuration as Record<string, unknown> | undefined,
         assignedToName: assignedOperator || undefined,
