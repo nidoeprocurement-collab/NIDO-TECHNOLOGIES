@@ -2275,6 +2275,71 @@ export default function MyRenewalsPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const syncLiveFromSupabase = () => {
+      void hasAuthenticatedSupabaseSession().then(async (authed) => {
+        if (!authed || !active) return;
+        try {
+          const rows = await fetchClientRenewalsFromSupabase(portalClientId);
+          if (!active || rows.length === 0) return;
+          const mapped: Renewal[] = rows.map((r, index) => {
+            const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
+              ? formatRenewalCode(r.license_ref.trim())
+              : `REN-${String(index + 1).padStart(5, "0")}`;
+            return {
+              id: displayId,
+              supabaseId: r.id,
+              product: r.product_name,
+              brand: (r.brand || "other") as Renewal["brand"],
+              client: r.client_name,
+              clientId: r.client_id,
+              licenseType: r.license_type,
+              seats: r.seats,
+              dueDate: r.renewal_date || "",
+              dueIn: "",
+              amount: `₹${Number(r.amount || 0).toLocaleString("en-IN")}`,
+              renewalStatus: (r.status === "Renewed" || r.status === "Cancelled" ? "Upcoming" : r.status) as RenewalStatus,
+              autoRenew: r.auto_renew,
+              orderId: r.order_id ?? undefined,
+              subOrderId: r.sub_order_id ?? undefined,
+              currentExpiryDate: r.current_expiry_date ?? undefined,
+              renewalStartDate: r.renewal_start_date ?? undefined,
+              renewalTerm: r.renewal_term,
+              reminders: Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
+                ? r.reminder_days_list.map(d => String(d))
+                : r.reminder_days
+                  ? [String(r.reminder_days)]
+                  : undefined,
+              notifyTo: Array.isArray(r.notify_to) ? r.notify_to : undefined,
+              notificationMessage: r.notification_message ?? undefined,
+              archived: Boolean(r.archived),
+              archivedAt: r.archived_at ?? undefined,
+              assignedToName: r.assigned_to_name ?? undefined,
+              assignedToEmail: r.assigned_to_email ?? undefined,
+            };
+          });
+          setRenewals(mapped.filter(item => !item.archived));
+          setArchivedRenewals(mapped.filter(item => item.archived));
+        } catch {
+          // Keep cached state if offline
+        }
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncLiveFromSupabase();
+    };
+    window.addEventListener("nidoRenewalsUpdated", syncLiveFromSupabase);
+    window.addEventListener("focus", syncLiveFromSupabase);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      active = false;
+      window.removeEventListener("nidoRenewalsUpdated", syncLiveFromSupabase);
+      window.removeEventListener("focus", syncLiveFromSupabase);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [portalClientId]);
+
+  useEffect(() => {
     if (isClientPortalUser || liveOrders.length === 0) return;
     const existingSubOrderIds = new Set(
       [...renewals, ...renewalHistory, ...archivedRenewals]
@@ -2439,17 +2504,7 @@ export default function MyRenewalsPage() {
   const canViewRenewalRow = (row: Renewal) => {
     if (portalClientId && row.clientId && row.clientId !== portalClientId) return false;
     if (row.renewalStatus !== "Draft") return true;
-    if (isClientPortalUser) return false;
-    if (isSuperAdmin) return true;
-    const assignedName = String(row.assignedToName || "").trim().toLowerCase();
-    const assignedEmail = String(row.assignedToEmail || "").trim().toLowerCase();
-    if (!assignedName && !assignedEmail) return true;
-    const currentName = String(user?.name || "").trim().toLowerCase();
-    const currentEmail = String(user?.email || "").trim().toLowerCase();
-    return Boolean(
-      (currentName && assignedName && currentName === assignedName) ||
-      (currentEmail && assignedEmail && currentEmail === assignedEmail),
-    );
+    return !isClientPortalUser;
   };
 
   const activeRows = (activeTab === "Renewal History" ? renewalHistory : renewals).filter(canViewRenewalRow);

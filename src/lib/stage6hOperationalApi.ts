@@ -278,15 +278,31 @@ export async function createDraftRenewalForActivatedItem(input: {
 
   const activeList = readList(RENEWALS_KEY);
   const archivedList = readList(ARCHIVED_KEY);
-  const alreadyExists = [...activeList, ...archivedList].some(
-    (r) => String(r.subOrderId || '').trim() === input.subOrderId && String(r.orderId || '').trim() === input.orderId,
-  );
+  let remoteRenewals: DbClientRenewalRow[] = [];
+  try {
+    remoteRenewals = await fetchClientRenewalsFromSupabase();
+  } catch {
+    remoteRenewals = [];
+  }
+
+  const alreadyExists =
+    [...activeList, ...archivedList].some(
+      (r) => String(r.subOrderId || '').trim() === input.subOrderId && String(r.orderId || '').trim() === input.orderId,
+    ) ||
+    remoteRenewals.some(
+      (r) => String(r.sub_order_id || '').trim() === input.subOrderId && String(r.order_id || '').trim() === input.orderId,
+    );
   if (alreadyExists) return;
 
-  const highestId = [...activeList, ...archivedList].reduce((max, r) => {
+  const localHighestId = [...activeList, ...archivedList].reduce((max, r) => {
     const m = String(r.id || '').match(/^REN-(\d+)$/i);
     return m ? Math.max(max, Number(m[1])) : max;
   }, 0);
+  const remoteHighestId = remoteRenewals.reduce((max, r) => {
+    const m = String(r.license_ref || '').match(/^REN-(\d+)$/i);
+    return m ? Math.max(max, Number(m[1])) : max;
+  }, 0);
+  const highestId = Math.max(localHighestId, remoteHighestId);
   const renewalCode = `REN-${String(highestId + 1).padStart(5, '0')}`;
 
   const today = new Date();
@@ -381,6 +397,7 @@ export async function createDraftRenewalForActivatedItem(input: {
       assigned_to_email: input.assignedToEmail || null,
     }).catch(() => {});
   }
+  window.dispatchEvent(new Event('nidoRenewalsUpdated'));
 }
 
 export function evaluateContractAndRenewalReminders(
