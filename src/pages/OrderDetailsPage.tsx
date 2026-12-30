@@ -4795,13 +4795,7 @@ export default function MyOrderPage() {
       && !isClientPortalUser
     ) {
       const canonicalPO = getCanonicalPOForSubOrder(orderPOs, target);
-      const poLine =
-        canonicalPO?.items?.find((li: any) => li.subOrderId && li.subOrderId === target.id) ||
-        canonicalPO?.items?.find((li: any) =>
-          (target.productCode && li.productCode && li.productCode === target.productCode) ||
-          (target.itemName && li.itemName && li.itemName === target.itemName),
-        ) ||
-        canonicalPO?.items?.[0];
+      const poLine = canonicalPO ? findPOLineForSubOrder(canonicalPO, target.id, target) : undefined;
       const vp = poLine?.provisioningDetails;
       const vendorDoc = vp?.documentName
         ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
@@ -7503,13 +7497,7 @@ export default function MyOrderPage() {
                             title="Update digital delivery details"
                             aria-label={`Edit delivery details for ${sub.itemName}`}
                             onClick={() => {
-                              const poLine =
-                                canonicalPO?.items?.find((li: any) => li.subOrderId && li.subOrderId === sub.id) ||
-                                canonicalPO?.items?.find((li: any) =>
-                                  (sub.productCode && li.productCode && li.productCode === sub.productCode) ||
-                                  (sub.itemName && li.itemName && li.itemName === sub.itemName),
-                                ) ||
-                                canonicalPO?.items?.[0];
+                              const poLine = canonicalPO ? findPOLineForSubOrder(canonicalPO, sub.id, sub) : undefined;
                               const vp = poLine?.provisioningDetails || (sub as any).provisioningDetails;
                               const vendorDoc = vp?.documentName
                                 ? canonicalPO?.documents?.find((d: any) => d.name === vp.documentName)
@@ -7544,13 +7532,7 @@ export default function MyOrderPage() {
                         )}
                         <div style={{ fontSize: 10.5, color: "#9ca3af", marginTop: 4 }}>Updated on {sub.updatedOn}</div>
                         {subIsDigital && (() => {
-                          const poLine =
-                            canonicalPO?.items?.find((li: any) => li.subOrderId && li.subOrderId === sub.id) ||
-                            canonicalPO?.items?.find((li: any) =>
-                              (sub.productCode && li.productCode && li.productCode === sub.productCode) ||
-                              (sub.itemName && li.itemName && li.itemName === sub.itemName),
-                            ) ||
-                            canonicalPO?.items?.[0];
+                          const poLine = canonicalPO ? findPOLineForSubOrder(canonicalPO, sub.id, sub) : undefined;
                           const vp = (sub as any).provisioningDetails || poLine?.provisioningDetails;
                           if (!vp) return null;
                           const matchedVendorDoc = vp.documentName
