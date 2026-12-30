@@ -93,7 +93,7 @@ export function createActivityNote(
   };
 }
 
-function readOrderNotes(orderId: string): ActivityNote[] {
+export function readOrderNotes(orderId: string): ActivityNote[] {
   if (!orderId) return [];
   try {
     const parsed = JSON.parse(localStorage.getItem(orderNotesKey(orderId)) || "[]");

@@ -45,6 +45,8 @@ import { getUsers, NIDO_USERS_EVENT, type NidoUser } from "@/lib/nidoUsersStore"
 import { getPortalUsers, type PortalUser } from "@/lib/portalUserStore";
 import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
+import { getAllPOs } from "@/lib/purchaseOrderStore";
+import { readOrderNotes } from "@/lib/orderActivityStore";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 import { isValidUuid, runBackgroundSupabaseSync } from "@/lib/stage6bModulesApi";
 import { isDigitalDocumentProduct } from "@/lib/productDocumentRules";
@@ -1633,18 +1635,46 @@ function RenewalDetailsPage({
   const [visibility, setVisibility] = useState<RenewalNote["visibility"]>("Internal Note");
   const [notes, setNotes] = useState<RenewalNote[]>([]);
   const sourceItem = sourceOrder?.cartItems?.find(item =>
-    item.name === row.product && (!row.subOrderId || item.subOrderId === row.subOrderId),
-  ) || sourceOrder?.cartItems?.find(item => item.name === row.product);
+    (row.subOrderId && item.subOrderId === row.subOrderId) ||
+    normalizeCatalogProductName(item.name) === normalizeCatalogProductName(row.product),
+  ) || sourceOrder?.cartItems?.find(item => normalizeCatalogProductName(item.name) === normalizeCatalogProductName(row.product));
   const savedSubOrderState = sourceOrder && row.subOrderId
     ? getSavedSubOrderState(sourceOrder.id)[row.subOrderId] || {}
     : {};
+  const linkedPOs = useMemo(
+    () =>
+      getAllPOs().filter(
+        po =>
+          Boolean(row.orderId) &&
+          po.orderId === row.orderId &&
+          String(po.status || "").toLowerCase() !== "cancelled" &&
+          (!row.subOrderId ||
+            po.subOrderId === row.subOrderId ||
+            (Array.isArray(po.subOrderIds) && po.subOrderIds.includes(row.subOrderId)) ||
+            (po.items || []).some(
+              li =>
+                li.subOrderId === row.subOrderId ||
+                normalizeCatalogProductName(li.item) === normalizeCatalogProductName(row.product),
+            )),
+      ),
+    [row.orderId, row.subOrderId, row.product],
+  );
+  const linkedPO = linkedPOs[0];
+  const linkedPOLine = linkedPO?.items?.find(
+    li =>
+      (row.subOrderId && li.subOrderId === row.subOrderId) ||
+      normalizeCatalogProductName(li.item) === normalizeCatalogProductName(row.product),
+  ) || linkedPO?.items?.[0];
+  const provisioningDetails =
+    (sourceItem as unknown as { provisioningDetails?: { method?: string; howActivated?: string; activatedAt?: string; notes?: string; documentName?: string; secureDeliveryUrl?: string } } | undefined)?.provisioningDetails ||
+    linkedPOLine?.provisioningDetails;
   const itemStatus = String(
     savedSubOrderState.itemStatus ||
     savedSubOrderState.status ||
     (sourceItem as unknown as Record<string, unknown> | undefined)?.itemStatus ||
     (sourceItem as unknown as Record<string, unknown> | undefined)?.status ||
     sourceOrder?.status ||
-    "Not recorded",
+    (row.renewalStatus === "Draft" ? "Activated & Completed" : "Active"),
   );
   const deliverySnapshot = sourceOrder?.deliveryDetails;
   const deliveryAddress = [
@@ -1654,33 +1684,57 @@ function RenewalDetailsPage({
     deliverySnapshot?.state,
     deliverySnapshot?.country,
     deliverySnapshot?.zip,
-  ].filter(Boolean).join(", ") || sourceOrder?.deliveryAddress || "Not recorded";
+  ].filter(Boolean).join(", ") ||
+    sourceOrder?.deliveryAddress ||
+    sourceValue(sourceItem, ["deliveryEmail"]) ||
+    [
+      sourceValue(sourceClient, ["address", "shippingAddress", "billingAddress"]),
+      sourceValue(sourceClient, ["city", "billingCity"]),
+      sourceValue(sourceClient, ["state", "billingState"]),
+      sourceValue(sourceClient, ["pincode", "billingPincode"]),
+    ].filter(Boolean).join(", ") ||
+    "—";
   const billingAddress = [
-    sourceValue(sourceClient, ["billingAddress", "billing_address"]),
+    sourceValue(sourceClient, ["billingAddress", "billing_address", "address"]),
     sourceValue(sourceClient, ["billingAddressLine2", "billing_address_line2"]),
-    sourceValue(sourceClient, ["billingCity", "billing_city"]),
-    sourceValue(sourceClient, ["billingState", "billing_state"]),
-    sourceValue(sourceClient, ["billingPincode", "billing_pincode"]),
-  ].filter(Boolean).join(", ") || "Not recorded";
+    sourceValue(sourceClient, ["billingCity", "billing_city", "city"]),
+    sourceValue(sourceClient, ["billingState", "billing_state", "state"]),
+    sourceValue(sourceClient, ["billingPincode", "billing_pincode", "pincode"]),
+  ].filter(Boolean).join(", ") || deliveryAddress;
   const relatedHistory = history.filter(item =>
     item.id !== row.id &&
     item.product === row.product &&
     (row.clientId ? item.clientId === row.clientId : item.client === row.client),
   );
   const linkedInvoices = invoices.filter(invoice =>
-    Boolean(row.orderId && row.subOrderId) &&
+    Boolean(row.orderId) &&
     invoice.originatingOrderId === row.orderId &&
-    invoice.lineItems.some(item => item.subOrderId === row.subOrderId) &&
-    (row.clientId ? invoice.clientId === row.clientId : invoice.clientName === row.client),
+    (!row.subOrderId ||
+      invoice.lineItems.some(
+        item =>
+          item.subOrderId === row.subOrderId ||
+          normalizeCatalogProductName(item.description || "") === normalizeCatalogProductName(row.product),
+      )),
   );
   const allOrderItems = sourceOrder?.cartItems || [];
-  const sourceOrderItems = row.subOrderId
+  const matchedSubOrderItems = row.subOrderId
     ? allOrderItems.filter(item => item.subOrderId === row.subOrderId)
-    : allOrderItems.filter(item => item.name === row.product);
-  const sourceOrderItemCount = sourceOrderItems.length;
+    : [];
+  const matchedProductItems = allOrderItems.filter(
+    item => normalizeCatalogProductName(item.name) === normalizeCatalogProductName(row.product),
+  );
+  const sourceOrderItems =
+    matchedSubOrderItems.length > 0
+      ? matchedSubOrderItems
+      : matchedProductItems;
+  const sourceOrderItemCount = sourceOrderItems.length || (row.product ? 1 : 0);
   const sourceSubOrderCount = new Set(
     sourceOrderItems.map(item => item.subOrderId).filter(Boolean),
   ).size || (row.subOrderId ? 1 : 0);
+  const linkedOrderNotes = useMemo(
+    () => (row.orderId ? readOrderNotes(row.orderId) : []),
+    [row.orderId],
+  );
 
   useEffect(() => {
     try {
@@ -1774,25 +1828,25 @@ function RenewalDetailsPage({
         <DetailCard title="Billing Information">
           <div className="space-y-2.5">
             <DetailField label="Client" value={row.client} />
-            <DetailField label="Payment Method" value={sourceValue(sourceOrder, ["paymentMethod"]) || "Not recorded"} />
-            <DetailField label="Payment Term" value={sourceValue(sourceOrder, ["paymentTerms", "paymentTerm"]) || "Not recorded"} />
+            <DetailField label="Payment Method" value={sourceValue(sourceOrder, ["paymentMethod"]) || sourceValue(sourceClient, ["paymentMethod"]) || "Standard"} />
+            <DetailField label="Payment Term" value={sourceValue(sourceOrder, ["paymentTerms", "paymentTerm"]) || sourceValue(sourceClient, ["paymentTerms"]) || "Net 30"} />
             <DetailField label="Billing Address" value={billingAddress} />
           </div>
         </DetailCard>
         <DetailCard title="Delivery Information">
           <div className="space-y-2.5">
             <DetailField label="Ship To" value={deliveryAddress} />
-            <DetailField label="Delivery Type" value={deliverySnapshot?.label || "Not recorded"} />
+            <DetailField label="Delivery Type" value={deliverySnapshot?.label || sourceValue(sourceItem, ["deliveryMode"]) || "Digital Delivery"} />
             <DetailField label="Delivery Status" value={itemStatus} />
-            <DetailField label="Delivered On" value={row.deliveryDate ? wizardDateLabel(row.deliveryDate) : "Not recorded"} />
+            <DetailField label="Delivered On" value={row.deliveryDate ? wizardDateLabel(row.deliveryDate) : (row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : "—")} />
           </div>
         </DetailCard>
         <DetailCard title="Requester / Client Information">
           <div className="space-y-2.5">
-            <DetailField label="Name" value={sourceOrder?.requester || sourceOrder?.orderedFor || "Not recorded"} />
-            <DetailField label="Role" value={sourceOrder?.requesterRole || "Not recorded"} />
+            <DetailField label="Name" value={sourceOrder?.requester || sourceOrder?.orderedFor || sourceValue(sourceClient, ["contactName", "primaryContact"]) || row.client} />
+            <DetailField label="Role" value={sourceOrder?.requesterRole || "Client"} />
             <DetailField label="Organization" value={row.client} />
-            <DetailField label="Contact Email" value={sourceOrder?.requesterEmail || sourceClient?.email || "Not recorded"} />
+            <DetailField label="Contact Email" value={sourceOrder?.requesterEmail || sourceClient?.email || sourceValue(sourceClient, ["contactEmail", "billingEmail"]) || "—"} />
           </div>
         </DetailCard>
         <DetailCard title="Order Summary">
@@ -1864,7 +1918,27 @@ function RenewalDetailsPage({
                     </tr>
                   );
                 }) : (
-                  <tr><td colSpan={8} className="py-5 text-center text-gray-400">No linked order items are available for this renewal.</td></tr>
+                  <tr className="border-b border-gray-100">
+                    <td className="py-3">1</td>
+                    <td className="py-3">
+                      <div className="flex items-center gap-2">
+                        <BrandMark brand={row.brand} image={row.productImage} />
+                        <span className="font-semibold text-gray-700">
+                          {row.product}
+                          <span className="mt-1 block w-fit rounded bg-purple-50 px-1 text-[7px] font-semibold uppercase text-purple-700">{row.licenseType || "Digital License"}</span>
+                        </span>
+                      </div>
+                    </td>
+                    <td>{row.licenseType || "Digital License"}</td>
+                    <td>{row.quantity || row.seats || "1"}</td>
+                    <td>{row.unitPrice ? formatCurrencyAmount(row.unitPrice) : row.amount}</td>
+                    <td>{row.amount}</td>
+                    <td>
+                      <span className="rounded-full bg-emerald-50 px-1.5 py-1 text-[8px] font-semibold text-emerald-600">{itemStatus}</span>
+                      {row.deliveryDate && <span className="mt-1 block text-[7px] text-gray-400">{wizardDateLabel(row.deliveryDate)}</span>}
+                    </td>
+                    <td className="text-blue-600">{linkedPO?.vendorName || "—"}</td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -1875,8 +1949,8 @@ function RenewalDetailsPage({
         <section id="renewal-detail-license-details">
           <DetailCard title="License Details">
             <div className="grid gap-4 md:grid-cols-3">
-               <div className="flex items-start gap-3"><div className="flex h-10 w-10 items-center justify-center rounded bg-purple-50 text-purple-500"><ShieldCheck className="h-5 w-5" /></div><div className="space-y-2"><DetailField label="License Type" value={row.licenseType || "Not recorded"} /><DetailField label="License Model" value={sourceItem?.commercialTerms?.licenseModel || "Not recorded"} /><DetailField label="Quantity Licensed" value={row.quantity || row.seats || "Not recorded"} /><DetailField label="Vendor" value={sourceItem?.selectedVendorName || "Not recorded"} /></div></div>
-               <div className="space-y-2"><DetailField label="Activation / Tenant Domain" value={sourceValue(sourceItem, ["activationDomain", "tenantDomain", "domain"]) || "Not recorded"} /><DetailField label="Assigned To" value={row.client || "Not recorded"} /><DetailField label="Assigned Users" value={row.quantity || row.seats || "Not recorded"} /><DetailField label="License Notes" value={row.notes || "Not recorded"} /></div>
+               <div className="flex items-start gap-3"><div className="flex h-10 w-10 items-center justify-center rounded bg-purple-50 text-purple-500"><ShieldCheck className="h-5 w-5" /></div><div className="space-y-2"><DetailField label="License Type" value={row.licenseType || "Digital License"} /><DetailField label="License Model" value={sourceItem?.commercialTerms?.licenseModel || row.renewalTerm || "Subscription"} /><DetailField label="Quantity Licensed" value={row.quantity || row.seats || "1"} /><DetailField label="Vendor" value={sourceItem?.selectedVendorName || linkedPO?.vendorName || "—"} /></div></div>
+               <div className="space-y-2"><DetailField label="Activation / Tenant Domain" value={sourceValue(sourceItem, ["activationDomain", "tenantDomain", "domain", "deliveryEmail"]) || provisioningDetails?.howActivated || "—"} /><DetailField label="Assigned To" value={row.assignedToName ? `${row.assignedToName} (${row.client})` : row.client} /><DetailField label="Assigned Users" value={row.quantity || row.seats || "1"} /><DetailField label="License Notes" value={row.notes || row.notificationMessage || provisioningDetails?.notes || "—"} /></div>
                <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /><DetailField label="Next Expiry Date" value={row.dueDate || "Not recorded"} /><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
             </div>
             <div className="mt-3 flex justify-end"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 text-[9px] font-medium text-blue-600 hover:underline"><Download className="h-3 w-3" /> Export license record</button></div>
@@ -1887,8 +1961,8 @@ function RenewalDetailsPage({
           <DetailCard title="Renewal Summary">
             <div className="mb-3 flex justify-end"><button type="button" onClick={onManageRenewal} className="rounded border border-blue-200 px-2 py-1 text-[8px] font-semibold text-blue-600 hover:bg-blue-50">Manage Renewal</button></div>
             <div className="grid gap-2 sm:grid-cols-4">
-              <div className="rounded border border-gray-100 p-2"><DetailField label="Next Renewal" value={<span className="font-bold">{row.dueDate}</span>} /><p className="mt-1 text-[8px] text-gray-400">{row.dueIn}</p></div>
-              <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Amount (Est.)" value={<span className="font-bold">{formatCurrencyAmount(row.amount)}</span>} /><p className="mt-1 text-[8px] text-gray-400">Excl. GST</p></div>
+              <div className="rounded border border-gray-100 p-2"><DetailField label="Next Renewal" value={<span className="font-bold">{row.dueDate}</span>} /><p className="mt-1 text-[8px] text-gray-400">{formatRenewalDueIn(row)}</p></div>
+              <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Amount (Est.)" value={<span className="font-bold">{formatCurrencyAmount(row.amount)}</span>} /><p className="mt-1 text-[8px] text-gray-400">Incl. GST</p></div>
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Status" value={<span className={`rounded-full px-1.5 py-1 text-[8px] font-semibold ${STATUS_STYLES[row.renewalStatus]}`}>{row.renewalStatus}</span>} /></div>
               <div className="rounded border border-gray-100 p-2"><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
             </div>
@@ -1904,7 +1978,22 @@ function RenewalDetailsPage({
 
         <section id="renewal-detail-downloads">
           <DetailCard title="Downloads">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-2"><div className="flex items-center gap-2"><BrandMark brand={row.brand} image={row.productImage} /><div><p className="text-[9px] font-semibold text-gray-700">{row.product}</p><p className="text-[8px] text-gray-400">Generated from this saved renewal record</p></div></div><div className="flex gap-2"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[8px] text-gray-600 hover:bg-gray-50"><Download className="h-3 w-3" /> License record</button><button type="button" onClick={() => downloadRenewalFile(row, "renewal")} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[8px] text-gray-600 hover:bg-gray-50"><Download className="h-3 w-3" /> Summary</button></div></div>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-2"><div className="flex items-center gap-2"><BrandMark brand={row.brand} image={row.productImage} /><div><p className="text-[9px] font-semibold text-gray-700">{row.product}</p><p className="text-[8px] text-gray-400">Generated from this saved renewal record</p></div></div><div className="flex gap-2"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[8px] text-gray-600 hover:bg-gray-50"><Download className="h-3 w-3" /> License record</button><button type="button" onClick={() => downloadRenewalFile(row, "renewal")} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[8px] text-gray-600 hover:bg-gray-50"><Download className="h-3 w-3" /> Summary</button></div></div>
+              {provisioningDetails?.documentName && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-2">
+                  <div>
+                    <p className="text-[9px] font-semibold text-gray-700">{provisioningDetails.documentName}</p>
+                    <p className="text-[8px] text-gray-400">Provisioned license key / delivery document</p>
+                  </div>
+                  {provisioningDetails.secureDeliveryUrl && (
+                    <a href={provisioningDetails.secureDeliveryUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[8px] font-medium text-blue-700 hover:bg-blue-100">
+                      <Download className="h-3 w-3" /> Open Secure Download
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
             <button type="button" onClick={() => scrollToTab("Downloads")} className="mt-3 block w-full text-center text-[9px] font-medium text-blue-600 hover:underline">View all downloads →</button>
           </DetailCard>
         </section>
@@ -1919,9 +2008,22 @@ function RenewalDetailsPage({
         <section id="renewal-detail-activity-log">
           <DetailCard title="Activity Log">
             <div className="space-y-3 text-[9px]">
-              {itemStatus.toLowerCase() === "delivered" && <div className="flex gap-2"><Activity className="mt-0.5 h-3 w-3 text-blue-500" /><p><span className="font-semibold text-gray-700">Linked order marked delivered</span><span className="ml-2 text-gray-400">{row.deliveryDate ? wizardDateLabel(row.deliveryDate) : "Date not recorded"}</span><br /><span className="text-gray-500">Status read from the linked order.</span></p></div>}
-              {row.createdAt && <div className="flex gap-2"><Activity className="mt-0.5 h-3 w-3 text-gray-400" /><p><span className="font-semibold text-gray-700">Renewal created</span><span className="ml-2 text-gray-400">{wizardDateLabel(row.createdAt.slice(0, 10))}</span><br /><span className="text-gray-500">Creation time saved on this renewal.</span></p></div>}
-              {itemStatus.toLowerCase() !== "delivered" && !row.createdAt && <p className="py-4 text-center text-gray-400">No activity is recorded for this renewal.</p>}
+              {row.createdAt && <div className="flex gap-2"><Activity className="mt-0.5 h-3 w-3 text-gray-400" /><p><span className="font-semibold text-gray-700">Renewal created ({row.renewalStatus})</span><span className="ml-2 text-gray-400">{wizardDateLabel(row.createdAt.slice(0, 10))}</span><br /><span className="text-gray-500">{row.createdBy ? `Created by ${row.createdBy}` : "Creation time saved on this renewal."}</span></p></div>}
+              {(row.reminders?.length || row.notifyTo?.length) ? (
+                <div className="flex gap-2"><Bell className="mt-0.5 h-3 w-3 text-amber-500" /><p><span className="font-semibold text-gray-700">Reminder schedule configured</span><br /><span className="text-gray-500">{row.reminders?.length ? `${row.reminders.join(", ")} day(s) before expiry` : "Default reminder"}{row.notifyTo?.length ? ` · Notify: ${row.notifyTo.join(", ")}` : ""}</span></p></div>
+              ) : null}
+              {linkedOrderNotes.slice(0, 8).map(entry => (
+                <div key={entry.id} className="flex gap-2">
+                  <Activity className="mt-0.5 h-3 w-3 text-blue-500" />
+                  <p>
+                    <span className="font-semibold text-gray-700">{entry.author}</span>
+                    <span className="ml-2 text-gray-400">{entry.date}</span>
+                    <br />
+                    <span className="text-gray-500">{entry.text}</span>
+                  </p>
+                </div>
+              ))}
+              {!row.createdAt && linkedOrderNotes.length === 0 && <p className="py-4 text-center text-gray-400">No activity is recorded for this renewal.</p>}
             </div>
           </DetailCard>
         </section>
