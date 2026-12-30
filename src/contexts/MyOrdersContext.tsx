@@ -366,7 +366,10 @@ export function MyOrdersProvider({ children }: { children: ReactNode }) {
         : assignment?.status === "disabled"
           ? `Order ${id} was left unassigned because automatic assignment is disabled.`
           : `Order ${id} was left unassigned; no matching local assignment rule or active employee was available.`;
-      appendOrderActivityOnce(id, `activity_assignment_${id}_${assignment?.status || "unassigned"}`, activity, {
+      const activityEventId = assignment?.status === "assigned"
+        ? `activity_assignment_${id}`
+        : `activity_assignment_${id}_${assignment?.status || "unassigned"}`;
+      appendOrderActivityOnce(id, activityEventId, activity, {
         actor: "Auto Assignment",
         eventType: "activity",
       });

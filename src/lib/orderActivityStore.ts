@@ -139,6 +139,12 @@ export function appendOrderActivityOnce(
   if (!orderId || !eventId) return null;
   const existing = readOrderNotes(orderId);
   if (existing.some(note => note.id === eventId)) return null;
+  if (
+    eventId === `activity_assignment_${orderId}` &&
+    existing.some(note => /automatically assigned to/i.test(String(note.text || "")))
+  ) {
+    return null;
+  }
   return appendOrderActivity(orderId, text, { ...options, id: eventId });
 }
 

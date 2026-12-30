@@ -377,7 +377,14 @@ export default function ReviewPage() {
         });
         orderNumber = createdOrder.id;
         let finalOrder = createdOrder;
+        const alreadyAssignedAtCreate = Boolean(
+          createdOrder.assigned &&
+          createdOrder.assigned !== "Unassigned" &&
+          createdOrder.assigned !== "Assignment pending" &&
+          createdOrder.assigned !== "—",
+        );
         try {
+          if (!alreadyAssignedAtCreate) {
           const clientTier = String(selectedClient?.client_tier || selectedClient?.tier || "");
           const liveAssignment = await resolveAndAssignOrderLive({ clientTier });
           if (liveAssignment.status === "assigned" && liveAssignment.assignedEmployeeName) {
@@ -423,6 +430,7 @@ export default function ReviewPage() {
               ...createdOrder,
               autoAssignmentStatus: liveAssignment.status,
             };
+          }
           }
         } catch {
           // Non-blocking: order is already persisted

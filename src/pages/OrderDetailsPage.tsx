@@ -6174,6 +6174,48 @@ export default function MyOrderPage() {
     let cancelled = false;
     void (async () => {
       try {
+        if (await hasAuthenticatedSupabaseSession()) {
+          const freshRemote = await loadOrderByNumberFromSupabase(order.id).catch(() => null);
+          if (cancelled) return;
+          const remoteAssigned = String(freshRemote?.assigned || "").trim();
+          const remoteAlreadyAssigned = Boolean(
+            (remoteAssigned &&
+              remoteAssigned !== "Unassigned" &&
+              remoteAssigned !== "Assignment pending" &&
+              remoteAssigned !== "—") ||
+            freshRemote?.assignmentCompleted ||
+            freshRemote?.autoAssignmentStatus === "assigned",
+          );
+          if (remoteAlreadyAssigned && freshRemote) {
+            setRemoteOrder(freshRemote);
+            setOrders((prev) =>
+              prev.map((existing) =>
+                existing.id !== order.id
+                  ? existing
+                  : {
+                      ...existing,
+                      assigned: freshRemote.assigned || existing.assigned,
+                      assignedRole: freshRemote.assignedRole || existing.assignedRole,
+                      assignedInitial: freshRemote.assignedInitial || existing.assignedInitial,
+                      assignedOn: freshRemote.assignedOn || existing.assignedOn,
+                      assignmentNotes: freshRemote.assignmentNotes ?? existing.assignmentNotes,
+                      assignmentCompleted: true,
+                      autoAssignmentStatus: "assigned",
+                    },
+              ),
+            );
+            return;
+          }
+          const remoteNotes = await loadOrderNotesFromSupabase(order.id).catch(() => []);
+          if (cancelled) return;
+          const hasRemoteAutoAssignNote = remoteNotes.some(
+            (n) =>
+              n.id === `activity_assignment_${order.id}` ||
+              /automatically assigned to/i.test(String(n.text || "")),
+          );
+          if (hasRemoteAutoAssignNote) return;
+        }
+
         const localClient = getClients().find(
           (c) => (order.clientId && c.id === order.clientId) || c.name === order.client,
         );
