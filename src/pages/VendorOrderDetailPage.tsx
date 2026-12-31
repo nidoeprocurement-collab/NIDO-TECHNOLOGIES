@@ -60,7 +60,7 @@ import {
 import { GrnInspectionModal } from "@/components/procurement/GrnInspectionModal";
 import { getClients } from "@/lib/clientStore";
 import { supabase } from "@/lib/supabase";
-import { getNotePresentation, sortNotesSequentially } from "@/lib/notePresentation";
+import { getNotePresentation, isProvisionedOrDeliveredStatusNote, sortNotesSequentially } from "@/lib/notePresentation";
 import {
   getLivePOAssignmentConfig,
   hydrateLivePOAssignmentConfigFromSupabase,
@@ -1491,6 +1491,12 @@ function storedPOToDetail(po: StoredPO) {
     items:
       po.items && po.items.length > 0
         ? po.items.map((li, i) => {
+          const orderItemMatch = (linkedMasterOrder?.cartItems || []).find(
+            (ci) =>
+              (li.subOrderId && ci.subOrderId === li.subOrderId) ||
+              (li.productCode && (ci.skuCode === li.productCode || ci.masterProductCode === li.productCode)) ||
+              normalizeCatalogProductName(ci.name) === normalizeCatalogProductName(li.item),
+          );
           const catalogProducts = getCatalogProducts();
           const catalogMatch = catalogProducts.find(
             (cp) =>
@@ -1511,19 +1517,30 @@ function storedPOToDetail(po: StoredPO) {
                 return label && val ? `${label}: ${val}` : val || label;
               }),
           ].filter(Boolean);
-          const mergedSpecs = Array.isArray(li.specs) && li.specs.length > 0 ? li.specs : catalogSpecs;
+          const mergedSpecs =
+            Array.isArray(li.specs) && li.specs.length > 0
+              ? li.specs
+              : Array.isArray(orderItemMatch?.specs) && orderItemMatch.specs.length > 0
+                ? orderItemMatch.specs
+                : catalogSpecs;
+          const mergedConfig =
+            li.configuration && Object.keys(li.configuration).length > 0
+              ? li.configuration
+              : (orderItemMatch?.configuration || {});
           return {
             id: `i${i + 1}`,
             num: i + 1,
             subOrderId: li.subOrderId,
             name: li.item,
             image: "📦",
-            description: (li as any).description || catalogMatch?.description || "",
+            category: (li as any).category || orderItemMatch?.category || catalogMatch?.category || "",
+            productCode: li.productCode || orderItemMatch?.masterProductCode || orderItemMatch?.skuCode || catalogMatch?.masterProductCode || catalogMatch?.skuCode || "",
+            description: (li as any).description || orderItemMatch?.description || catalogMatch?.description || "",
             referenceNumber: li.referenceNumber || "",
             serialNumber: li.serialNumber || "",
             specs: mergedSpecs,
-            configuration: li.configuration || {},
-            configurationPriceAdjustment: li.configurationPriceAdjustment || 0,
+            configuration: mergedConfig,
+            configurationPriceAdjustment: li.configurationPriceAdjustment || orderItemMatch?.configurationPriceAdjustment || 0,
             productType: li.productType,
             physicalType: (li as any).physicalType,
             commercialTerms: li.commercialTerms,
@@ -1896,7 +1913,9 @@ export default function VendorOrderDetailPage() {
       : activity;
     setNotes(prev => sortNotesSequentially([...prev, normalizedActivity]));
     appendPOActivity(poKey, normalizedActivity);
-    syncActivityToOrderNotes(normalizedActivity);
+    if (isProvisionedOrDeliveredStatusNote(normalizedActivity)) {
+      syncActivityToOrderNotes(normalizedActivity);
+    }
   };
 
   useEffect(() => {
@@ -2088,7 +2107,7 @@ export default function VendorOrderDetailPage() {
         const scopedOrderNotes = (orderNotes as any[]).filter((note: any) => {
           const text = String(note?.text || "");
           const tagMatch = text.match(/^\s*\[((?:PO|VO)-[A-Za-z0-9_-]+)\]/i);
-          if (!tagMatch) return true;
+          if (!tagMatch) return false;
           const tagUpper = tagMatch[1].toUpperCase();
           return tagUpper === poNumberUpper || tagUpper === voNumberUpper;
         });
@@ -3532,6 +3551,13 @@ export default function VendorOrderDetailPage() {
                     <div style={{ width: 40, height: 40, background: "#f3f4f6", borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>{item.image}</div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 13.5 }}>{item.name}</div>
+                      {(item.category || item.productCode) && (
+                        <div style={{ marginTop: 2, fontSize: 11, color: "#6b7280" }}>
+                          {item.category ? `Category: ${item.category}` : ""}
+                          {item.category && item.productCode ? " · " : ""}
+                          {item.productCode ? `Product code: ${item.productCode}` : ""}
+                        </div>
+                      )}
                       {item.description && (
                         <div style={{ marginTop: 3, fontSize: 11, color: "#6b7280", lineHeight: 1.35 }}>
                           {item.description}
@@ -3953,7 +3979,7 @@ export default function VendorOrderDetailPage() {
                               {note.visibility === "Internal Note" ? "🔒 Internal" : "🌐 External"}
                             </span>
                           </div>
-                          <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6, whiteSpace: "pre-line" }}>
+                          <div style={{ fontSize: 13.5, color: isProvisionedOrDeliveredStatusNote(note) ? "#111827" : "#374151", fontWeight: isProvisionedOrDeliveredStatusNote(note) ? 700 : 400, lineHeight: 1.6, whiteSpace: "pre-line" }}>
                             {note.kind && <span style={{ display: "inline-block", marginRight: 8, padding: "2px 7px", borderRadius: 8, background: note.kind === "status-change" ? "#fef3c7" : "#e5e7eb", color: note.kind === "status-change" ? "#92400e" : "#4b5563", fontSize: 10.5, fontWeight: 700, verticalAlign: "middle" }}>{note.kind === "status-change" ? "STATUS CHANGE" : "ACTIVITY"}</span>}
                             {note.text}
                           </div>

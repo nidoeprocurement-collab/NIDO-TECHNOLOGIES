@@ -67,7 +67,7 @@ import {
   getOrderSubOrderId,
 } from "@/lib/orderPricing";
 import { formatCurrency } from "@/lib/formatters";
-import { getNotePresentation, sortNotesSequentially } from "@/lib/notePresentation";
+import { getNotePresentation, isProvisionedOrDeliveredStatusNote, isVendorOrderOnlyNote, sortNotesSequentially } from "@/lib/notePresentation";
 import { getEffectiveTaxPctForCategory } from "@/lib/taxEngine";
 import { getCartTaxRate } from "@/lib/vendorCartPricing";
 import { releaseStock, consumeStockForPO } from "@/lib/stockEngine";
@@ -2285,7 +2285,11 @@ function DocumentsNotesTab({
 
   // Client portal users are on the "external" side of the conversation —
   // Internal Notes are staff-only and never leave the owner platform.
-  const visibleNotes = isClientPortalUser ? notes.filter(n => n.visibility !== "Internal Note") : notes;
+  const visibleNotes = notes.filter((n) => {
+    if (isClientPortalUser && n.visibility === "Internal Note") return false;
+    if (isVendorOrderOnlyNote(n) && !isProvisionedOrDeliveredStatusNote(n)) return false;
+    return true;
+  });
 
   const handleAddNote = () => {
     if (locked || !noteText.trim()) return;
@@ -2691,7 +2695,7 @@ function DocumentsNotesTab({
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 13.5, color: (note as any).bold ? "#111827" : "#374151", fontWeight: (note as any).bold ? 700 : 400, lineHeight: 1.6, whiteSpace: "pre-line" }}>
+              <div style={{ fontSize: 13.5, color: isProvisionedOrDeliveredStatusNote(note) ? "#111827" : "#374151", fontWeight: isProvisionedOrDeliveredStatusNote(note) ? 700 : 400, lineHeight: 1.6, whiteSpace: "pre-line" }}>
                 {note.kind && <span style={{ display: "inline-block", marginRight: 8, padding: "2px 7px", borderRadius: 8, background: note.kind === "status-change" ? "#fef3c7" : "#e5e7eb", color: note.kind === "status-change" ? "#92400e" : "#4b5563", fontSize: 10.5, fontWeight: 700, verticalAlign: "middle" }}>{note.kind === "status-change" ? "STATUS CHANGE" : "ACTIVITY"}</span>}
                 {note.text}
               </div>

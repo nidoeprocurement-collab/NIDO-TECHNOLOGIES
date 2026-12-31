@@ -200,6 +200,25 @@ export function getNotePresentation(
   };
 }
 
+export function isProvisionedOrDeliveredStatusNote(note: {
+  kind?: string;
+  text?: string;
+  bold?: boolean;
+}): boolean {
+  if (note?.bold) return true;
+  const text = String(note?.text || "");
+  if (note?.kind !== "status-change") {
+    return /\bstatus\s+changed\s+from\s+.+\s+to\s+(?:Provisioned|Delivered)\b/i.test(text);
+  }
+  return /\b(?:to\s+Provisioned|to\s+Delivered|marked\s+as\s+Provisioned|marked\s+as\s+Delivered|Provisioned|Delivered)\b/i.test(
+    text,
+  );
+}
+
+export function isVendorOrderOnlyNote(note: { text?: string }): boolean {
+  return /^\s*\[(?:PO|VO)-[A-Za-z0-9_-]+\]/i.test(String(note?.text || ""));
+}
+
 export function extractNoteTimestampMs(note: {
   id?: string;
   createdAt?: string;
