@@ -18,7 +18,7 @@ import {
   Check,
   Activity,
 } from "lucide-react";
-import { jsPDF } from "jspdf";
+import jsPDF from "jspdf";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
@@ -241,8 +241,9 @@ function buildFromStored(req: ReturnType<typeof getServiceRequests>[number]): AM
   const prefDate  = String(p.prefDate   || "");
 
   // Compute next visit date
-  const nextVisitIso = prefDate || (startIso
-    ? addDays(new Date(startIso), freqIntervalDays(visitFreq)).toISOString().slice(0, 10)
+  const parsedStartForNext = startIso ? new Date(startIso) : null;
+  const nextVisitIso = prefDate || (parsedStartForNext && !isNaN(parsedStartForNext.getTime())
+    ? addDays(parsedStartForNext, freqIntervalDays(visitFreq)).toISOString().slice(0, 10)
     : "");
 
   let nextDay = "-", nextMonthUpper = "-", nextCountdown = "-", nextVisitTime = "10:00 AM - 12:00 PM";
@@ -426,7 +427,8 @@ function readStoredJson<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as T | null | undefined;
+    return parsed ?? fallback;
   } catch {
     return fallback;
   }
@@ -459,6 +461,15 @@ function DetailRow({ label, value, bold }: { label: string; value: string; bold?
     <div className="flex py-2 border-b border-gray-50 last:border-0">
       <span className="text-xs text-gray-400 w-44 flex-shrink-0">{label}</span>
       <span className={`text-xs ${bold ? "font-semibold text-gray-900" : "text-gray-700"}`}>{value || "-"}</span>
+    </div>
+  );
+}
+
+function SummaryRow({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
+  return (
+    <div className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+      <span className="text-xs text-gray-500">{label}</span>
+      <span className={`text-xs font-semibold ${highlight ? "text-blue-600" : "text-gray-800"}`}>{value || "-"}</span>
     </div>
   );
 }
