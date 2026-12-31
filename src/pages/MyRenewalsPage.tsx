@@ -1633,6 +1633,24 @@ function readRenewalActivity(renewalId: string): RenewalActivityEntry[] {
   }
 }
 
+function mergeRenewalActivityFromSupabase(renewalId: string, remoteHistory: unknown): void {
+  if (typeof window === "undefined" || !renewalId || !Array.isArray(remoteHistory) || remoteHistory.length === 0) return;
+  const remoteEntries = remoteHistory.filter(
+    (item): item is RenewalActivityEntry =>
+      Boolean(item && typeof item === "object" && "id" in item && "text" in item),
+  );
+  if (remoteEntries.length === 0) return;
+  try {
+    const localEntries = readRenewalActivity(renewalId);
+    const seen = new Set(remoteEntries.map(e => e.id));
+    const merged = [...remoteEntries, ...localEntries.filter(e => !seen.has(e.id))];
+    window.localStorage.setItem(`nido_renewal_activity_${renewalId}`, JSON.stringify(merged));
+    window.dispatchEvent(new CustomEvent(RENEWAL_ACTIVITY_EVENT, { detail: { renewalId } }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function appendRenewalActivity(
   renewalId: string,
   text: string,
@@ -2329,7 +2347,7 @@ function RenewalDetailsPage({
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[17px] font-bold leading-6 tracking-[-0.25px] text-gray-900">Renewal Details / #{row.id}</h1>
+              <h1 className="text-[17px] font-bold leading-6 tracking-[-0.25px] text-gray-900">{row.id}</h1>
               <span className={`rounded-full px-2 py-0.5 text-[8px] font-semibold ${STATUS_STYLES[row.renewalStatus]}`}>{row.renewalStatus}</span>
             </div>
             <p className="mt-0.5 text-[9px] text-gray-500">Source Order {row.orderId || "Not recorded"} · Created on {(row.createdAt ? wizardDateLabel(row.createdAt.slice(0, 10)) : (sourceOrder?.orderDate ? wizardDateLabel(formatSourceDate(sourceOrder.orderDate)) : "—"))}</p>
@@ -3001,12 +3019,15 @@ export default function MyRenewalsPage() {
           const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
             ? formatRenewalCode(r.license_ref.trim())
             : `REN-${String(index + 1).padStart(5, "0")}`;
-            const mappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
-              ? r.reminder_days_list.map(d => String(d))
-              : r.reminder_days
-                ? [String(r.reminder_days)]
+          mergeRenewalActivityFromSupabase(displayId, r.history);
+          const mappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
+            ? r.reminder_days_list.filter(d => Number(d) > 0).map(d => String(d))
+            : r.reminder_days && Number(r.reminder_days) > 0
+              ? [String(r.reminder_days)]
+              : r.status === "Draft"
+                ? []
                 : undefined;
-            return {
+          return {
             id: displayId,
             supabaseId: r.id,
             product: r.product_name,
@@ -3075,11 +3096,14 @@ export default function MyRenewalsPage() {
             const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
               ? formatRenewalCode(r.license_ref.trim())
               : `REN-${String(index + 1).padStart(5, "0")}`;
+            mergeRenewalActivityFromSupabase(displayId, r.history);
             const liveMappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
-              ? r.reminder_days_list.map(d => String(d))
-              : r.reminder_days
+              ? r.reminder_days_list.filter(d => Number(d) > 0).map(d => String(d))
+              : r.reminder_days && Number(r.reminder_days) > 0
                 ? [String(r.reminder_days)]
-                : undefined;
+                : r.status === "Draft"
+                  ? []
+                  : undefined;
             return {
               id: displayId,
               supabaseId: r.id,
@@ -3334,7 +3358,8 @@ export default function MyRenewalsPage() {
           .map((r) => {
             const reminderDaysList = (r.reminders || [])
               .map(v => Number.parseInt(String(v), 10))
-              .filter(n => Number.isFinite(n) && n >= 0);
+              .filter(n => Number.isFinite(n) && n > 0);
+            const isDraft = r.renewalStatus === "Draft";
             const notifyToEmails = (r.notifyTo || [])
               .map(e => String(e || "").trim().toLowerCase())
               .filter(e => e.includes("@"));
@@ -3356,14 +3381,15 @@ export default function MyRenewalsPage() {
               amount: Number(String(r.amount || "0").replace(/[^0-9.]/g, "")) || 0,
               auto_renew: r.autoRenew,
               status: r.renewalStatus,
-              reminder_days: reminderDaysList[0] ?? 30,
-              reminder_days_list: reminderDaysList.length > 0 ? reminderDaysList : [30],
+              reminder_days: reminderDaysList[0] ?? (isDraft ? 0 : 30),
+              reminder_days_list: reminderDaysList.length > 0 ? reminderDaysList : (isDraft ? [] : [30]),
               notify_to: notifyToEmails,
               notification_message: r.notificationMessage || "",
               archived: Boolean(r.archived),
               archived_at: r.archived ? (r.archivedAt || new Date().toISOString()) : null,
               assigned_to_name: r.assignedToName || null,
               assigned_to_email: r.assignedToEmail || null,
+              history: readRenewalActivity(r.id),
             });
           }),
       );
@@ -3671,13 +3697,14 @@ export default function MyRenewalsPage() {
     } catch {
       // Ignore storage errors
     }
+    const renewedRow: Renewal = {
+      ...row,
+      renewalStatus: "Renewed",
+      dueIn: `Renewed ${now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}`,
+    };
     setRenewals(current => current.filter(item => item.id !== row.id));
     setRenewalHistory(current => [
-      {
-        ...row,
-        renewalStatus: "Renewed",
-        dueIn: `Renewed ${now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}`,
-      },
+      renewedRow,
       ...current.filter(item => item.id !== row.id),
     ]);
     appendRenewalActivity(row.id, `Renewal ${row.id} marked as renewed. Note: ${trimmedNote}`, {
@@ -3685,6 +3712,7 @@ export default function MyRenewalsPage() {
       role: user?.role,
       eventType: "renewed",
     });
+    void persistSingleRenewalToSupabase(renewedRow);
     setMarkingRenewedRow(null);
     setActionMenuId(null);
     setSelectedRenewal(undefined);
@@ -3739,6 +3767,57 @@ export default function MyRenewalsPage() {
     return Array.from(new Map(recipients.map(r => [r.email.toLowerCase(), r])).values());
   };
 
+  const persistSingleRenewalToSupabase = async (updatedRow: Renewal) => {
+    const resolvedClientId =
+      updatedRow.clientId ||
+      liveClients.find(c => c.name === updatedRow.client)?.id;
+    if (!resolvedClientId || !isValidUuid(resolvedClientId)) return;
+    if (!(await hasAuthenticatedSupabaseSession())) return;
+    const reminderDaysList = (updatedRow.reminders || [])
+      .map(v => Number.parseInt(String(v), 10))
+      .filter(n => Number.isFinite(n) && n > 0);
+    const isDraft = updatedRow.renewalStatus === "Draft";
+    const notifyToEmails = (updatedRow.notifyTo || [])
+      .map(e => String(e || "").trim().toLowerCase())
+      .filter(e => e.includes("@"));
+    try {
+      const saved = await upsertClientRenewalInSupabase({
+        id: updatedRow.supabaseId || updatedRow.id,
+        license_ref: formatRenewalCode(updatedRow.id),
+        client_id: resolvedClientId,
+        client_name: updatedRow.client,
+        order_id: updatedRow.orderId ?? null,
+        sub_order_id: updatedRow.subOrderId ?? null,
+        product_name: updatedRow.product,
+        brand: updatedRow.brand,
+        license_type: updatedRow.licenseType || "",
+        seats: updatedRow.seats || "",
+        renewal_date: updatedRow.dueDate || null,
+        current_expiry_date: updatedRow.currentExpiryDate || null,
+        renewal_start_date: updatedRow.renewalStartDate || null,
+        renewal_term: updatedRow.renewalTerm || "",
+        amount: Number(String(updatedRow.amount || "0").replace(/[^0-9.]/g, "")) || 0,
+        auto_renew: updatedRow.autoRenew,
+        status: updatedRow.renewalStatus,
+        reminder_days: reminderDaysList[0] ?? (isDraft ? 0 : 30),
+        reminder_days_list: reminderDaysList.length > 0 ? reminderDaysList : (isDraft ? [] : [30]),
+        notify_to: notifyToEmails,
+        notification_message: updatedRow.notificationMessage || "",
+        archived: Boolean(updatedRow.archived),
+        archived_at: updatedRow.archived ? (updatedRow.archivedAt || new Date().toISOString()) : null,
+        assigned_to_name: updatedRow.assignedToName || null,
+        assigned_to_email: updatedRow.assignedToEmail || null,
+        history: readRenewalActivity(updatedRow.id),
+      });
+      if (saved?.id && saved.id !== updatedRow.supabaseId) {
+        setRenewals(current => current.map(item => (item.id === updatedRow.id ? { ...item, supabaseId: saved.id } : item)));
+        setSelectedRenewal(current => (current && current.id === updatedRow.id ? { ...current, supabaseId: saved.id } : current));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `Failed to sync ${updatedRow.id} to Supabase.`);
+    }
+  };
+
   const approveDraftWithSettings = (
     row: Renewal,
     payload: { reminders: string[]; notifyTo: string[]; notificationMessage: string },
@@ -3756,8 +3835,9 @@ export default function MyRenewalsPage() {
       renewalStatus: nextStatus,
       dueIn: dueInText,
     };
-    setRenewals(current => current.map(item => (item.id === row.id ? { ...item, ...patch } : item)));
-    setSelectedRenewal(current => (current && current.id === row.id ? { ...current, ...patch } : current));
+    const updatedRow: Renewal = { ...row, ...patch };
+    setRenewals(current => current.map(item => (item.id === row.id ? updatedRow : item)));
+    setSelectedRenewal(current => (current && current.id === row.id ? updatedRow : current));
     appendRenewalActivity(
       row.id,
       `Draft renewal ${row.id} approved. Status updated to ${nextStatus}. Reminders: ${payload.reminders.join(", ")} day(s) before expiry · Notify: ${payload.notifyTo.join(", ")}.`,
@@ -3767,16 +3847,18 @@ export default function MyRenewalsPage() {
         eventType: "confirmed",
       },
     );
+    void persistSingleRenewalToSupabase(updatedRow);
     setApprovingDraftRenewal(null);
     setActionMenuId(null);
     toast.success(`Renewal ${row.id} approved.`);
   };
 
   const cancelDraftRenewal = (row: Renewal) => {
+    const cancelledRow: Renewal = { ...row, archived: true, archivedAt: new Date().toISOString() };
     setRenewals(current => current.filter(item => item.id !== row.id));
     setRenewalHistory(current => current.filter(item => item.id !== row.id));
     setArchivedRenewals(current => [
-      { ...row, archived: true, archivedAt: new Date().toISOString() },
+      cancelledRow,
       ...current.filter(item => item.id !== row.id),
     ]);
     appendRenewalActivity(row.id, `Draft renewal ${row.id} cancelled.`, {
@@ -3784,6 +3866,7 @@ export default function MyRenewalsPage() {
       role: user?.role,
       eventType: "archived",
     });
+    void persistSingleRenewalToSupabase(cancelledRow);
     setCancellingDraftRenewal(null);
     setActionMenuId(null);
     setSelectedRenewal(undefined);

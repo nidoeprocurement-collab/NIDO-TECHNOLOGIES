@@ -72,7 +72,7 @@ export interface DbClientRenewalRow {
   renewal_term: string;
   amount: number;
   auto_renew: 'Enabled' | 'Disabled';
-  status: 'Draft' | 'Upcoming' | 'Due Soon' | 'Overdue' | 'Renewed' | 'Cancelled';
+  status: 'Draft' | 'Activated' | 'Upcoming' | 'Due Soon' | 'Overdue' | 'Renewed' | 'Cancelled';
   assigned_to_name?: string | null;
   assigned_to_email?: string | null;
   reminder_days: number;
@@ -223,14 +223,15 @@ export async function upsertClientRenewalInSupabase(
   row: Partial<DbClientRenewalRow> & { client_id: string; client_name: string; product_name: string },
 ): Promise<DbClientRenewalRow> {
   assertFrom();
+  const hasUuidId = Boolean(row.id && isValidUuid(row.id));
   const { data, error } = await supabase
     .from('client_renewals')
     .upsert(
       {
         ...row,
-        id: row.id && isValidUuid(row.id) ? row.id : crypto.randomUUID(),
+        id: hasUuidId ? row.id : crypto.randomUUID(),
       },
-      { onConflict: 'client_id,order_id,sub_order_id' },
+      { onConflict: hasUuidId ? 'id' : 'client_id,order_id,sub_order_id' },
     )
     .select('*')
     .single();
