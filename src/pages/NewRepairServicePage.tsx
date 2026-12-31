@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Calendar, ListChecks, Upload, X, Building2, User, Phone, Mail, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { addServiceRequest, peekNextId } from "@/lib/serviceRequestsStore";
-import { getClients, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
+import { useAuth } from "@/contexts/AuthContext";
+import { getClients, hydrateClientByIdFromSupabase, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
 import { getHsnCodes, getSacCodes } from "@/lib/taxEngine";
 
 // ─── Static options ────────────────────────────────────────────────────────────
@@ -11,66 +12,66 @@ const PRIORITIES = ["Low", "Medium", "High"];
 
 // ─── Brand / Model mapping (same reference data as AMC page) ──────────────────
 const BRANDS_BY_CATEGORY: Record<string, string[]> = {
-  "Computers & Laptops":     ["Dell", "HP", "Lenovo", "Apple", "Asus", "Acer", "Microsoft"],
-  "Computer Peripherals":    ["Logitech", "Dell", "HP", "Samsung", "LG", "BenQ"],
-  "Networking":              ["Cisco", "D-Link", "TP-Link", "Netgear", "Aruba", "Ubiquiti"],
-  "Printers & Scanners":     ["HP", "Canon", "Epson", "Brother", "Xerox", "Ricoh"],
-  "Storage Devices":         ["Seagate", "WD", "Samsung", "SanDisk", "Toshiba"],
-  "Furniture":               ["Godrej", "Herman Miller", "Durian", "Featherlite"],
-  "Office Chairs":           ["Godrej", "Herman Miller", "Green Soul", "Featherlite"],
-  "Electrical Equipment":    ["Havells", "Schneider", "ABB", "Legrand", "Siemens"],
-  "Electrical Appliances":   ["Havells", "Bajaj", "Philips", "Crompton"],
-  "Lighting":                ["Philips", "Havells", "Osram", "Syska", "Bajaj"],
-  "CCTV & Security":         ["Hikvision", "Dahua", "Axis", "Bosch", "CP Plus"],
-  "Access Control":          ["HID", "Honeywell", "ZKTeco", "Suprema", "eSSL"],
-  "UPS & Batteries":         ["APC", "Emerson", "Luminous", "Eaton", "Microtek"],
-  "Power Backup":            ["APC", "Emerson", "Luminous", "Eaton", "Su-Kam"],
-  "Telecommunication":       ["Cisco", "Panasonic", "Polycom", "Avaya", "Grandstream"],
+  "Computers & Laptops": ["Dell", "HP", "Lenovo", "Apple", "Asus", "Acer", "Microsoft"],
+  "Computer Peripherals": ["Logitech", "Dell", "HP", "Samsung", "LG", "BenQ"],
+  "Networking": ["Cisco", "D-Link", "TP-Link", "Netgear", "Aruba", "Ubiquiti"],
+  "Printers & Scanners": ["HP", "Canon", "Epson", "Brother", "Xerox", "Ricoh"],
+  "Storage Devices": ["Seagate", "WD", "Samsung", "SanDisk", "Toshiba"],
+  "Furniture": ["Godrej", "Herman Miller", "Durian", "Featherlite"],
+  "Office Chairs": ["Godrej", "Herman Miller", "Green Soul", "Featherlite"],
+  "Electrical Equipment": ["Havells", "Schneider", "ABB", "Legrand", "Siemens"],
+  "Electrical Appliances": ["Havells", "Bajaj", "Philips", "Crompton"],
+  "Lighting": ["Philips", "Havells", "Osram", "Syska", "Bajaj"],
+  "CCTV & Security": ["Hikvision", "Dahua", "Axis", "Bosch", "CP Plus"],
+  "Access Control": ["HID", "Honeywell", "ZKTeco", "Suprema", "eSSL"],
+  "UPS & Batteries": ["APC", "Emerson", "Luminous", "Eaton", "Microtek"],
+  "Power Backup": ["APC", "Emerson", "Luminous", "Eaton", "Su-Kam"],
+  "Telecommunication": ["Cisco", "Panasonic", "Polycom", "Avaya", "Grandstream"],
   "Audio & Video Equipment": ["Sony", "Samsung", "LG", "Bose", "JBL", "Yamaha"],
-  "Projectors & Displays":   ["Epson", "BenQ", "ViewSonic", "Sony", "NEC"],
-  "Medical Equipment":       ["Philips", "GE Healthcare", "Siemens Healthineers", "Mindray"],
-  "Safety Equipment":        ["Honeywell", "3M", "Karam", "Uvex"],
-  "Fire Safety":             ["Minimax", "Firepro", "Ceasefire", "Hochiki"],
-  "Industrial Tools":        ["Bosch", "Makita", "DeWalt", "Stanley"],
+  "Projectors & Displays": ["Epson", "BenQ", "ViewSonic", "Sony", "NEC"],
+  "Medical Equipment": ["Philips", "GE Healthcare", "Siemens Healthineers", "Mindray"],
+  "Safety Equipment": ["Honeywell", "3M", "Karam", "Uvex"],
+  "Fire Safety": ["Minimax", "Firepro", "Ceasefire", "Hochiki"],
+  "Industrial Tools": ["Bosch", "Makita", "DeWalt", "Stanley"],
 };
 
 const MODELS_BY_BRAND: Record<string, Record<string, string[]>> = {
   "Computers & Laptops": {
-    Dell:      ["Latitude 5420", "Latitude 7420", "Inspiron 15", "XPS 13", "OptiPlex 3080"],
-    HP:        ["EliteBook 840", "ProBook 450", "Pavilion 15", "EliteDesk 800"],
-    Lenovo:    ["ThinkPad E14", "IdeaPad 3", "ThinkPad X1 Carbon", "ThinkCentre M720"],
-    Apple:     ["MacBook Air M2", "MacBook Pro 14", "MacBook Pro 16", "Mac Mini M2"],
-    Asus:      ["ZenBook 14", "VivoBook 15", "ExpertBook B9"],
-    Acer:      ["Aspire 5", "Swift 3", "Predator Helios 300"],
+    Dell: ["Latitude 5420", "Latitude 7420", "Inspiron 15", "XPS 13", "OptiPlex 3080"],
+    HP: ["EliteBook 840", "ProBook 450", "Pavilion 15", "EliteDesk 800"],
+    Lenovo: ["ThinkPad E14", "IdeaPad 3", "ThinkPad X1 Carbon", "ThinkCentre M720"],
+    Apple: ["MacBook Air M2", "MacBook Pro 14", "MacBook Pro 16", "Mac Mini M2"],
+    Asus: ["ZenBook 14", "VivoBook 15", "ExpertBook B9"],
+    Acer: ["Aspire 5", "Swift 3", "Predator Helios 300"],
     Microsoft: ["Surface Laptop 5", "Surface Pro 9", "Surface Book 3"],
   },
   Networking: {
-    Cisco:    ["Catalyst 2960-X", "Catalyst 9200", "ASA 5506", "RV340", "SG350"],
+    Cisco: ["Catalyst 2960-X", "Catalyst 9200", "ASA 5506", "RV340", "SG350"],
     "D-Link": ["DGS-1210", "DES-1210", "DIR-878"],
-    "TP-Link":["TL-SG108", "TL-SG1016", "Deco M5", "EAP670"],
-    Netgear:  ["GS308", "GS724T", "Nighthawk AX12"],
-    Aruba:    ["Instant On AP22", "2530 Switch", "ClearPass"],
+    "TP-Link": ["TL-SG108", "TL-SG1016", "Deco M5", "EAP670"],
+    Netgear: ["GS308", "GS724T", "Nighthawk AX12"],
+    Aruba: ["Instant On AP22", "2530 Switch", "ClearPass"],
     Ubiquiti: ["UniFi AP-AC-Pro", "EdgeSwitch 24", "Dream Machine"],
   },
   "Printers & Scanners": {
-    HP:     ["LaserJet Pro M404n", "OfficeJet Pro 9010", "Color LaserJet M452dn"],
-    Canon:  ["imageCLASS MF3010", "PIXMA G3010", "imageRUNNER 2425"],
-    Epson:  ["EcoTank L3150", "WorkForce WF-7820", "DS-530"],
-    Brother:["HL-L2321D", "MFC-L2701DW", "DCP-L3551CDW"],
-    Xerox:  ["VersaLink C405", "WorkCentre 6515", "Phaser 6510"],
+    HP: ["LaserJet Pro M404n", "OfficeJet Pro 9010", "Color LaserJet M452dn"],
+    Canon: ["imageCLASS MF3010", "PIXMA G3010", "imageRUNNER 2425"],
+    Epson: ["EcoTank L3150", "WorkForce WF-7820", "DS-530"],
+    Brother: ["HL-L2321D", "MFC-L2701DW", "DCP-L3551CDW"],
+    Xerox: ["VersaLink C405", "WorkCentre 6515", "Phaser 6510"],
   },
   "CCTV & Security": {
     Hikvision: ["DS-2CD2143G2-I", "DS-2CD2347G2-LU", "DS-7608NI-K2"],
-    Dahua:     ["IPC-HDW2831T-AS", "NVR4104HS-P-4KS2", "SD49425XB-HNR"],
-    Axis:      ["P3245-V", "M3106-L Mk II", "Q6135-LE"],
-    Bosch:     ["FLEXIDOME 5100i", "AUTODOME 5100i", "DIVAR IP 3000"],
+    Dahua: ["IPC-HDW2831T-AS", "NVR4104HS-P-4KS2", "SD49425XB-HNR"],
+    Axis: ["P3245-V", "M3106-L Mk II", "Q6135-LE"],
+    Bosch: ["FLEXIDOME 5100i", "AUTODOME 5100i", "DIVAR IP 3000"],
     "CP Plus": ["CP-UNC-DA41PL3-MDS", "CP-UVR-0401E1-H", "CP-VNR-0401E1"],
   },
   "UPS & Batteries": {
-    APC:      ["Smart-UPS 1500VA", "Back-UPS 650VA", "Smart-UPS 3000VA", "Easy UPS 1Ph"],
-    Emerson:  ["Liebert PS 1000", "Liebert GXT5", "Liebert ITA2"],
+    APC: ["Smart-UPS 1500VA", "Back-UPS 650VA", "Smart-UPS 3000VA", "Easy UPS 1Ph"],
+    Emerson: ["Liebert PS 1000", "Liebert GXT5", "Liebert ITA2"],
     Luminous: ["Cruze 1 KVA", "Eco Volt Neo 1050", "Pro 1650"],
-    Eaton:    ["5P 1550VA", "9PX 2000", "Ellipse ECO 650"],
+    Eaton: ["5P 1550VA", "9PX 2000", "Ellipse ECO 650"],
     Microtek: ["UPS Tuff Plus 1250", "UPS EB 700 VA", "UPS Hybrid"],
   },
 };
@@ -120,45 +121,54 @@ function SelectField({ label, required, value, onChange, options, placeholder, d
 export default function NewRepairServicePage() {
   const navigate = useNavigate();
   const routeLocation = useLocation();
-  const isPortal = routeLocation.pathname.startsWith("/portal");
+  const { user, isClientPortalUser } = useAuth();
+  const isPortal = routeLocation.pathname.startsWith("/portal") || isClientPortalUser;
   const servicesPath = isPortal ? "/portal/services" : "/services";
   const myServicesPath = isPortal ? "/portal/my-services" : "/my-services";
 
   // ── Live data ──
-  const [clients,    setClients]    = useState<StoredClient[]>(() => getClients());
+  const [clients, setClients] = useState<StoredClient[]>(() => getClients());
   const [categories, setCategories] = useState<string[]>(() => loadCategories());
 
   useEffect(() => {
     const onClientsChange = () => setClients(getClients());
-    const onTaxChange     = () => setCategories(loadCategories());
-    if (!isClientsHydrated()) {
-      void hydrateClientsFromSupabase().then(() => setClients(getClients())).catch(() => {});
+    const onTaxChange = () => setCategories(loadCategories());
+    if (isPortal && user?.clientId) {
+      void hydrateClientByIdFromSupabase(user.clientId).then(() => setClients(getClients())).catch(() => { });
+    } else if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().then(() => setClients(getClients())).catch(() => { });
     }
     window.addEventListener("nidoClientsUpdated", onClientsChange);
-    window.addEventListener("taxEngineUpdated",   onTaxChange);
+    window.addEventListener("taxEngineUpdated", onTaxChange);
     return () => {
       window.removeEventListener("nidoClientsUpdated", onClientsChange);
-      window.removeEventListener("taxEngineUpdated",   onTaxChange);
+      window.removeEventListener("taxEngineUpdated", onTaxChange);
     };
   }, []);
 
   // ── Request Details ──
-  const [clientId,  setClientId]  = useState("");
-  const [location,  setLocation]  = useState("");
+  const [clientId, setClientId] = useState(() => (isPortal && user?.clientId ? user.clientId : ""));
+  const [location, setLocation] = useState("");
+
+  useEffect(() => {
+    if (isPortal && user?.clientId && !clientId) {
+      setClientId(user.clientId);
+    }
+  }, [isPortal, user?.clientId, clientId]);
 
   // ── Equipment Details ──
-  const [category,     setCategory]     = useState("");
-  const [brand,        setBrand]        = useState("");
-  const [model,        setModel]        = useState("");
+  const [category, setCategory] = useState("");
+  const [brand, setBrand] = useState("");
+  const [model, setModel] = useState("");
   const [serialNumber, setSerialNumber] = useState("");
-  const [assetTag,     setAssetTag]     = useState("");
+  const [assetTag, setAssetTag] = useState("");
   const [purchaseDate, setPurchaseDate] = useState("");
 
   // ── Issue Details ──
   const [issueSubject, setIssueSubject] = useState("");
-  const [priority,     setPriority]     = useState("Medium");
-  const [issueDesc,    setIssueDesc]    = useState("");
-  const [prefDate,     setPrefDate]     = useState("");
+  const [priority, setPriority] = useState("Medium");
+  const [issueDesc, setIssueDesc] = useState("");
+  const [prefDate, setPrefDate] = useState("");
 
   // ── Attachments ──
   const [attachments, setAttachments] = useState<File[]>([]);
@@ -176,10 +186,10 @@ export default function NewRepairServicePage() {
   // ── Auto-fill location from client ──
   useEffect(() => {
     if (!selectedClient) { setLocation(""); return; }
-    const city  = selectedClient.billingCity  || "";
+    const city = selectedClient.billingCity || "";
     const state = selectedClient.billingState || "";
     setLocation(city && state ? `${city}, ${state}` : city || state || selectedClient.billingAddress || "");
-  }, [clientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clientId, selectedClient?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Reset brand/model when category changes ──
   useEffect(() => { setBrand(""); setModel(""); }, [category]);
@@ -209,16 +219,16 @@ export default function NewRepairServicePage() {
 
   // ── Validate & Submit ──
   const handleSubmit = () => {
-    if (!clientId)     { toast.error("Please select a Client."); return; }
-    if (!location)     { toast.error("Please enter a Location."); return; }
-    if (!category)     { toast.error("Please select a Category in Equipment Details."); return; }
+    if (!clientId) { toast.error("Please select a Client."); return; }
+    if (!location) { toast.error("Please enter a Location."); return; }
+    if (!category) { toast.error("Please select a Category in Equipment Details."); return; }
     if (!issueSubject) { toast.error("Please enter an Issue Subject."); return; }
-    if (!issueDesc)    { toast.error("Please enter an Issue Description."); return; }
+    if (!issueDesc) { toast.error("Please enter an Issue Description."); return; }
 
     setSubmitting(true);
     try {
       const clientName = selectedClient?.name ?? clientId;
-      const itemLabel  = [brand, model].filter(Boolean).join(" ") || category;
+      const itemLabel = [brand, model].filter(Boolean).join(" ") || category;
       addServiceRequest({
         requestType: "Repair Service",
         itemAsset: itemLabel,
@@ -297,21 +307,30 @@ export default function NewRepairServicePage() {
               <label className="text-sm font-medium text-gray-700">
                 Client <span className="text-red-500">*</span>
               </label>
-              <div className="relative">
-                <select
-                  value={clientId}
-                  onChange={e => setClientId(e.target.value)}
-                  className="w-full appearance-none pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 cursor-pointer transition-colors hover:border-gray-400"
-                >
-                  <option value="">Select Client</option>
-                  {clients.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-                <svg className="w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
-              </div>
+              {isPortal ? (
+                <input
+                  type="text"
+                  value={selectedClient?.name || user?.name || "Loading client..."}
+                  readOnly
+                  className="px-3 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 text-gray-700 cursor-not-allowed"
+                />
+              ) : (
+                <div className="relative">
+                  <select
+                    value={clientId}
+                    onChange={e => setClientId(e.target.value)}
+                    className="w-full appearance-none pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 cursor-pointer transition-colors hover:border-gray-400"
+                  >
+                    <option value="">Select Client</option>
+                    {clients.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <svg className="w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                  </svg>
+                </div>
+              )}
             </div>
 
             {/* Location — auto-filled */}
@@ -533,11 +552,10 @@ export default function NewRepairServicePage() {
             onDragLeave={() => setDragging(false)}
             onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex flex-col items-center justify-center gap-3 border-2 border-dashed rounded-xl p-8 cursor-pointer transition-colors ${
-              dragging
+            className={`flex flex-col items-center justify-center gap-3 border-2 border-dashed rounded-xl p-8 cursor-pointer transition-colors ${dragging
                 ? "border-blue-400 bg-blue-50"
                 : "border-gray-200 bg-gray-50 hover:border-gray-300 hover:bg-gray-100"
-            }`}
+              }`}
           >
             <div className="w-12 h-12 rounded-full bg-gray-200 flex items-center justify-center">
               <Upload className="w-5 h-5 text-gray-500" />

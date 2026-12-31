@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Calendar, ListChecks, Upload, X, Info, Building2, User, Phone, Mail, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { addServiceRequest, peekNextId } from "@/lib/serviceRequestsStore";
-import { getClients, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
+import { useAuth } from "@/contexts/AuthContext";
+import { getClients, hydrateClientByIdFromSupabase, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
 import { getHsnCodes, getSacCodes } from "@/lib/taxEngine";
 
 // ─── Static options ────────────────────────────────────────────────────────────
@@ -91,7 +92,8 @@ function SelectField({ label, required, value, onChange, options, placeholder, d
 export default function NewRegularPurchasePage() {
   const navigate = useNavigate();
   const routeLocation = useLocation();
-  const isPortal = routeLocation.pathname.startsWith("/portal");
+  const { user, isClientPortalUser } = useAuth();
+  const isPortal = routeLocation.pathname.startsWith("/portal") || isClientPortalUser;
   const servicesPath = isPortal ? "/portal/services" : "/services";
   const myServicesPath = isPortal ? "/portal/my-services" : "/my-services";
 
@@ -101,7 +103,9 @@ export default function NewRegularPurchasePage() {
   useEffect(() => {
     const onC = () => setClients(getClients());
     const onT = () => setCategories(loadCategories());
-    if (!isClientsHydrated()) {
+    if (isPortal && user?.clientId) {
+      void hydrateClientByIdFromSupabase(user.clientId).then(() => setClients(getClients())).catch(() => {});
+    } else if (!isClientsHydrated()) {
       void hydrateClientsFromSupabase().then(() => setClients(getClients())).catch(() => {});
     }
     window.addEventListener("nidoClientsUpdated", onC);
@@ -113,8 +117,14 @@ export default function NewRegularPurchasePage() {
   }, []);
 
   // ── Request Details ──
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = useState(() => (isPortal && user?.clientId ? user.clientId : ""));
   const [location, setLocation] = useState("");
+
+  useEffect(() => {
+    if (isPortal && user?.clientId && !clientId) {
+      setClientId(user.clientId);
+    }
+  }, [isPortal, user?.clientId, clientId]);
 
   // ── Item Details ──
   const [category,    setCategory]    = useState("");
@@ -159,7 +169,7 @@ export default function NewRegularPurchasePage() {
     const city  = selectedClient.billingCity  || "";
     const state = selectedClient.billingState || "";
     setLocation(city && state ? `${city}, ${state}` : city || state || selectedClient.billingAddress || "");
-  }, [clientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clientId, selectedClient?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setSubCategory(""); }, [category]);
 
@@ -256,14 +266,23 @@ export default function NewRegularPurchasePage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div className="flex flex-col gap-1">
               <label className="text-sm font-medium text-gray-700">Client <span className="text-red-500">*</span></label>
-              <div className="relative">
-                <select value={clientId} onChange={e => setClientId(e.target.value)}
-                  className="w-full appearance-none pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 cursor-pointer transition-colors hover:border-gray-400">
-                  <option value="">Select Client</option>
-                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-                <svg className="w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-              </div>
+              {isPortal ? (
+                <input
+                  type="text"
+                  value={selectedClient?.name || user?.name || "Loading client..."}
+                  readOnly
+                  className="px-3 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 text-gray-700 cursor-not-allowed"
+                />
+              ) : (
+                <div className="relative">
+                  <select value={clientId} onChange={e => setClientId(e.target.value)}
+                    className="w-full appearance-none pl-3 pr-8 py-2 text-sm border border-gray-300 rounded-lg bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 cursor-pointer transition-colors hover:border-gray-400">
+                    <option value="">Select Client</option>
+                    {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  <svg className="w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                </div>
+              )}
             </div>
             <div className="flex flex-col gap-1">
               <label className="text-sm font-medium text-gray-700">Location <span className="text-red-500">*</span></label>
