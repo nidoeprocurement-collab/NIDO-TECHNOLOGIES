@@ -1558,14 +1558,13 @@ function appendRenewalActivity(
   }
 }
 
-type DetailTab = "Order Items" | "License Details" | "Renewals" | "Notes" | "Activity Log";
+type DetailTab = "Order Items" | "License Details" | "Renewals" | "Notes";
 
 const DETAIL_TABS: DetailTab[] = [
   "Order Items",
   "License Details",
   "Renewals",
   "Notes",
-  "Activity Log",
 ];
 
 function formatCurrencyAmount(value: string): string {
@@ -1832,11 +1831,6 @@ function RenewalDetailsPage({
       text: trimmed,
       visibility,
     }, ...current]);
-    appendRenewalActivity(row.id, `Note added (${visibility}): "${trimmed}"`, {
-      author,
-      role: user?.role,
-      eventType: "note",
-    });
     setNoteText("");
   };
   const scrollToTab = (tab: DetailTab) => {
@@ -1941,7 +1935,6 @@ function RenewalDetailsPage({
             {tab === "Order Items" && <FileText className="h-3 w-3" />}
             {tab === "License Details" && <ShieldCheck className="h-3 w-3" />}
             {tab === "Renewals" && <RefreshCw className="h-3 w-3" />}
-            {tab === "Activity Log" && <Activity className="h-3 w-3" />}
             {tab === "Notes" && <StickyNote className="h-3 w-3" />}
             {tab}
             {tab === "Order Items" && <span className="rounded-full bg-blue-100 px-1 text-[7px] text-blue-700">{sourceOrderItemCount}</span>}
@@ -2040,27 +2033,10 @@ function RenewalDetailsPage({
             <div style={{ marginBottom: 12 }}>
               <div style={{ fontWeight: 700, fontSize: 14.5, color: "#111827", marginBottom: 1 }}>Notes</div>
               <div style={{ fontSize: 12.5, color: "#6b7280", marginBottom: 14 }}>
-                {visibleNotes.length} note{visibleNotes.length !== 1 ? "s" : ""}
+                {visibleNotes.length + activityEntries.length + (row.createdAt ? 1 : 0)} note{(visibleNotes.length + activityEntries.length + (row.createdAt ? 1 : 0)) !== 1 ? "s" : ""}
               </div>
-              {visibleNotes.map((item, index) => (
-                <div key={item.id} style={{ display: "flex", gap: 12, marginBottom: 14, paddingBottom: 14, borderBottom: index < visibleNotes.length - 1 ? "1px solid #f3f4f6" : "none" }}>
-                  <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>
-                    {(item.author?.[0] || "S").toUpperCase()}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{item.author}</span>
-                      <span style={{ fontSize: 12, color: "#9ca3af" }}>{item.date}</span>
-                      <span style={{ fontSize: 11, background: item.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: item.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
-                        {item.visibility === "Internal Note" ? "🔒 Internal" : "🌐 Visible to client"}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6 }}>{item.text}</div>
-                  </div>
-                </div>
-              ))}
               {!isClientPortalUser && (
-                <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginTop: 8 }}>
+                <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginTop: 8, marginBottom: 18 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 220px" }}>
                     <div style={{ padding: "14px 16px", borderRight: "1px solid #e5e7eb" }}>
                       <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 8, color: "#111827" }}>Add Note</div>
@@ -2107,78 +2083,86 @@ function RenewalDetailsPage({
                   </div>
                 </div>
               )}
-            </div>
-          </DetailCard>
-        </section>
-
-        <section id="renewal-detail-activity-log">
-          <DetailCard title="Activity Log">
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {activityEntries.map((entry, idx) => (
+              {visibleNotes.map((item, index) => (
+                <div key={item.id} style={{ display: "flex", gap: 12, marginBottom: 12, padding: "8px 12px 12px", borderLeft: "3px solid #2563eb", borderBottom: "1px solid #f3f4f6", borderRadius: 7 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>
+                    {(item.author?.[0] || "S").toUpperCase()}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{item.author}</span>
+                      <span style={{ fontSize: 12, color: "#9ca3af" }}>{item.date}</span>
+                      <span style={{ fontSize: 11, background: item.visibility === "Internal Note" ? "#eff6ff" : "#faf5ff", color: item.visibility === "Internal Note" ? "#1d4ed8" : "#7c3aed", padding: "2px 8px", borderRadius: 10, fontWeight: 500 }}>
+                        {item.visibility === "Internal Note" ? "🔒 Internal" : "🌐 Visible to client"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.6 }}>{item.text}</div>
+                  </div>
+                </div>
+              ))}
+              {activityEntries.filter(e => e.eventType !== "note").map(entry => (
                 <div
                   key={entry.id}
                   style={{
                     display: "flex",
                     gap: 12,
+                    marginBottom: 12,
                     padding: "10px 12px",
-                    borderLeft: "3px solid #2563eb",
+                    borderLeft: "3px solid #0ea5e9",
                     background: "#f8fafc",
                     borderRadius: 7,
-                    borderBottom: idx < activityEntries.length - 1 ? "1px solid #f1f5f9" : "none",
                   }}
                 >
-                  <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#2563eb", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#0284c7", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
                     {(entry.author?.[0] || "R").toUpperCase()}
                   </div>
                   <div style={{ flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 2 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color: "#111827" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>
                         {entry.author}{entry.role ? ` (${entry.role})` : ""}
                       </span>
-                      <span style={{ fontSize: 11.5, color: "#9ca3af" }}>{entry.date}</span>
-                      <span style={{ fontSize: 10.5, background: "#eff6ff", color: "#1d4ed8", padding: "1px 7px", borderRadius: 999, fontWeight: 600, textTransform: "uppercase" }}>
+                      <span style={{ fontSize: 11, background: "#e0f2fe", color: "#0369a1", padding: "2px 8px", borderRadius: 10, fontWeight: 600, textTransform: "uppercase" }}>
                         {entry.eventType}
                       </span>
+                      <span style={{ fontSize: 12, color: "#9ca3af" }}>{entry.date}</span>
                     </div>
-                    <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.5 }}>{entry.text}</div>
+                    <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.5 }}>{entry.text}</div>
                   </div>
                 </div>
               ))}
-              {row.createdAt && (
-                <div style={{ display: "flex", gap: 12, padding: "10px 12px", borderLeft: "3px solid #94a3b8", background: "#f8fafc", borderRadius: 7 }}>
-                  <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#64748b", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, flexShrink: 0 }}>
-                    {(row.createdBy?.[0] || "S").toUpperCase()}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 2 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color: "#111827" }}>{row.createdBy || "System"}</span>
-                      <span style={{ fontSize: 11.5, color: "#9ca3af" }}>{wizardDateLabel(row.createdAt.slice(0, 10))}</span>
-                      <span style={{ fontSize: 10.5, background: "#f1f5f9", color: "#475569", padding: "1px 7px", borderRadius: 999, fontWeight: 600, textTransform: "uppercase" }}>
-                        CREATED
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.5 }}>
-                      Renewal {row.id} created for {row.product} ({row.renewalStatus}).
-                    </div>
-                  </div>
-                </div>
-              )}
               {(row.reminders?.length || row.notifyTo?.length) ? (
-                <div style={{ display: "flex", gap: 12, padding: "10px 12px", borderLeft: "3px solid #f59e0b", background: "#fffbeb", borderRadius: 7 }}>
-                  <div style={{ width: 30, height: 30, borderRadius: "50%", background: "#d97706", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                    <Bell className="h-3.5 w-3.5" />
+                <div style={{ display: "flex", gap: 12, marginBottom: 12, padding: "10px 12px", borderLeft: "3px solid #f59e0b", background: "#fffbeb", borderRadius: 7 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#d97706", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <Bell className="h-4 w-4" />
                   </div>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13, color: "#111827", marginBottom: 2 }}>Reminder Schedule Configured</div>
-                    <div style={{ fontSize: 13, color: "#374151", lineHeight: 1.5 }}>
-                      {row.reminders?.length ? `${row.reminders.join(", ")} day(s) before expiry` : "Default reminder"}
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>System (System Generated)</span>
+                      <span style={{ fontSize: 11, background: "#fef3c7", color: "#b45309", padding: "2px 8px", borderRadius: 10, fontWeight: 600 }}>REMINDER</span>
+                    </div>
+                    <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.5 }}>
+                      Reminder schedule: {row.reminders?.length ? `${row.reminders.join(", ")} day(s) before expiry` : "Default reminder"}
                       {row.notifyTo?.length ? ` · Notify: ${row.notifyTo.join(", ")}` : ""}
                     </div>
                   </div>
                 </div>
               ) : null}
-              {!row.createdAt && activityEntries.length === 0 && (
-                <p className="py-4 text-center text-xs text-gray-400">No renewal activity is recorded yet.</p>
+              {row.createdAt && (
+                <div style={{ display: "flex", gap: 12, padding: "10px 12px", borderLeft: "3px solid #94a3b8", background: "#f8fafc", borderRadius: 7 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: "50%", background: "#64748b", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
+                    {(row.createdBy?.[0] || "S").toUpperCase()}
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13.5, color: "#111827" }}>{row.createdBy || "System"}</span>
+                      <span style={{ fontSize: 11, background: "#f1f5f9", color: "#475569", padding: "2px 8px", borderRadius: 10, fontWeight: 600 }}>CREATED</span>
+                      <span style={{ fontSize: 12, color: "#9ca3af" }}>{wizardDateLabel(row.createdAt.slice(0, 10))}</span>
+                    </div>
+                    <div style={{ fontSize: 13.5, color: "#374151", lineHeight: 1.5 }}>
+                      Renewal {row.id} created for {row.product} ({row.renewalStatus}).
+                    </div>
+                  </div>
+                </div>
               )}
             </div>
           </DetailCard>
