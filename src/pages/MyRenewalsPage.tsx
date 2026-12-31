@@ -2843,7 +2843,15 @@ export default function MyRenewalsPage() {
       if (!authed) return;
       try {
         const rows = await fetchClientRenewalsFromSupabase(portalClientId);
-        if (!active || rows.length === 0) return;
+        if (!active) return;
+        if (rows.length === 0) {
+          if (isClientPortalUser) {
+            setRenewals([]);
+            setRenewalHistory([]);
+            setArchivedRenewals([]);
+          }
+          return;
+        }
         const mapped: Renewal[] = rows.map((r, index) => {
           const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
             ? formatRenewalCode(r.license_ref.trim())
@@ -2909,7 +2917,15 @@ export default function MyRenewalsPage() {
         if (!authed || !active) return;
         try {
           const rows = await fetchClientRenewalsFromSupabase(portalClientId);
-          if (!active || rows.length === 0) return;
+          if (!active) return;
+          if (rows.length === 0) {
+            if (isClientPortalUser) {
+              setRenewals([]);
+              setRenewalHistory([]);
+              setArchivedRenewals([]);
+            }
+            return;
+          }
           const mapped: Renewal[] = rows.map((r, index) => {
             const displayId = r.license_ref && /^REN-\d+$/i.test(r.license_ref.trim())
               ? formatRenewalCode(r.license_ref.trim())
@@ -3229,10 +3245,22 @@ export default function MyRenewalsPage() {
     return () => document.removeEventListener("pointerdown", closeMenuOnOutsidePointer);
   }, [actionMenuId, headerMenuOpen]);
 
+  const portalClientName = useMemo(
+    () => (portalClientId ? liveClients.find(item => item.id === portalClientId)?.name || "" : ""),
+    [portalClientId, liveClients],
+  );
+
   const canViewRenewalRow = (row: Renewal) => {
-    if (portalClientId && row.clientId && row.clientId !== portalClientId) return false;
-    if (row.renewalStatus !== "Draft") return true;
-    return !isClientPortalUser;
+    if (isClientPortalUser) {
+      if (row.renewalStatus === "Draft") return false;
+      if (!portalClientId) return false;
+      if (row.clientId) return row.clientId === portalClientId;
+      return Boolean(
+        portalClientName &&
+          row.client.trim().toLowerCase() === portalClientName.trim().toLowerCase(),
+      );
+    }
+    return true;
   };
 
   const activeRows = (
@@ -3319,10 +3347,13 @@ export default function MyRenewalsPage() {
     ));
   }, [calendarMonth]);
 
+  const scopedRenewals = useMemo(() => renewals.filter(canViewRenewalRow), [renewals, isClientPortalUser, portalClientId, portalClientName]);
+  const scopedHistory = useMemo(() => renewalHistory.filter(canViewRenewalRow), [renewalHistory, isClientPortalUser, portalClientId, portalClientName]);
+
   const metrics = [
     {
       label: "Total Renewals",
-      value: renewals.length + renewalHistory.length,
+      value: scopedRenewals.length + scopedHistory.length,
       note: "All time",
       icon: CalendarDays,
       iconClass: "bg-blue-50 text-blue-600",
@@ -3333,37 +3364,50 @@ export default function MyRenewalsPage() {
       },
     },
     {
-      label: "Upcoming (0–30 days)",
-      value: renewals.filter(row => getDueDays(row) >= 0 && getDueDays(row) <= 30).length,
-      note: "Next 30 days",
+      label: "Upcoming Renewals",
+      value: scopedRenewals.filter(row => row.renewalStatus === "Activated" || row.renewalStatus === "Upcoming").length,
+      note: "Active & upcoming",
       icon: Clock3,
       iconClass: "bg-emerald-50 text-emerald-600",
       onClick: () => {
-        setActiveTab("Upcoming Renewals");
+        setActiveTab("Overview");
+        setRenewalStatus("Activated");
         setPage(1);
       },
     },
     {
-      label: "Due Soon (31–60 days)",
-      value: renewals.filter(row => getDueDays(row) > 30 && getDueDays(row) <= 60).length,
-      note: "Next 31–60 days",
+      label: "Due Soon",
+      value: scopedRenewals.filter(row => row.renewalStatus === "Due Soon").length,
+      note: "In reminder window",
       icon: CalendarDays,
       iconClass: "bg-amber-50 text-amber-600",
       onClick: () => {
-        setActiveTab("Expiring Soon");
-        setDateRange("Next 60 Days");
+        setActiveTab("Overview");
+        setRenewalStatus("Due Soon");
         setPage(1);
       },
     },
     {
       label: "Overdue",
-      value: renewals.filter(row => row.renewalStatus === "Overdue").length,
+      value: scopedRenewals.filter(row => row.renewalStatus === "Overdue").length,
       note: "Past due",
       icon: AlertTriangle,
       iconClass: "bg-rose-50 text-rose-600",
       onClick: () => {
         setActiveTab("Overview");
         setRenewalStatus("Overdue");
+        setPage(1);
+      },
+    },
+    {
+      label: "Renewal Completed",
+      value: scopedHistory.length,
+      note: "Marked as renewed",
+      icon: CheckCircle2,
+      iconClass: "bg-teal-50 text-teal-600",
+      onClick: () => {
+        setActiveTab("Renewal History");
+        setRenewalStatus("All");
         setPage(1);
       },
     },
