@@ -59,7 +59,7 @@ import {
   upsertClientRenewalInSupabase,
 } from "@/lib/stage6hOperationalApi";
 
-type RenewalStatus = "Draft" | "Activated" | "Overdue" | "Upcoming" | "Due Soon";
+type RenewalStatus = "Draft" | "Activated" | "Overdue" | "Upcoming" | "Due Soon" | "Renewed";
 type AutoRenew = "Enabled" | "Disabled";
 
 interface Renewal {
@@ -206,6 +206,7 @@ const STATUS_STYLES: Record<RenewalStatus, string> = {
   Overdue: "bg-rose-50 text-rose-600",
   Upcoming: "bg-blue-50 text-blue-600",
   "Due Soon": "bg-amber-50 text-amber-700",
+  Renewed: "bg-emerald-50 text-emerald-700",
 };
 
 function BrandMark({ brand, image }: { brand: Renewal["brand"]; image?: string }) {
@@ -370,6 +371,7 @@ function getRenewalStatus(dueDate: string, reminders?: Array<string | number>): 
 
 function resolveLiveRenewalStatus(status: string, dueDate: string, reminders?: Array<string | number>): RenewalStatus {
   if (status === "Draft") return "Draft";
+  if (status === "Renewed") return "Renewed";
   return getRenewalStatus(dueDate, reminders);
 }
 
@@ -2881,7 +2883,12 @@ export default function MyRenewalsPage() {
             assignedToEmail: r.assigned_to_email ?? undefined,
           };
         });
-        setRenewals(mapped.filter(item => !item.archived));
+        setRenewals(mapped.filter(item => !item.archived && item.renewalStatus !== "Renewed"));
+        setRenewalHistory(
+          mapped
+            .filter(item => !item.archived && item.renewalStatus === "Renewed")
+            .map(item => ({ ...item, dueIn: item.dueIn || "Renewed" })),
+        );
         setArchivedRenewals(mapped.filter(item => item.archived));
         if (!isClientPortalUser) {
           void processRenewalRemindersInSupabase();
@@ -2942,7 +2949,12 @@ export default function MyRenewalsPage() {
               assignedToEmail: r.assigned_to_email ?? undefined,
             };
           });
-          setRenewals(mapped.filter(item => !item.archived));
+          setRenewals(mapped.filter(item => !item.archived && item.renewalStatus !== "Renewed"));
+          setRenewalHistory(
+            mapped
+              .filter(item => !item.archived && item.renewalStatus === "Renewed")
+              .map(item => ({ ...item, dueIn: item.dueIn || "Renewed" })),
+          );
           setArchivedRenewals(mapped.filter(item => item.archived));
         } catch {
           // Keep cached state if offline
@@ -3152,6 +3164,7 @@ export default function MyRenewalsPage() {
       if (!(await hasAuthenticatedSupabaseSession())) return;
       const allToSync = [
         ...renewals.map(r => ({ ...r, archived: false, archivedAt: undefined })),
+        ...renewalHistory.map(r => ({ ...r, renewalStatus: "Renewed" as RenewalStatus, archived: false, archivedAt: undefined })),
         ...archivedRenewals.map(r => ({ ...r, archived: true })),
       ];
       await Promise.all(
@@ -3195,7 +3208,7 @@ export default function MyRenewalsPage() {
       );
       void processRenewalRemindersInSupabase();
     });
-  }, [renewals, archivedRenewals]);
+  }, [renewals, renewalHistory, archivedRenewals]);
 
   useEffect(() => {
     window.localStorage.setItem(RENEWAL_HISTORY_STORAGE_KEY, JSON.stringify(renewalHistory));
@@ -3222,7 +3235,11 @@ export default function MyRenewalsPage() {
     return !isClientPortalUser;
   };
 
-  const activeRows = (activeTab === "Renewal History" ? renewalHistory : renewals).filter(canViewRenewalRow);
+  const activeRows = (
+    activeTab === "Renewal History"
+      ? renewalHistory
+      : renewals.filter(item => item.renewalStatus !== "Renewed")
+  ).filter(canViewRenewalRow);
 
   const filteredRenewals = useMemo(() => {
     return activeRows.filter((row) => {
@@ -3466,7 +3483,14 @@ export default function MyRenewalsPage() {
       // Ignore storage errors
     }
     setRenewals(current => current.filter(item => item.id !== row.id));
-    setRenewalHistory(current => [{ ...row, dueIn: `Renewed ${now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}` }, ...current]);
+    setRenewalHistory(current => [
+      {
+        ...row,
+        renewalStatus: "Renewed",
+        dueIn: `Renewed ${now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}`,
+      },
+      ...current.filter(item => item.id !== row.id),
+    ]);
     appendRenewalActivity(row.id, `Renewal ${row.id} marked as renewed. Note: ${trimmedNote}`, {
       author,
       role: user?.role,
