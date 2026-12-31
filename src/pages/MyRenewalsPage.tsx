@@ -1338,8 +1338,11 @@ function NewRenewalWizard({
         <h1 className="text-2xl font-bold tracking-tight text-gray-900">
           {editingRenewal ? `Edit Renewal (${editingRenewal.id})` : "Create New Renewal"}
         </h1>
-        <p className="mt-1 text-sm text-gray-500">{step === 1 ? "Create a renewal for a product/service you have already purchased" : step === 2 ? "Set renewal details and reminder preferences" : step === 3 ? "Configure notification and reminder settings" : "Review the details and create the renewal"}</p>
-        <div className="mt-5"><RenewalWizardStepper step={step} /></div>
+        <p className="mt-1 text-sm text-gray-500">
+          {editingRenewal
+            ? "Review or update all renewal details, notifications, and summary on this page"
+            : "Fill out order selection, renewal details, notifications, and review on one page"}
+        </p>
 
         {!clients.length && (
           <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
@@ -1352,177 +1355,153 @@ function NewRenewalWizard({
           </p>
         )}
 
-        {step === 1 && (
-          <div className="grid min-w-0 gap-y-4 gap-x-1.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
-            <div className="min-w-0 space-y-4">
-              <WizardCard title="1. Select Order & Product">
-                <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
-                  <WizardField label="Client" required><WizardSelect value={values.client} onChange={selectClient}><option value="" disabled>Select a client</option>{clients.map(client => <option key={client.id} value={client.name}>{client.name}</option>)}</WizardSelect></WizardField>
-                   <WizardField label="Order" required><WizardSelect value={values.order} onChange={selectOrder}><option value="" disabled>{values.client ? clientOrders.length ? "Select an order" : "No eligible provisioned orders for this client" : "Select a client first"}</option>{clientOrders.map(order => <option key={order.id} value={order.id}>{order.id}</option>)}</WizardSelect><span className="mt-1 block text-xs text-gray-500">{values.orderDate ? `Ordered on ${wizardDateLabel(values.orderDate)}${values.deliveryDate ? ` | Provisioned on ${wizardDateLabel(values.deliveryDate)}` : ""}` : "Orders and provisioning dates are loaded from saved order records."}</span></WizardField>
-                    <WizardField label="Sub-order" required>
-                      <WizardSelect
-                        value={values.subOrders[0] || ""}
-                        onChange={subOrderId => selectSubOrders(subOrderId ? [subOrderId] : [])}
-                      >
-                        <option value="" disabled>
-                          {selectedOrder
-                            ? selectedOrder.subOrders.length
-                              ? "Select a sub-order"
-                              : "No eligible sub-orders left for this order"
-                            : "Select an order first"}
+        <div className="mt-5 grid min-w-0 gap-y-4 gap-x-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
+          <div className="min-w-0 space-y-4">
+            <WizardCard title="1. Select Order & Product">
+              <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
+                <WizardField label="Client" required><WizardSelect value={values.client} onChange={selectClient}><option value="" disabled>Select a client</option>{clients.map(client => <option key={client.id} value={client.name}>{client.name}</option>)}</WizardSelect></WizardField>
+                 <WizardField label="Order" required><WizardSelect value={values.order} onChange={selectOrder}><option value="" disabled>{values.client ? clientOrders.length ? "Select an order" : "No eligible provisioned orders for this client" : "Select a client first"}</option>{clientOrders.map(order => <option key={order.id} value={order.id}>{order.id}</option>)}</WizardSelect><span className="mt-1 block text-xs text-gray-500">{values.orderDate ? `Ordered on ${wizardDateLabel(values.orderDate)}${values.deliveryDate ? ` | Provisioned on ${wizardDateLabel(values.deliveryDate)}` : ""}` : "Orders and provisioning dates are loaded from saved order records."}</span></WizardField>
+                  <WizardField label="Sub-order" required>
+                    <WizardSelect
+                      value={values.subOrders[0] || ""}
+                      onChange={subOrderId => selectSubOrders(subOrderId ? [subOrderId] : [])}
+                    >
+                      <option value="" disabled>
+                        {selectedOrder
+                          ? selectedOrder.subOrders.length
+                            ? "Select a sub-order"
+                            : "No eligible sub-orders left for this order"
+                          : "Select an order first"}
+                      </option>
+                      {(selectedOrder?.subOrders || []).map(subOrder => (
+                        <option key={subOrder.id} value={subOrder.id}>
+                          {subOrder.id} — {subOrder.products.map(p => p.name).join(", ")}
                         </option>
-                        {(selectedOrder?.subOrders || []).map(subOrder => (
-                          <option key={subOrder.id} value={subOrder.id}>
-                            {subOrder.id} — {subOrder.products.map(p => p.name).join(", ")}
-                          </option>
-                        ))}
-                      </WizardSelect>
-                      <span className="mt-1 block text-xs text-gray-500">Select one provisioned digital sub-order for this renewal.</span>
-                    </WizardField>
-                   <WizardField label="Product / License" required className="sm:col-span-2">
-                     {selectedRenewalItems.length ? (
-                       <div className="max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 bg-white px-3">
-                         {selectedRenewalItems.map(({ subOrderId, product }, index) => (
-                           <div key={`${subOrderId}-${product.name}-${index}`} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,120px))] sm:items-center">
-                             <div className="min-w-0"><p className="truncate text-sm font-semibold text-gray-800">{product.name}</p><p className="text-xs text-gray-500">{subOrderId} · {product.licenseType || "Digital Product"}</p></div>
-                             <p className="text-xs text-gray-600">Expiry: {wizardDateLabel(product.currentExpiryDate || values.currentExpiryDate)}</p>
-                             <p className="text-xs text-gray-600">Qty: {product.quantity || "—"}</p>
-                             <p className="text-xs font-medium text-gray-700">{product.unitPrice ? formatCurrencyAmount(product.unitPrice) : "Price not saved"}</p>
-                           </div>
-                         ))}
-                       </div>
-                     ) : (
-                       <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-3 text-sm text-gray-500">Select one or more sub-orders to load their saved digital product and license details automatically.</div>
-                     )}
+                      ))}
+                    </WizardSelect>
+                    <span className="mt-1 block text-xs text-gray-500">Select one provisioned digital sub-order for this renewal.</span>
                   </WizardField>
-                </div>
-              </WizardCard>
-            </div>
-            {sidebar}
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="grid min-w-0 gap-y-4 gap-x-1.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
-            <div className="min-w-0 space-y-4">
-              <WizardCard title="Renewal Details">
-                <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
-                  <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
-                    <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
-                  <WizardField label="Next Expiry Date"><WizardInput type="date" value={nextExpiryDate} readOnly /></WizardField>
-                    <WizardField label="Renewal Term">
-                      <WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}>
-                        <option value="" disabled>Use saved term or select one</option>
-                        {Array.from(new Set([
-                          "1 Month",
-                          "3 Months",
-                          "6 Months",
-                          "1 Year",
-                          "2 Years",
-                          "3 Years",
-                          ...(commonSourceTerm ? [commonSourceTerm] : []),
-                          ...(values.renewalTerm ? [values.renewalTerm] : []),
-                        ])).map(termOption => (
-                          <option key={termOption} value={termOption}>{termOption}</option>
-                        ))}
-                      </WizardSelect>
-                    </WizardField>
-                  {selectedRenewalItems.length <= 1 ? (
-                    <>
-                      <WizardField label="Quantity / Users"><div className="flex"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-500">Users</span></div></WizardField>
-                      <WizardField label="Unit Price"><WizardInput type="number" value={values.unitPrice} onChange={value => update("unitPrice", value)} placeholder="Enter unit price" /></WizardField>
-                    </>
-                  ) : (
-                    <>
-                      <WizardField label="Fallback Quantity (if missing from order)"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} placeholder="Uses each order item's saved quantity" /></WizardField>
-                      <WizardField label="Fallback Unit Price (if missing from order)"><WizardInput type="number" value={values.unitPrice} onChange={value => update("unitPrice", value)} placeholder="Uses each order item's saved price" /></WizardField>
-                    </>
-                  )}
-                  <WizardField label="Expected Renewal Amount"><WizardInput value={formatCurrencyAmount(String(estimatedAmount))} readOnly /></WizardField>
-                  <WizardField label="Contract No."><WizardInput value={values.contractNo} onChange={value => update("contractNo", value)} /></WizardField>
-                  <WizardField label="Purchase Order No. (Optional)"><WizardInput value={values.purchaseOrderNo} onChange={value => update("purchaseOrderNo", value)} placeholder="Enter PO number" /></WizardField>
-                </div>
-              </WizardCard>
-              <div className="rounded-xl border border-blue-100 bg-blue-50 p-4"><div className="flex items-start justify-between gap-4"><div><h2 className="text-sm font-bold text-gray-900">Auto Renewal (Optional)</h2><p className="mt-2 text-sm font-semibold text-gray-800">Enable Auto Renewal</p><p className="text-xs text-gray-500">This preference is saved on the renewal record; it does not place an order automatically.</p></div><button type="button" aria-pressed={values.autoRenew} onClick={() => update("autoRenew", !values.autoRenew)} className={`relative mt-1 h-6 w-11 rounded-full transition-colors ${values.autoRenew ? "bg-blue-600" : "bg-gray-300"}`}><span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${values.autoRenew ? "translate-x-6" : "translate-x-1"}`} /></button></div><div className="mt-4 rounded-lg bg-blue-100/70 p-3 text-xs text-blue-800"><Info className="mr-2 inline h-4 w-4" />The saved setting can be updated from the renewal details page.</div></div>
-              <WizardCard title="Renewal Summary Note (Optional)"><textarea value={values.notes} onChange={event => update("notes", event.target.value)} maxLength={200} placeholder="Add any additional notes, special terms or instructions..." className="min-h-[86px] w-full resize-none rounded-lg border border-gray-200 p-3 text-sm outline-none placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" /><p className="mt-1 text-right text-xs text-gray-500">{values.notes.length} / 200</p></WizardCard>
-            </div>
-            {sidebar}
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="grid min-w-0 gap-y-4 gap-x-1.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
-            <div className="min-w-0 space-y-4">
-              <WizardCard title="Reminder Settings">
-                <div className="mb-4 rounded-lg bg-blue-50 p-3 text-xs text-blue-800"><Info className="mr-2 inline h-4 w-4" />Set when you want to be notified before the renewal expiry date. You can add multiple reminders.</div>
-                <div className="grid gap-y-3 gap-x-1.5 sm:grid-cols-3">{(values.reminders.length ? values.reminders : [""]).map((reminder, index) => <WizardField key={index} label={`Reminder ${index + 1}`} required><div className="flex"><WizardInput value={reminder} onChange={value => updateReminder(index, value)} placeholder="e.g. 30" /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-600">Days before expiry</span></div></WizardField>)}</div>
-                <button type="button" onClick={addReminder} className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Plus className="h-3.5 w-3.5" /> Add Another Reminder</button>
-              </WizardCard>
-              <WizardCard title="Notification Recipients">
-                <p className="mb-4 text-sm text-gray-500">Choose from active internal users and contacts saved for this client.</p>
-                {notificationRecipients.length ? (
-                  <div className="grid gap-y-3 gap-x-1.5 sm:grid-cols-2">
-                    {notificationRecipients.map(recipient => (
-                      <label key={recipient.email} className="flex min-w-0 items-center gap-2 text-sm text-gray-800">
-                        <input type="checkbox" checked={values.notifyTo.includes(recipient.email)} onChange={() => toggleNotifyTo(recipient.email)} className="h-4 w-4 shrink-0 rounded border-gray-300 accent-blue-600" />
-                        <span className="truncate">{recipient.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No active user or contact email is available for the selected client.</p>
-                )}
-              </WizardCard>
-              <WizardCard title="Notification Message (Optional)">
-                <p className="mb-3 text-sm text-gray-500">This message is saved with the renewal record; this page does not send notifications.</p>
-                <textarea value={values.notificationMessage} onChange={event => update("notificationMessage", event.target.value)} maxLength={500} className="min-h-[105px] w-full resize-none rounded-lg border border-gray-200 p-3 text-sm leading-6 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
-                <p className="mt-1 text-right text-xs text-gray-500">{values.notificationMessage.length} / 500</p>
-                <div className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><Mail className="mr-2 inline h-5 w-5" /><strong>Reminder Message</strong><p className="ml-7 text-xs">The message will be stored with the renewal for later use.</p></div>
-              </WizardCard>
-            </div>
-            {sidebar}
-          </div>
-        )}
-
-        {step === 4 && (
-          <div className="grid min-w-0 gap-y-4 gap-x-1.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
-            <div className="min-w-0 space-y-4">
-              <WizardCard title="Review Renewal Information">
-                <p className="mb-4 text-sm text-gray-500">Please review all details before creating the renewal. You can go back and make changes if needed.</p>
-                <div className="space-y-4">
-                   <div className="rounded-lg bg-gray-50 p-4">
-                     <h3 className="mb-3 text-sm font-bold text-gray-800">Order & Selected Digital Products</h3>
-                     <div className="grid gap-3 text-sm sm:grid-cols-2">
-                       <div className="space-y-2">
-                         <p><span className="text-gray-500">Client :</span> <strong>{values.client || "—"}</strong></p>
-                         <p><span className="text-gray-500">Order ID :</span> <strong>{values.order || "—"}</strong></p>
-                         <p><span className="text-gray-500">Selected Sub-orders :</span> <strong>{values.subOrders.join(", ") || "—"}</strong></p>
-                         <p><span className="text-gray-500">Order Date :</span> <strong>{wizardDateLabel(values.orderDate)}</strong></p>
-                         <p><span className="text-gray-500">Delivery Date :</span> <strong>{wizardDateLabel(values.deliveryDate)}</strong></p>
-                       </div>
-                     </div>
-                     <div className="mt-4 divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white">
+                 <WizardField label="Product / License" required className="sm:col-span-2">
+                   {selectedRenewalItems.length ? (
+                     <div className="max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 bg-white px-3">
                        {selectedRenewalItems.map(({ subOrderId, product }, index) => (
-                         <div key={`${subOrderId}-${product.name}-${index}`} className="grid gap-2 p-3 text-sm sm:grid-cols-2">
-                           <div><p className="font-semibold text-gray-800">{product.name}</p><p className="text-xs text-gray-500">{subOrderId} · {product.licenseType || "Digital Product"}</p></div>
-                           <p className="text-gray-600">{product.quantity || values.quantity || "—"} units · {product.unitPrice ? formatCurrencyAmount(product.unitPrice) : values.unitPrice ? formatCurrencyAmount(values.unitPrice) : "Price not saved"}</p>
+                         <div key={`${subOrderId}-${product.name}-${index}`} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,120px))] sm:items-center">
+                           <div className="min-w-0"><p className="truncate text-sm font-semibold text-gray-800">{product.name}</p><p className="text-xs text-gray-500">{subOrderId} · {product.licenseType || "Digital Product"}</p></div>
+                           <p className="text-xs text-gray-600">Expiry: {wizardDateLabel(product.currentExpiryDate || values.currentExpiryDate)}</p>
+                           <p className="text-xs text-gray-600">Qty: {product.quantity || "—"}</p>
+                           <p className="text-xs font-medium text-gray-700">{product.unitPrice ? formatCurrencyAmount(product.unitPrice) : "Price not saved"}</p>
                          </div>
                        ))}
                      </div>
-                   </div>
-                   <div className="rounded-lg bg-gray-50 p-4"><h3 className="mb-3 text-sm font-bold text-gray-800">Renewal Details</h3><div className="grid gap-2 text-sm sm:grid-cols-2"><p><span className="text-gray-500">Renewal Start Date :</span> <strong>{wizardDateLabel(values.renewalStartDate || commonSourceStartDate)}</strong></p><p><span className="text-gray-500">Renewal Term :</span> <strong>{values.renewalTerm || commonSourceTerm || "Per selected product"}</strong></p><p><span className="text-gray-500">Contract No. :</span> <strong>{values.contractNo || "Per selected product"}</strong></p><p><span className="text-gray-500">Purchase Order No. :</span> <strong>{values.purchaseOrderNo || "Per selected product"}</strong></p><p><span className="text-gray-500">Expected Amount :</span> <strong>{formatCurrencyAmount(String(estimatedAmount))}</strong></p></div></div>
-                  <div className="rounded-lg bg-gray-50 p-4"><h3 className="mb-3 text-sm font-bold text-gray-800">Reminder & Notifications</h3><div className="grid gap-2 text-sm sm:grid-cols-2"><div className="space-y-2">{values.reminders.map((reminder, index) => <p key={index}><span className="text-gray-500">Reminder {index + 1} :</span> <strong>{reminder} days before expiry</strong></p>)}</div><div className="space-y-2"><p><span className="text-gray-500">Notify To :</span> <strong>{values.notifyTo.join(", ") || "—"}</strong></p><p><span className="text-gray-500">Auto Renewal :</span> <strong>{values.autoRenew ? "Enabled" : "Disabled"}</strong></p></div></div></div>
-                  <div className="rounded-lg bg-gray-50 p-4"><h3 className="mb-2 text-sm font-bold text-gray-800">Message</h3><p className="text-sm text-gray-700">{values.notificationMessage}</p></div>
+                   ) : (
+                     <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-3 text-sm text-gray-500">Select a sub-order to load its saved digital product and license details automatically.</div>
+                   )}
+                </WizardField>
+              </div>
+            </WizardCard>
+
+            <WizardCard title="2. Renewal Details">
+              <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
+                <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
+                  <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
+                <WizardField label="Next Expiry Date"><WizardInput type="date" value={nextExpiryDate} readOnly /></WizardField>
+                  <WizardField label="Renewal Term">
+                    <WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}>
+                      <option value="" disabled>Use saved term or select one</option>
+                      {Array.from(new Set([
+                        "1 Month",
+                        "3 Months",
+                        "6 Months",
+                        "1 Year",
+                        "2 Years",
+                        "3 Years",
+                        ...(commonSourceTerm ? [commonSourceTerm] : []),
+                        ...(values.renewalTerm ? [values.renewalTerm] : []),
+                      ])).map(termOption => (
+                        <option key={termOption} value={termOption}>{termOption}</option>
+                      ))}
+                    </WizardSelect>
+                  </WizardField>
+                {selectedRenewalItems.length <= 1 ? (
+                  <>
+                    <WizardField label="Quantity / Users"><div className="flex"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-500">Users</span></div></WizardField>
+                    <WizardField label="Unit Price"><WizardInput type="number" value={values.unitPrice} onChange={value => update("unitPrice", value)} placeholder="Enter unit price" /></WizardField>
+                  </>
+                ) : (
+                  <>
+                    <WizardField label="Fallback Quantity (if missing from order)"><WizardInput value={values.quantity} onChange={value => update("quantity", value)} placeholder="Uses each order item's saved quantity" /></WizardField>
+                    <WizardField label="Fallback Unit Price (if missing from order)"><WizardInput type="number" value={values.unitPrice} onChange={value => update("unitPrice", value)} placeholder="Uses each order item's saved price" /></WizardField>
+                  </>
+                )}
+                <WizardField label="Expected Renewal Amount"><WizardInput value={formatCurrencyAmount(String(estimatedAmount))} readOnly /></WizardField>
+                <WizardField label="Contract No."><WizardInput value={values.contractNo} onChange={value => update("contractNo", value)} /></WizardField>
+                <WizardField label="Purchase Order No. (Optional)"><WizardInput value={values.purchaseOrderNo} onChange={value => update("purchaseOrderNo", value)} placeholder="Enter PO number" /></WizardField>
+              </div>
+              <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4"><div className="flex items-start justify-between gap-4"><div><h3 className="text-sm font-bold text-gray-900">Auto Renewal (Optional)</h3><p className="mt-1 text-sm font-semibold text-gray-800">Enable Auto Renewal</p><p className="text-xs text-gray-500">This preference is saved on the renewal record; it does not place an order automatically.</p></div><button type="button" aria-pressed={values.autoRenew} onClick={() => update("autoRenew", !values.autoRenew)} className={`relative mt-1 h-6 w-11 rounded-full transition-colors ${values.autoRenew ? "bg-blue-600" : "bg-gray-300"}`}><span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${values.autoRenew ? "translate-x-6" : "translate-x-1"}`} /></button></div></div>
+              <div className="mt-4">
+                <label className="mb-1.5 block text-xs font-semibold text-gray-700">Renewal Summary Note (Optional)</label>
+                <textarea value={values.notes} onChange={event => update("notes", event.target.value)} maxLength={200} placeholder="Add any additional notes, special terms or instructions..." className="min-h-[76px] w-full resize-none rounded-lg border border-gray-200 p-3 text-sm outline-none placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                <p className="mt-1 text-right text-xs text-gray-500">{values.notes.length} / 200</p>
+              </div>
+            </WizardCard>
+
+            <WizardCard title="3. Notifications & Reminders">
+              <div className="space-y-4">
+                <div>
+                  <div className="mb-3 rounded-lg bg-blue-50 p-3 text-xs text-blue-800"><Info className="mr-2 inline h-4 w-4" />Set when you want to be notified before the renewal expiry date. You can add multiple reminders.</div>
+                  <div className="grid gap-y-3 gap-x-1.5 sm:grid-cols-3">{(values.reminders.length ? values.reminders : [""]).map((reminder, index) => <WizardField key={index} label={`Reminder ${index + 1}`} required><div className="flex"><WizardInput value={reminder} onChange={value => updateReminder(index, value)} placeholder="e.g. 30" /><span className="flex h-10 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-3 text-xs text-gray-600">Days before expiry</span></div></WizardField>)}</div>
+                  <button type="button" onClick={addReminder} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Plus className="h-3.5 w-3.5" /> Add Another Reminder</button>
                 </div>
-              </WizardCard>
-            </div>
+                <div className="border-t border-gray-100 pt-4">
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-600">Notification Recipients</h3>
+                  {notificationRecipients.length ? (
+                    <div className="grid gap-y-3 gap-x-1.5 sm:grid-cols-2">
+                      {notificationRecipients.map(recipient => (
+                        <label key={recipient.email} className="flex min-w-0 items-center gap-2 text-sm text-gray-800">
+                          <input type="checkbox" checked={values.notifyTo.includes(recipient.email)} onChange={() => toggleNotifyTo(recipient.email)} className="h-4 w-4 shrink-0 rounded border-gray-300 accent-blue-600" />
+                          <span className="truncate">{recipient.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No active user or contact email is available for the selected client.</p>
+                  )}
+                </div>
+                <div className="border-t border-gray-100 pt-4">
+                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">Notification Message (Optional)</label>
+                  <textarea value={values.notificationMessage} onChange={event => update("notificationMessage", event.target.value)} maxLength={500} className="min-h-[84px] w-full resize-none rounded-lg border border-gray-200 p-3 text-sm leading-6 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
+                  <p className="mt-1 text-right text-xs text-gray-500">{values.notificationMessage.length} / 500</p>
+                </div>
+              </div>
+            </WizardCard>
+
+            <WizardCard title="4. Review & Confirm">
+              <div className="grid gap-3 text-sm sm:grid-cols-2">
+                <div className="rounded-lg bg-gray-50 p-3 space-y-1.5">
+                  <p className="text-xs font-bold uppercase text-gray-500">Order & Product</p>
+                  <p><span className="text-gray-500">Client:</span> <strong>{values.client || "—"}</strong></p>
+                  <p><span className="text-gray-500">Order / Sub-order:</span> <strong>{values.order || "—"}{values.subOrders[0] ? ` (${values.subOrders[0]})` : ""}</strong></p>
+                  <p><span className="text-gray-500">Current Expiry:</span> <strong>{wizardDateLabel(values.currentExpiryDate)}</strong></p>
+                  <p><span className="text-gray-500">Renewal Start:</span> <strong>{wizardDateLabel(values.renewalStartDate || commonSourceStartDate)}</strong></p>
+                </div>
+                <div className="rounded-lg bg-gray-50 p-3 space-y-1.5">
+                  <p className="text-xs font-bold uppercase text-gray-500">Renewal & Notifications</p>
+                  <p><span className="text-gray-500">Renewal Term:</span> <strong>{values.renewalTerm || commonSourceTerm || "—"}</strong></p>
+                  <p><span className="text-gray-500">Expected Amount:</span> <strong>{formatCurrencyAmount(String(estimatedAmount))}</strong></p>
+                  <p><span className="text-gray-500">Reminders:</span> <strong>{values.reminders.filter(Boolean).map(r => `${r}d`).join(", ") || "—"}</strong></p>
+                  <p><span className="text-gray-500">Notify To:</span> <strong>{values.notifyTo.join(", ") || "—"}</strong></p>
+                </div>
+              </div>
+            </WizardCard>
+          </div>
+          <div className="xl:sticky xl:top-6 xl:self-start">
             {sidebar}
           </div>
-        )}
+        </div>
 
         <div className="mt-5 flex items-center justify-between gap-3">
-          <button type="button" onClick={step === 1 ? onCancel : goBack} className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"><ArrowLeft className="h-4 w-4" /> {step === 1 ? "Cancel" : "Back"}</button>
-           {step < 4 ? <button type="button" onClick={goNext} disabled={!canContinue} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">Next <ChevronRight className="h-4 w-4" /></button> : <button type="button" onClick={create} disabled={!canCreate} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" /> {editingRenewal ? (editingRenewal.renewalStatus === "Draft" ? "Confirm & Save Renewal" : "Save Renewal") : "Create Renewal"}</button>}
+          <button type="button" onClick={onCancel} className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"><ArrowLeft className="h-4 w-4" /> Cancel</button>
+          <button type="button" onClick={create} disabled={!canCreate} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" /> {editingRenewal ? (editingRenewal.renewalStatus === "Draft" ? "Confirm & Save Renewal" : "Save Renewal") : "Create Renewal"}</button>
         </div>
       </div>
     </div>
