@@ -1,4 +1,4 @@
-export type NoteTeamKind = "vendor_team" | "ordering_team" | "system";
+export type NoteTeamKind = "vendor_team" | "client" | "nido_team" | "ordering_team" | "system";
 
 export interface NotePresentation {
   kind: NoteTeamKind;
@@ -73,6 +73,64 @@ export function resolveNoteAuthorWithRole(
   return role ? `${cleanAuthor} (${role})` : cleanAuthor;
 }
 
+function isInternalRoleLabel(roleText: string): boolean {
+  const r = roleText.trim().toLowerCase();
+  if (!r) return false;
+  return (
+    r.includes("system owner") ||
+    r.includes("platform admin") ||
+    r.includes("super admin") ||
+    r.includes("procurement") ||
+    r.includes("vendor coordinator") ||
+    r.includes("vendor management") ||
+    r.includes("finance") ||
+    r.includes("operations") ||
+    r.includes("accounts") ||
+    r.includes("support") ||
+    r.includes("manager") ||
+    r.includes("executive") ||
+    r.includes("lead") ||
+    r.includes("director") ||
+    r.includes("nido")
+  );
+}
+
+function isClientNoteAuthor(
+  rawAuthor: string,
+  users: Array<{ name?: string; email?: string; role?: string }>,
+  fallbackRole?: string,
+): boolean {
+  const trimmed = rawAuthor.trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed) return false;
+  if (lower === "client" || lower.startsWith("client (")) return true;
+
+  const parenMatch = trimmed.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+  const baseName = (parenMatch ? parenMatch[1] : trimmed).trim().toLowerCase();
+  const parenPart = (parenMatch ? parenMatch[2] : "").trim();
+
+  const matchesInternalUser = users.some((u) => {
+    const uName = String(u?.name || "").trim().toLowerCase();
+    const uEmail = String(u?.email || "").trim().toLowerCase();
+    return uName === lower || uEmail === lower || uName === baseName;
+  });
+  if (matchesInternalUser) return false;
+
+  if (parenPart) {
+    if (parenPart.toLowerCase() === "client" || parenPart.toLowerCase() === "portal user") {
+      return true;
+    }
+    if (isInternalRoleLabel(parenPart)) return false;
+    // Client notes are formatted as "Company Name (Requester Name)"
+    return true;
+  }
+
+  if (fallbackRole && fallbackRole.trim().toLowerCase() === "client") {
+    return true;
+  }
+  return false;
+}
+
 export function getNotePresentation(
   note: {
     text?: string;
@@ -119,9 +177,21 @@ export function getNotePresentation(
     };
   }
 
+  if (isClientNoteAuthor(note?.author || "", users, fallbackRole)) {
+    return {
+      kind: "client",
+      label: "Client",
+      color: userColor,
+      badgeBg: "#dcfce7",
+      badgeText: "#166534",
+      badgeBorder: "#86efac",
+      displayAuthorWithRole,
+    };
+  }
+
   return {
-    kind: "ordering_team",
-    label: "Ordering Team",
+    kind: "nido_team",
+    label: "NIDO Team",
     color: userColor,
     badgeBg: "#dbeafe",
     badgeText: "#1e40af",
