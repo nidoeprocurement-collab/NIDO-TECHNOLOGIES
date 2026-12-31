@@ -193,6 +193,14 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
   const clientName = row.client_name || 'Client';
   const reqName = row.requester_name || 'User';
   const assignedName = row.assigned_name || 'Unassigned';
+  const createdAtDate = row.created_at ? new Date(row.created_at) : null;
+  const hasValidCreatedAt = Boolean(createdAtDate && !Number.isNaN(createdAtDate.getTime()));
+  const localOrderDate = hasValidCreatedAt
+    ? createdAtDate!.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    : row.order_date;
+  const localOrderTime = hasValidCreatedAt
+    ? createdAtDate!.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+    : (row.order_time || '');
 
   const mappedOrder: HydratedMyOrder = {
     id: row.order_number,
@@ -220,8 +228,8 @@ export function mapDbOrderRowToMyOrder(row: DbProcurementOrderRow): HydratedMyOr
     assignmentNotes: row.assignment_notes ?? undefined,
     assignmentCompleted: Boolean(row.assignment_completed) || row.auto_assignment_status === 'assigned',
     autoAssignmentStatus: row.auto_assignment_status ?? undefined,
-    orderDate: row.order_date,
-    orderTime: row.order_time || '',
+    orderDate: localOrderDate,
+    orderTime: localOrderTime,
     status: row.status,
     slaTime: row.sla_time,
     slaAlert: Boolean(row.sla_alert),
