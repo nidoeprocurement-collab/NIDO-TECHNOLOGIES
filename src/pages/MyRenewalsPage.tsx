@@ -1634,20 +1634,31 @@ function readRenewalActivity(renewalId: string): RenewalActivityEntry[] {
 }
 
 function mergeRenewalActivityFromSupabase(renewalId: string, remoteHistory: unknown): void {
-  if (typeof window === "undefined" || !renewalId || !Array.isArray(remoteHistory) || remoteHistory.length === 0) return;
+  if (typeof window === "undefined" || !renewalId || !Array.isArray(remoteHistory)) return;
   const remoteEntries = remoteHistory.filter(
     (item): item is RenewalActivityEntry =>
       Boolean(item && typeof item === "object" && "id" in item && "text" in item),
   );
-  if (remoteEntries.length === 0) return;
   try {
-    const localEntries = readRenewalActivity(renewalId);
-    const seen = new Set(remoteEntries.map(e => e.id));
-    const merged = [...remoteEntries, ...localEntries.filter(e => !seen.has(e.id))];
-    window.localStorage.setItem(`nido_renewal_activity_${renewalId}`, JSON.stringify(merged));
+    // Supabase is the shared source of truth across users; replace stale browser-local entries.
+    window.localStorage.setItem(`nido_renewal_activity_${renewalId}`, JSON.stringify(remoteEntries));
     window.dispatchEvent(new CustomEvent(RENEWAL_ACTIVITY_EVENT, { detail: { renewalId } }));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+function syncRenewalNotesFromSupabase(renewalId: string, remoteNotes: unknown): void {
+  if (typeof window === "undefined" || !renewalId || typeof remoteNotes !== "string") return;
+  const trimmed = remoteNotes.trim();
+  if (!trimmed.startsWith("[")) return;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      window.localStorage.setItem(`nido_renewal_notes_${renewalId}`, JSON.stringify(parsed));
+    }
+  } catch {
+    // Ignore non-JSON notes
   }
 }
 
@@ -2161,6 +2172,7 @@ function RenewalDetailsPage({
   history,
   invoices,
   isClientPortalUser = false,
+  onSyncNotes,
 }: {
   row: Renewal;
   onBack: () => void;
@@ -2175,6 +2187,7 @@ function RenewalDetailsPage({
   history: Renewal[];
   invoices: StoredInvoice[];
   isClientPortalUser?: boolean;
+  onSyncNotes?: (nextNotes: RenewalNote[]) => void;
 }) {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<DetailTab>("Order Items");
@@ -2323,13 +2336,15 @@ function RenewalDetailsPage({
       + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
     const author = user?.name || user?.email || "System Owner";
     const trimmed = noteText.trim();
-    setNotes(current => [{
+    const nextNotes: RenewalNote[] = [{
       id: `n${Date.now()}`,
       author,
       date,
       text: trimmed,
       visibility,
-    }, ...current]);
+    }, ...notes];
+    setNotes(nextNotes);
+    onSyncNotes?.(nextNotes);
     setNoteText("");
   };
   const scrollToTab = (tab: DetailTab) => {
@@ -3020,6 +3035,7 @@ export default function MyRenewalsPage() {
             ? formatRenewalCode(r.license_ref.trim())
             : `REN-${String(index + 1).padStart(5, "0")}`;
           mergeRenewalActivityFromSupabase(displayId, r.history);
+          syncRenewalNotesFromSupabase(displayId, r.notes);
           const mappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
             ? r.reminder_days_list.filter(d => Number(d) > 0).map(d => String(d))
             : r.reminder_days && Number(r.reminder_days) > 0
@@ -3097,6 +3113,7 @@ export default function MyRenewalsPage() {
               ? formatRenewalCode(r.license_ref.trim())
               : `REN-${String(index + 1).padStart(5, "0")}`;
             mergeRenewalActivityFromSupabase(displayId, r.history);
+            syncRenewalNotesFromSupabase(displayId, r.notes);
             const liveMappedReminders = Array.isArray(r.reminder_days_list) && r.reminder_days_list.length > 0
               ? r.reminder_days_list.filter(d => Number(d) > 0).map(d => String(d))
               : r.reminder_days && Number(r.reminder_days) > 0
@@ -3389,7 +3406,6 @@ export default function MyRenewalsPage() {
               archived_at: r.archived ? (r.archivedAt || new Date().toISOString()) : null,
               assigned_to_name: r.assignedToName || null,
               assigned_to_email: r.assignedToEmail || null,
-              history: readRenewalActivity(r.id),
             });
           }),
       );
@@ -3780,6 +3796,18 @@ export default function MyRenewalsPage() {
     const notifyToEmails = (updatedRow.notifyTo || [])
       .map(e => String(e || "").trim().toLowerCase())
       .filter(e => e.includes("@"));
+    let notesPayload = updatedRow.notes || "";
+    try {
+      const rawNotes = window.localStorage.getItem(`nido_renewal_notes_${updatedRow.id}`);
+      if (rawNotes) {
+        const parsed = JSON.parse(rawNotes);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          notesPayload = JSON.stringify(parsed);
+        }
+      }
+    } catch {
+      // keep existing notesPayload
+    }
     try {
       const saved = await upsertClientRenewalInSupabase({
         id: updatedRow.supabaseId || updatedRow.id,
@@ -3807,6 +3835,7 @@ export default function MyRenewalsPage() {
         archived_at: updatedRow.archived ? (updatedRow.archivedAt || new Date().toISOString()) : null,
         assigned_to_name: updatedRow.assignedToName || null,
         assigned_to_email: updatedRow.assignedToEmail || null,
+        notes: notesPayload,
         history: readRenewalActivity(updatedRow.id),
       });
       if (saved?.id && saved.id !== updatedRow.supabaseId) {
@@ -4167,6 +4196,12 @@ export default function MyRenewalsPage() {
         history={renewalHistory}
         invoices={liveInvoices}
         isClientPortalUser={isClientPortalUser}
+        onSyncNotes={(nextNotes) => {
+          const updatedWithNotes: Renewal = { ...selectedRenewal, notes: JSON.stringify(nextNotes) };
+          setRenewals(current => current.map(item => (item.id === selectedRenewal.id ? updatedWithNotes : item)));
+          setSelectedRenewal(updatedWithNotes);
+          void persistSingleRenewalToSupabase(updatedWithNotes);
+        }}
         onBack={() => {
           setSelectedRenewal(undefined);
           setSearchParams({});
