@@ -2440,12 +2440,26 @@ function RenewalDetailsPage({
                     <tr key={`${item.subOrderId || item.id}-${index}`} className="border-b border-gray-100">
                       <td className="py-3">{index + 1}</td>
                       <td className="py-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-start gap-2">
                           <BrandMark brand={normalizeRenewalBrand(item.name)} image={item.image} />
-                          <span className="font-semibold text-gray-700">
-                            {item.name || "Not recorded"}
-                            <span className="mt-1 block w-fit rounded bg-purple-50 px-1 text-[7px] font-semibold uppercase text-purple-700">{item.productType || item.fulfillmentType || "Not recorded"}</span>
-                          </span>
+                          <div className="min-w-0">
+                            <span className="font-semibold text-gray-700">
+                              {item.name || "Not recorded"}
+                              <span className="mt-1 block w-fit rounded bg-purple-50 px-1 text-[7px] font-semibold uppercase text-purple-700">{item.productType || item.fulfillmentType || "Not recorded"}</span>
+                            </span>
+                            {item.configuration && Object.keys(item.configuration).length > 0 && (
+                              <div className="mt-1.5 space-y-0.5 text-[8px] text-gray-500">
+                                <span className="block font-semibold uppercase tracking-wide text-gray-400">Configuration</span>
+                                {Object.entries(item.configuration)
+                                  .filter(([k, v]) => String(k || "").trim() && String(v || "").trim())
+                                  .map(([k, v]) => (
+                                    <span key={k} className="block">
+                                      <span className="font-medium text-gray-600">{k}:</span> {v}
+                                    </span>
+                                  ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td>{item.productType || item.fulfillmentType || "Not recorded"}</td>
