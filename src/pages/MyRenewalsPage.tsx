@@ -1857,6 +1857,145 @@ function ApproveRenewalModal({
   );
 }
 
+function CancelRenewalConfirmModal({
+  row,
+  onClose,
+  onConfirm,
+}: {
+  row: Renewal;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+      <div className="flex w-full max-w-md flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+          <div>
+            <h2 className="text-sm font-bold text-gray-900">Cancel Draft Renewal — {row.id}</h2>
+            <p className="mt-0.5 text-xs text-gray-500">
+              {row.product} · {row.client}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="px-5 py-4 text-xs text-gray-600">
+          Are you sure you want to cancel this draft renewal? It will be removed from active renewals and moved to Archived Renewals.
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-gray-100 bg-gray-50/70 px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-lg border border-gray-200 bg-white px-4 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Keep Draft
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+          >
+            <X className="h-3.5 w-3.5" /> Cancel Renewal
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MarkRenewedConfirmModal({
+  row,
+  onClose,
+  onConfirm,
+}: {
+  row: Renewal;
+  onClose: () => void;
+  onConfirm: (notes: string) => void;
+}) {
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const trimmedNotes = notes.trim();
+  const canConfirm = trimmedNotes.length > 0;
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!canConfirm) {
+      const msg = "Please enter notes before marking this renewal as renewed.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    onConfirm(trimmedNotes);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+      <form
+        onSubmit={handleSubmit}
+        className="flex w-full max-w-lg flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+          <div>
+            <h2 className="text-sm font-bold text-gray-900">Mark as Renewed — {row.id}</h2>
+            <p className="mt-0.5 text-xs text-gray-500">
+              {row.product} · {row.client}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3 px-5 py-4">
+          <p className="text-xs text-gray-600">
+            Confirm that this subscription/license has been renewed. Please enter renewal notes below to proceed.
+          </p>
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {error}
+            </div>
+          )}
+          <div>
+            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-gray-700">
+              Renewal Notes <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              value={notes}
+              onChange={e => {
+                setNotes(e.target.value);
+                if (error) setError("");
+              }}
+              maxLength={500}
+              rows={4}
+              placeholder="Enter confirmation details, invoice/reference number, or renewal remarks..."
+              className="w-full resize-none rounded-lg border border-gray-200 p-3 text-xs outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+            />
+            <p className="mt-1 text-right text-[11px] text-gray-400">{notes.length} / 500</p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-gray-100 bg-gray-50/70 px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-lg border border-gray-200 bg-white px-4 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!canConfirm}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Check className="h-3.5 w-3.5" /> Mark as Renewed
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function RenewalDetailsPage({
   row,
   onBack,
@@ -3293,19 +3432,51 @@ export default function MyRenewalsPage() {
     return generatedRenewals;
   };
 
-  const markRenewed = (row: Renewal) => {
+  const [approvingDraftRenewal, setApprovingDraftRenewal] = useState<Renewal | null>(null);
+  const [cancellingDraftRenewal, setCancellingDraftRenewal] = useState<Renewal | null>(null);
+  const [markingRenewedRow, setMarkingRenewedRow] = useState<Renewal | null>(null);
+
+  const markRenewed = (row: Renewal, noteText: string) => {
+    const trimmedNote = noteText.trim();
+    if (!trimmedNote) return;
+    const now = new Date();
+    const dateStr =
+      now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) +
+      " " +
+      now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+    const author = user?.name || user?.email || "System";
+    try {
+      const notesKey = `nido_renewal_notes_${row.id}`;
+      const existingRaw = window.localStorage.getItem(notesKey);
+      const existing = Array.isArray(JSON.parse(existingRaw || "[]")) ? JSON.parse(existingRaw || "[]") : [];
+      window.localStorage.setItem(
+        notesKey,
+        JSON.stringify([
+          {
+            id: `n${Date.now()}`,
+            author,
+            date: dateStr,
+            text: trimmedNote,
+            visibility: "Internal Note",
+          },
+          ...existing,
+        ]),
+      );
+    } catch {
+      // Ignore storage errors
+    }
     setRenewals(current => current.filter(item => item.id !== row.id));
-    setRenewalHistory(current => [{ ...row, dueIn: `Renewed ${new Date().toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}` }, ...current]);
-    appendRenewalActivity(row.id, `Renewal ${row.id} marked as renewed.`, {
-      author: user?.name || user?.email || "System",
+    setRenewalHistory(current => [{ ...row, dueIn: `Renewed ${now.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })}` }, ...current]);
+    appendRenewalActivity(row.id, `Renewal ${row.id} marked as renewed. Note: ${trimmedNote}`, {
+      author,
       role: user?.role,
       eventType: "renewed",
     });
+    setMarkingRenewedRow(null);
     setActionMenuId(null);
     setSelectedRenewal(undefined);
+    toast.success(`Renewal ${row.id} marked as renewed.`);
   };
-
-  const [approvingDraftRenewal, setApprovingDraftRenewal] = useState<Renewal | null>(null);
 
   const buildRecipientsForRenewal = (target: Renewal): RenewalNotificationRecipient[] => {
     const recipients: RenewalNotificationRecipient[] = [];
@@ -3376,6 +3547,7 @@ export default function MyRenewalsPage() {
       role: user?.role,
       eventType: "archived",
     });
+    setCancellingDraftRenewal(null);
     setActionMenuId(null);
     setSelectedRenewal(undefined);
     if (searchParams.get("view") === "detail") {
@@ -3683,9 +3855,15 @@ export default function MyRenewalsPage() {
           setSelectedRenewal(undefined);
           editRenewal(selectedRenewal);
         }}
-        onRenew={() => markRenewed(selectedRenewal)}
+        onRenew={() => {
+          setActionMenuId(null);
+          setMarkingRenewedRow(selectedRenewal);
+        }}
         onConfirmDraft={() => confirmDraftRenewal(selectedRenewal)}
-        onCancelDraft={() => cancelDraftRenewal(selectedRenewal)}
+        onCancelDraft={() => {
+          setActionMenuId(null);
+          setCancellingDraftRenewal(selectedRenewal);
+        }}
         onRemove={() => removeRenewal(selectedRenewal)}
         onManageRenewal={() => {
           setSelectedRenewal(undefined);
@@ -3698,6 +3876,20 @@ export default function MyRenewalsPage() {
           recipients={buildRecipientsForRenewal(approvingDraftRenewal)}
           onClose={() => setApprovingDraftRenewal(null)}
           onApprove={(payload) => approveDraftWithSettings(approvingDraftRenewal, payload)}
+        />
+      )}
+      {cancellingDraftRenewal && (
+        <CancelRenewalConfirmModal
+          row={cancellingDraftRenewal}
+          onClose={() => setCancellingDraftRenewal(null)}
+          onConfirm={() => cancelDraftRenewal(cancellingDraftRenewal)}
+        />
+      )}
+      {markingRenewedRow && (
+        <MarkRenewedConfirmModal
+          row={markingRenewedRow}
+          onClose={() => setMarkingRenewedRow(null)}
+          onConfirm={(notes) => markRenewed(markingRenewedRow, notes)}
         />
       )}
       </>
@@ -4128,7 +4320,10 @@ export default function MyRenewalsPage() {
                           open={actionMenuId === row.id}
                           onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
                           onEdit={() => editRenewal(row)}
-                          onRenew={() => markRenewed(row)}
+                          onRenew={() => {
+                            setActionMenuId(null);
+                            setMarkingRenewedRow(row);
+                          }}
                           onConfirmDraft={() => confirmDraftRenewal(row)}
                           onRemove={() => removeRenewal(row)}
                         />
@@ -4175,7 +4370,10 @@ export default function MyRenewalsPage() {
                         open={actionMenuId === row.id}
                         onToggle={() => setActionMenuId(actionMenuId === row.id ? null : row.id)}
                         onEdit={() => editRenewal(row)}
-                        onRenew={() => markRenewed(row)}
+                        onRenew={() => {
+                          setActionMenuId(null);
+                          setMarkingRenewedRow(row);
+                        }}
                         onConfirmDraft={() => confirmDraftRenewal(row)}
                         onRemove={() => removeRenewal(row)}
                       />
@@ -4257,6 +4455,20 @@ export default function MyRenewalsPage() {
           recipients={buildRecipientsForRenewal(approvingDraftRenewal)}
           onClose={() => setApprovingDraftRenewal(null)}
           onApprove={(payload) => approveDraftWithSettings(approvingDraftRenewal, payload)}
+        />
+      )}
+      {cancellingDraftRenewal && (
+        <CancelRenewalConfirmModal
+          row={cancellingDraftRenewal}
+          onClose={() => setCancellingDraftRenewal(null)}
+          onConfirm={() => cancelDraftRenewal(cancellingDraftRenewal)}
+        />
+      )}
+      {markingRenewedRow && (
+        <MarkRenewedConfirmModal
+          row={markingRenewedRow}
+          onClose={() => setMarkingRenewedRow(null)}
+          onConfirm={(notes) => markRenewed(markingRenewedRow, notes)}
         />
       )}
     </div>
