@@ -1579,14 +1579,12 @@ function appendRenewalActivity(
   }
 }
 
-type DetailTab = "Order Items" | "License Details" | "Renewals" | "Downloads" | "Invoices" | "Notes" | "Activity Log";
+type DetailTab = "Order Items" | "License Details" | "Renewals" | "Notes" | "Activity Log";
 
 const DETAIL_TABS: DetailTab[] = [
   "Order Items",
   "License Details",
   "Renewals",
-  "Downloads",
-  "Invoices",
   "Notes",
   "Activity Log",
 ];
@@ -1964,13 +1962,10 @@ function RenewalDetailsPage({
             {tab === "Order Items" && <FileText className="h-3 w-3" />}
             {tab === "License Details" && <ShieldCheck className="h-3 w-3" />}
             {tab === "Renewals" && <RefreshCw className="h-3 w-3" />}
-            {tab === "Downloads" && <Download className="h-3 w-3" />}
-            {tab === "Invoices" && <Receipt className="h-3 w-3" />}
             {tab === "Activity Log" && <Activity className="h-3 w-3" />}
             {tab === "Notes" && <StickyNote className="h-3 w-3" />}
             {tab}
             {tab === "Order Items" && <span className="rounded-full bg-blue-100 px-1 text-[7px] text-blue-700">{sourceOrderItemCount}</span>}
-            {tab === "Renewals" && <span className="rounded-full bg-blue-100 px-1 text-[7px] text-blue-700">{relatedHistory.length}</span>}
             {activeTab === tab && <span className="absolute inset-x-0 bottom-[-1px] h-0.5 bg-blue-600" />}
           </button>
         ))}
@@ -2044,7 +2039,7 @@ function RenewalDetailsPage({
             <div className="grid gap-4 md:grid-cols-3">
                <div className="flex items-start gap-3"><div className="flex h-10 w-10 items-center justify-center rounded bg-purple-50 text-purple-500"><ShieldCheck className="h-5 w-5" /></div><div className="space-y-2"><DetailField label="License Type" value={row.licenseType || "Digital License"} /><DetailField label="License Model" value={sourceItem?.commercialTerms?.licenseModel || row.renewalTerm || "Subscription"} /><DetailField label="Quantity Licensed" value={row.quantity || row.seats || "1"} /><DetailField label="Vendor" value={sourceItem?.selectedVendorName || linkedPO?.vendorName || "—"} /></div></div>
                <div className="space-y-2"><DetailField label="Activation / Tenant Domain" value={sourceValue(sourceItem, ["activationDomain", "tenantDomain", "domain", "deliveryEmail"]) || provisioningDetails?.howActivated || "—"} /><DetailField label="Assigned To" value={row.assignedToName ? `${row.assignedToName} (${row.client})` : row.client} /><DetailField label="Assigned Users" value={row.quantity || row.seats || "1"} /><DetailField label="License Notes" value={row.notes || row.notificationMessage || provisioningDetails?.notes || "—"} /></div>
-               <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /><DetailField label="Next Expiry Date" value={row.dueDate ? (formatSourceDate(row.dueDate) ? wizardDateLabel(formatSourceDate(row.dueDate)) : row.dueDate) : "Not recorded"} /><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
+               <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
             </div>
             <div className="mt-3 flex justify-end"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 text-[9px] font-medium text-blue-600 hover:underline"><Download className="h-3 w-3" /> Export license record</button></div>
           </DetailCard>
@@ -2053,48 +2048,11 @@ function RenewalDetailsPage({
         <section id="renewal-detail-renewals">
           <DetailCard title="Renewal Summary">
             <div className="mb-3 flex justify-end"><button type="button" onClick={onManageRenewal} className="rounded border border-blue-200 px-2 py-1 text-[8px] font-semibold text-blue-600 hover:bg-blue-50">Manage Renewal</button></div>
-            <div className="grid gap-2 sm:grid-cols-4">
-              <div className="rounded border border-gray-100 p-2"><DetailField label="Next Renewal" value={<span className="font-bold">{row.dueDate}</span>} /><p className="mt-1 text-[8px] text-gray-400">{formatRenewalDueIn(row)}</p></div>
+            <div className="grid gap-2 sm:grid-cols-3">
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Amount (Est.)" value={<span className="font-bold">{formatCurrencyAmount(row.amount)}</span>} /><p className="mt-1 text-[8px] text-gray-400">Incl. GST</p></div>
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Status" value={<span className={`rounded-full px-1.5 py-1 text-[8px] font-semibold ${STATUS_STYLES[row.renewalStatus]}`}>{row.renewalStatus}</span>} /></div>
               <div className="rounded border border-gray-100 p-2"><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
             </div>
-          </DetailCard>
-          <DetailCard title="Renewal History">
-            <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-[9px]"><thead><tr className="border-b border-gray-100 text-left text-[8px] uppercase text-gray-400"><th className="pb-2">Renewal ID</th><th className="pb-2">Period</th><th className="pb-2">Amount</th><th className="pb-2">Status</th><th className="pb-2">Renewed On</th><th className="pb-2">Invoice</th></tr></thead><tbody>{relatedHistory.length ? relatedHistory.map(item => {
-              const renewed = item.dueIn.startsWith("Renewed");
-              return <tr key={item.id} className="border-b border-gray-100"><td className="py-2 text-blue-600">{item.id}</td><td>{item.renewalStartDate ? wizardDateLabel(item.renewalStartDate) : "Not recorded"} – {item.dueDate || "Not recorded"}</td><td>{item.amount || "Not recorded"}</td><td>{renewed ? "Renewed" : item.renewalStatus}</td><td>{renewed ? item.dueIn.replace(/^Renewed\s*/, "") : "Not recorded"}</td><td>Not linked</td></tr>;
-            }) : <tr><td colSpan={6} className="py-4 text-center text-gray-400">No completed renewal history is recorded for this product.</td></tr>}</tbody></table></div>
-            <button type="button" onClick={() => setActiveTab("Renewals")} className="mt-3 block w-full text-center text-[9px] font-medium text-blue-600 hover:underline">View all renewal history →</button>
-          </DetailCard>
-        </section>
-
-        <section id="renewal-detail-downloads">
-          <DetailCard title="Downloads">
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-2"><div className="flex items-center gap-2"><BrandMark brand={row.brand} image={row.productImage} /><div><p className="text-[9px] font-semibold text-gray-700">{row.product}</p><p className="text-[8px] text-gray-400">Generated from this saved renewal record</p></div></div><div className="flex gap-2"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[8px] text-gray-600 hover:bg-gray-50"><Download className="h-3 w-3" /> License record</button><button type="button" onClick={() => downloadRenewalFile(row, "renewal")} className="inline-flex items-center gap-1 rounded border border-gray-200 px-2 py-1 text-[8px] text-gray-600 hover:bg-gray-50"><Download className="h-3 w-3" /> Summary</button></div></div>
-              {provisioningDetails?.documentName && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-100 p-2">
-                  <div>
-                    <p className="text-[9px] font-semibold text-gray-700">{provisioningDetails.documentName}</p>
-                    <p className="text-[8px] text-gray-400">Provisioned license key / delivery document</p>
-                  </div>
-                  {provisioningDetails.secureDeliveryUrl && (
-                    <a href={provisioningDetails.secureDeliveryUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[8px] font-medium text-blue-700 hover:bg-blue-100">
-                      <Download className="h-3 w-3" /> Open Secure Download
-                    </a>
-                  )}
-                </div>
-              )}
-            </div>
-            <button type="button" onClick={() => scrollToTab("Downloads")} className="mt-3 block w-full text-center text-[9px] font-medium text-blue-600 hover:underline">View all downloads →</button>
-          </DetailCard>
-        </section>
-
-        <section id="renewal-detail-invoices">
-          <DetailCard title="Invoices">
-            <div className="overflow-x-auto"><table className="w-full min-w-[550px] text-[9px]"><thead><tr className="border-b border-gray-100 text-left text-[8px] uppercase text-gray-400"><th className="pb-2">Invoice ID</th><th className="pb-2">Invoice Date</th><th className="pb-2">Amount</th><th className="pb-2">Status</th><th className="pb-2">Due Date</th><th className="pb-2">Actions</th></tr></thead><tbody>{linkedInvoices.length ? linkedInvoices.map(invoice => <tr key={invoice.id} className="border-b border-gray-100"><td className="py-2 text-blue-600">{invoice.invoiceNumber}</td><td>{wizardDateLabel(invoice.invoiceDate)}</td><td>{invoice.grandTotal ? formatCurrencyAmount(String(invoice.grandTotal)) : "Not recorded"}</td><td>{invoice.status}</td><td>{wizardDateLabel(invoice.dueDate)}</td><td><button type="button" onClick={() => { void downloadInvoicePdf(invoice).catch(error => console.error("Could not download linked renewal invoice", error)); }} className="text-blue-600 hover:underline"><Download className="inline h-3 w-3" /> Download</button></td></tr>) : <tr><td colSpan={6} className="py-5 text-center text-gray-400">No invoice is linked to this renewal.</td></tr>}</tbody></table></div>
-            <button type="button" onClick={() => scrollToTab("Invoices")} className="mt-3 block w-full text-center text-[9px] font-medium text-blue-600 hover:underline">View all invoices →</button>
           </DetailCard>
         </section>
 
