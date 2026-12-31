@@ -1578,12 +1578,13 @@ function appendRenewalActivity(
   }
 }
 
-type DetailTab = "Order Items" | "License Details" | "Renewals" | "Notes";
+type DetailTab = "Order Items" | "License Details" | "Renewals" | "Notifications & Reminders" | "Notes";
 
 const DETAIL_TABS: DetailTab[] = [
   "Order Items",
   "License Details",
   "Renewals",
+  "Notifications & Reminders",
   "Notes",
 ];
 
@@ -1955,6 +1956,7 @@ function RenewalDetailsPage({
             {tab === "Order Items" && <FileText className="h-3 w-3" />}
             {tab === "License Details" && <ShieldCheck className="h-3 w-3" />}
             {tab === "Renewals" && <RefreshCw className="h-3 w-3" />}
+            {tab === "Notifications & Reminders" && <Bell className="h-3 w-3" />}
             {tab === "Notes" && <StickyNote className="h-3 w-3" />}
             {tab}
             {tab === "Order Items" && <span className="rounded-full bg-blue-100 px-1 text-[7px] text-blue-700">{sourceOrderItemCount}</span>}
@@ -2043,6 +2045,73 @@ function RenewalDetailsPage({
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Amount (Est.)" value={<span className="font-bold">{formatCurrencyAmount(row.amount)}</span>} /><p className="mt-1 text-[8px] text-gray-400">Incl. GST</p></div>
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Status" value={<span className={`rounded-full px-1.5 py-1 text-[8px] font-semibold ${STATUS_STYLES[row.renewalStatus]}`}>{row.renewalStatus}</span>} /></div>
+            </div>
+          </DetailCard>
+        </section>
+
+        <section id="renewal-detail-notifications-&-reminders">
+          <DetailCard title="Notifications & Reminders">
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <p className="text-[8px] font-semibold uppercase text-gray-400">Reminder Schedule</p>
+                {row.reminders && row.reminders.length > 0 ? (
+                  <div className="overflow-hidden rounded-lg border border-gray-100">
+                    <table className="w-full text-[9px]">
+                      <thead className="bg-gray-50 text-left text-[8px] uppercase text-gray-400">
+                        <tr>
+                          <th className="px-2.5 py-1.5">#</th>
+                          <th className="px-2.5 py-1.5">Days Before Expiry</th>
+                          <th className="px-2.5 py-1.5">Reminder Date</th>
+                          <th className="px-2.5 py-1.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {row.reminders.map((days, idx) => {
+                          const baseIso = formatSourceDate(row.currentExpiryDate) || formatSourceDate(row.dueDate);
+                          const daysNum = Number.parseInt(String(days), 10);
+                          const reminderIso = baseIso && Number.isFinite(daysNum)
+                            ? addDaysToIsoDate(baseIso, -daysNum)
+                            : "";
+                          return (
+                            <tr key={`${days}-${idx}`} className="border-t border-gray-100">
+                              <td className="px-2.5 py-2 text-gray-500">{idx + 1}</td>
+                              <td className="px-2.5 py-2 font-medium text-gray-700">{days} day{daysNum === 1 ? "" : "s"} before expiry</td>
+                              <td className="px-2.5 py-2 text-gray-600">{reminderIso ? wizardDateLabel(reminderIso) : "—"}</td>
+                              <td className="px-2.5 py-2">
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[8px] font-semibold text-emerald-700">
+                                  Configured
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-[9px] text-gray-500">No reminder schedule configured.</p>
+                )}
+              </div>
+              <div className="space-y-3">
+                <DetailField
+                  label="Notify To (Recipients)"
+                  value={
+                    row.notifyTo && row.notifyTo.length > 0 ? (
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {row.notifyTo.map((email) => (
+                          <span key={email} className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[8px] font-medium text-blue-700">
+                            <Mail className="h-2.5 w-2.5" /> {email}
+                          </span>
+                        ))}
+                      </div>
+                    ) : "No recipients configured"
+                  }
+                />
+                <DetailField
+                  label="Notification Message"
+                  value={row.notificationMessage?.trim() || "No custom notification message saved."}
+                />
+              </div>
             </div>
           </DetailCard>
         </section>
