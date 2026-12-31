@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Calendar, ListChecks, Upload, X, Info, Building2, User, Phone, Mail, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { addServiceRequest, peekNextId } from "@/lib/serviceRequestsStore";
-import { getClients, type StoredClient } from "@/lib/clientStore";
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
 import { getHsnCodes, getSacCodes } from "@/lib/taxEngine";
 
 // ─── Static options ────────────────────────────────────────────────────────────
@@ -101,6 +101,9 @@ export default function NewRegularPurchasePage() {
   useEffect(() => {
     const onC = () => setClients(getClients());
     const onT = () => setCategories(loadCategories());
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().then(() => setClients(getClients())).catch(() => {});
+    }
     window.addEventListener("nidoClientsUpdated", onC);
     window.addEventListener("taxEngineUpdated",   onT);
     return () => {
