@@ -1671,12 +1671,199 @@ function RenewalTypography() {
   );
 }
 
+function ApproveRenewalModal({
+  row,
+  recipients,
+  onClose,
+  onApprove,
+}: {
+  row: Renewal;
+  recipients: RenewalNotificationRecipient[];
+  onClose: () => void;
+  onApprove: (payload: { reminders: string[]; notifyTo: string[]; notificationMessage: string }) => void;
+}) {
+  const [reminders, setReminders] = useState<string[]>(() =>
+    row.reminders && row.reminders.length > 0 ? row.reminders : [""],
+  );
+  const [notifyTo, setNotifyTo] = useState<string[]>(() => row.notifyTo || []);
+  const [notificationMessage, setNotificationMessage] = useState<string>(() => row.notificationMessage || "");
+  const [error, setError] = useState("");
+
+  const cleanReminders = reminders
+    .map(r => r.trim())
+    .filter(r => /^\d+$/.test(r) && Number.parseInt(r, 10) > 0);
+  const canSave = cleanReminders.length > 0 && notifyTo.length > 0;
+
+  const toggleRecipient = (email: string) => {
+    setNotifyTo(current =>
+      current.includes(email) ? current.filter(item => item !== email) : [...current, email],
+    );
+    setError("");
+  };
+
+  const handleSave = (event: FormEvent) => {
+    event.preventDefault();
+    if (cleanReminders.length === 0) {
+      const msg = "Please enter at least one valid Reminder (days before expiry).";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (notifyTo.length === 0) {
+      const msg = "Please select at least one Notification Recipient (Notify To).";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    onApprove({
+      reminders: cleanReminders,
+      notifyTo,
+      notificationMessage: notificationMessage.trim(),
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+      <form
+        onSubmit={handleSave}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+          <div>
+            <h2 className="text-sm font-bold text-gray-900">Approve Renewal — {row.id}</h2>
+            <p className="mt-0.5 text-xs text-gray-500">
+              {row.product} · {row.client}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-gray-700">
+                Reminder Settings <span className="text-rose-500">*</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReminders(current => [...current, ""])}
+                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                <Plus className="h-3 w-3" /> Add Another Reminder
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {reminders.map((val, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <div className="flex flex-1">
+                    <input
+                      type="number"
+                      min={1}
+                      value={val}
+                      onChange={e => {
+                        const v = e.target.value;
+                        setReminders(current => current.map((item, i) => (i === idx ? v : item)));
+                        setError("");
+                      }}
+                      placeholder="e.g. 30"
+                      className="h-9 w-full rounded-l-lg border border-gray-200 px-3 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    />
+                    <span className="flex h-9 items-center rounded-r-lg border border-l-0 border-gray-200 bg-gray-50 px-2.5 text-[11px] text-gray-600">
+                      Days before expiry
+                    </span>
+                  </div>
+                  {reminders.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setReminders(current => current.filter((_, i) => i !== idx))}
+                      className="rounded-lg p-2 text-gray-400 hover:bg-rose-50 hover:text-rose-600"
+                      aria-label="Remove reminder"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="border-t border-gray-100 pt-4">
+            <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-700">
+              Notification Recipients (Notify To) <span className="text-rose-500">*</span>
+            </h3>
+            {recipients.length > 0 ? (
+              <div className="grid max-h-44 gap-2 overflow-y-auto rounded-lg border border-gray-100 p-3 sm:grid-cols-2">
+                {recipients.map(recipient => (
+                  <label key={recipient.email} className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-gray-800">
+                    <input
+                      type="checkbox"
+                      checked={notifyTo.includes(recipient.email)}
+                      onChange={() => toggleRecipient(recipient.email)}
+                      className="h-4 w-4 shrink-0 rounded border-gray-300 accent-blue-600"
+                    />
+                    <span className="truncate">{recipient.label}</span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed border-gray-300 p-3 text-xs text-gray-500">
+                No active user or contact email is available for this client.
+              </p>
+            )}
+          </div>
+
+          <div className="border-t border-gray-100 pt-4">
+            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-gray-700">
+              Notification Message (Optional)
+            </label>
+            <textarea
+              value={notificationMessage}
+              onChange={e => setNotificationMessage(e.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Enter custom reminder message..."
+              className="w-full resize-none rounded-lg border border-gray-200 p-3 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+            />
+            <p className="mt-1 text-right text-[11px] text-gray-400">{notificationMessage.length} / 500</p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-gray-100 bg-gray-50/70 px-5 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-lg border border-gray-200 bg-white px-4 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!canSave}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Check className="h-3.5 w-3.5" /> Save Details
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function RenewalDetailsPage({
   row,
   onBack,
   onEdit,
   onRenew,
   onConfirmDraft,
+  onCancelDraft,
   onRemove,
   onManageRenewal,
   sourceOrder,
@@ -1690,6 +1877,7 @@ function RenewalDetailsPage({
   onEdit: () => void;
   onRenew: () => void;
   onConfirmDraft: () => void;
+  onCancelDraft: () => void;
   onRemove: () => void;
   onManageRenewal: () => void;
   sourceOrder?: MyOrder;
@@ -2261,7 +2449,10 @@ function RenewalDetailsPage({
           <div className="flex justify-end gap-2">
             <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded border border-gray-200 px-3 py-1.5 text-[9px] font-medium text-gray-700 hover:bg-gray-50"><Pencil className="h-3 w-3" /> Edit Renewal</button>
             {row.renewalStatus === "Draft" ? (
-              <button type="button" onClick={onConfirmDraft} className="inline-flex items-center gap-1 rounded bg-blue-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-blue-700"><Check className="h-3 w-3" /> Confirm Renewal</button>
+              <>
+                <button type="button" onClick={onCancelDraft} className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-3 py-1.5 text-[9px] font-semibold text-rose-700 hover:bg-rose-100"><X className="h-3 w-3" /> Cancel Renewal</button>
+                <button type="button" onClick={onConfirmDraft} className="inline-flex items-center gap-1 rounded bg-blue-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-blue-700"><Check className="h-3 w-3" /> Approve Renewal</button>
+              </>
             ) : (
               <button type="button" onClick={onRenew} className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-[9px] font-semibold text-white hover:bg-emerald-700"><Check className="h-3 w-3" /> Mark as Renewed</button>
             )}
@@ -2309,7 +2500,7 @@ function RenewalActionMenu({
           </button>
           {row.renewalStatus === "Draft" && onConfirmDraft ? (
             <button type="button" onClick={event => { event.stopPropagation(); onConfirmDraft(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] font-medium text-blue-700 hover:bg-blue-50">
-              <Check className="h-3 w-3 text-blue-600" /> Confirm renewal
+              <Check className="h-3 w-3 text-blue-600" /> Approve renewal
             </button>
           ) : (
             <button type="button" onClick={event => { event.stopPropagation(); onRenew(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[10px] text-gray-700 hover:bg-gray-50">
@@ -2714,7 +2905,7 @@ export default function MyRenewalsPage() {
           renewalTerm: itemTenure,
           quantity: String(qtyNum),
           unitPrice: String(unitPriceNum),
-          reminders: ["30"],
+          reminders: [],
           notifyTo: [],
           createdAt: today.toISOString(),
           createdBy: assignedName || "NIDO Staff",
@@ -3114,30 +3305,88 @@ export default function MyRenewalsPage() {
     setSelectedRenewal(undefined);
   };
 
-  const confirmDraftRenewal = (row: Renewal) => {
+  const [approvingDraftRenewal, setApprovingDraftRenewal] = useState<Renewal | null>(null);
+
+  const buildRecipientsForRenewal = (target: Renewal): RenewalNotificationRecipient[] => {
+    const recipients: RenewalNotificationRecipient[] = [];
+    const addRec = (emailValue: string | undefined, name: string) => {
+      const email = String(emailValue || "").trim();
+      if (!email.includes("@")) return;
+      recipients.push({ email, label: `${name || email} · ${email}` });
+    };
+    const matchedClient = liveClients.find(c =>
+      (target.clientId && c.id === target.clientId) || c.name === target.client,
+    );
+    if (matchedClient) {
+      addRec(matchedClient.email, matchedClient.contactName || matchedClient.name);
+      addRec(matchedClient.contactEmail, matchedClient.contactName || `${matchedClient.name} Contact`);
+      addRec(matchedClient.billingEmail, `${matchedClient.name} Billing`);
+      livePortalUsers
+        .filter(pu => pu.status === "Active" && pu.clientId === matchedClient.id)
+        .forEach(pu => addRec(pu.email, pu.name));
+    }
+    liveUsers
+      .filter(u => u.status === "Active")
+      .forEach(u => addRec(u.email, u.name));
+    return Array.from(new Map(recipients.map(r => [r.email.toLowerCase(), r])).values());
+  };
+
+  const approveDraftWithSettings = (
+    row: Renewal,
+    payload: { reminders: string[]; notifyTo: string[]; notificationMessage: string },
+  ) => {
     const dueDateIso = formatSourceDate(row.dueDate) || row.dueDate;
     const dueDays = Math.ceil((new Date(`${dueDateIso}T00:00:00`).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-    const nextStatus: RenewalStatus = Number.isFinite(dueDays) ? getRenewalStatus(dueDateIso, row.reminders) : "Activated";
+    const nextStatus: RenewalStatus = Number.isFinite(dueDays) ? getRenewalStatus(dueDateIso, payload.reminders) : "Activated";
     const dueInText = Number.isFinite(dueDays)
       ? (dueDays < 0 ? `Overdue by ${Math.abs(dueDays)} days` : `Due in ${dueDays} days`)
-      : "Confirmed";
-    setRenewals(current => current.map(item =>
-      item.id === row.id
-        ? { ...item, renewalStatus: nextStatus, dueIn: dueInText }
-        : item,
-    ));
-    setSelectedRenewal(current =>
-      current && current.id === row.id
-        ? { ...current, renewalStatus: nextStatus, dueIn: dueInText }
-        : current,
+      : "Approved";
+    const patch: Partial<Renewal> = {
+      reminders: payload.reminders,
+      notifyTo: payload.notifyTo,
+      notificationMessage: payload.notificationMessage,
+      renewalStatus: nextStatus,
+      dueIn: dueInText,
+    };
+    setRenewals(current => current.map(item => (item.id === row.id ? { ...item, ...patch } : item)));
+    setSelectedRenewal(current => (current && current.id === row.id ? { ...current, ...patch } : current));
+    appendRenewalActivity(
+      row.id,
+      `Draft renewal ${row.id} approved. Status updated to ${nextStatus}. Reminders: ${payload.reminders.join(", ")} day(s) before expiry · Notify: ${payload.notifyTo.join(", ")}.`,
+      {
+        author: user?.name || user?.email || "System",
+        role: user?.role,
+        eventType: "confirmed",
+      },
     );
-    appendRenewalActivity(row.id, `Draft renewal ${row.id} confirmed. Status updated to ${nextStatus}.`, {
+    setApprovingDraftRenewal(null);
+    setActionMenuId(null);
+    toast.success(`Renewal ${row.id} approved.`);
+  };
+
+  const cancelDraftRenewal = (row: Renewal) => {
+    setRenewals(current => current.filter(item => item.id !== row.id));
+    setRenewalHistory(current => current.filter(item => item.id !== row.id));
+    setArchivedRenewals(current => [
+      { ...row, archived: true, archivedAt: new Date().toISOString() },
+      ...current.filter(item => item.id !== row.id),
+    ]);
+    appendRenewalActivity(row.id, `Draft renewal ${row.id} cancelled.`, {
       author: user?.name || user?.email || "System",
       role: user?.role,
-      eventType: "confirmed",
+      eventType: "archived",
     });
     setActionMenuId(null);
-    toast.success(`Renewal ${row.id} confirmed.`);
+    setSelectedRenewal(undefined);
+    if (searchParams.get("view") === "detail") {
+      setSearchParams({});
+    }
+    toast.success(`Draft renewal ${row.id} cancelled.`);
+  };
+
+  const confirmDraftRenewal = (row: Renewal) => {
+    setActionMenuId(null);
+    setApprovingDraftRenewal(row);
   };
 
   const removeRenewal = (row: Renewal) => {
@@ -3414,6 +3663,7 @@ export default function MyRenewalsPage() {
 
   if (selectedRenewal) {
     return (
+      <>
       <RenewalDetailsPage
         row={selectedRenewal}
         sourceOrder={liveOrders.find(order => order.id === selectedRenewal.orderId)}
@@ -3435,12 +3685,22 @@ export default function MyRenewalsPage() {
         }}
         onRenew={() => markRenewed(selectedRenewal)}
         onConfirmDraft={() => confirmDraftRenewal(selectedRenewal)}
+        onCancelDraft={() => cancelDraftRenewal(selectedRenewal)}
         onRemove={() => removeRenewal(selectedRenewal)}
         onManageRenewal={() => {
           setSelectedRenewal(undefined);
           editRenewal(selectedRenewal);
         }}
       />
+      {approvingDraftRenewal && (
+        <ApproveRenewalModal
+          row={approvingDraftRenewal}
+          recipients={buildRecipientsForRenewal(approvingDraftRenewal)}
+          onClose={() => setApprovingDraftRenewal(null)}
+          onApprove={(payload) => approveDraftWithSettings(approvingDraftRenewal, payload)}
+        />
+      )}
+      </>
     );
   }
 
@@ -3991,6 +4251,14 @@ export default function MyRenewalsPage() {
         </section>
         )}
       </main>
+      {approvingDraftRenewal && (
+        <ApproveRenewalModal
+          row={approvingDraftRenewal}
+          recipients={buildRecipientsForRenewal(approvingDraftRenewal)}
+          onClose={() => setApprovingDraftRenewal(null)}
+          onApprove={(payload) => approveDraftWithSettings(approvingDraftRenewal, payload)}
+        />
+      )}
     </div>
   );
 }
