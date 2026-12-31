@@ -1047,12 +1047,50 @@ function NewRenewalWizard({
   onStepViewChange?: (view: "new" | "success") => void;
   forceFormView?: boolean;
 }) {
+  const draftStorageKey = `nido_renewal_form_draft_${editingRenewal?.id || "new"}`;
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [values, setValues] = useState<RenewalWizardValues>(initialValues);
+  const [values, setValues] = useState<RenewalWizardValues>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.localStorage.getItem(draftStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<RenewalWizardValues>;
+          if (parsed && typeof parsed === "object") {
+            return { ...initialValues, ...parsed };
+          }
+        }
+      } catch {
+        // Fallback to initialValues
+      }
+    }
+    return initialValues;
+  });
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<RenewalWizardValues>;
+        if (parsed && typeof parsed === "object") {
+          setValues({ ...initialValues, ...parsed });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to initialValues
+    }
     setValues(initialValues);
-    setStep(1);
-  }, [initialValues, editingRenewal?.id]);
+    // Only re-initialize when switching between New vs a different Edit renewal ID
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(draftStorageKey, JSON.stringify(values));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [draftStorageKey, values]);
   const [createdRenewals, setCreatedRenewals] = useState<Renewal[]>([]);
   const selectedClientRecord = clients.find(client => client.name === values.client);
   const notificationRecipients = useMemo(() => {
@@ -1268,8 +1306,21 @@ function NewRenewalWizard({
 
   const goNext = () => setStep(current => Math.min(4, current + 1) as 1 | 2 | 3 | 4);
   const goBack = () => setStep(current => Math.max(1, current - 1) as 1 | 2 | 3 | 4);
+  const clearDraftStorage = () => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+  const handleCancelForm = () => {
+    clearDraftStorage();
+    onCancel();
+  };
   const create = () => {
     if (!canCreate) return;
+    clearDraftStorage();
     if (editingRenewal && onSaveEdit) {
       onSaveEdit(editingRenewal, values, selectedRenewalItems);
       return;
@@ -1340,8 +1391,8 @@ function NewRenewalWizard({
         </h1>
         <p className="mt-1 text-sm text-gray-500">
           {editingRenewal
-            ? "Review or update all renewal details, notifications, and summary on this page"
-            : "Fill out order selection, renewal details, notifications, and review on one page"}
+            ? "Review or update renewal details and notification settings on this page"
+            : "Fill out order selection, renewal details, and notification settings on one page"}
         </p>
 
         {!clients.length && (
@@ -1404,7 +1455,6 @@ function NewRenewalWizard({
               <div className="grid gap-y-4 gap-x-1.5 sm:grid-cols-2">
                 <WizardField label={selectedRenewalItems.length > 1 ? "Current Expiry Date (fallback)" : "Current Expiry Date"}><WizardInput type="date" min={minExpiryDate || undefined} value={values.currentExpiryDate} onChange={handleCurrentExpiryChange} /></WizardField>
                   <WizardField label="Renewal Start Date"><WizardInput type="date" min={minRenewalStartDate || undefined} value={values.renewalStartDate} onChange={handleRenewalStartChange} /></WizardField>
-                <WizardField label="Next Expiry Date"><WizardInput type="date" value={nextExpiryDate} readOnly /></WizardField>
                   <WizardField label="Renewal Term">
                     <WizardSelect value={values.renewalTerm} onChange={value => update("renewalTerm", value)}>
                       <option value="" disabled>Use saved term or select one</option>
@@ -1474,25 +1524,6 @@ function NewRenewalWizard({
                 </div>
               </div>
             </WizardCard>
-
-            <WizardCard title="4. Review & Confirm">
-              <div className="grid gap-3 text-sm sm:grid-cols-2">
-                <div className="rounded-lg bg-gray-50 p-3 space-y-1.5">
-                  <p className="text-xs font-bold uppercase text-gray-500">Order & Product</p>
-                  <p><span className="text-gray-500">Client:</span> <strong>{values.client || "—"}</strong></p>
-                  <p><span className="text-gray-500">Order / Sub-order:</span> <strong>{values.order || "—"}{values.subOrders[0] ? ` (${values.subOrders[0]})` : ""}</strong></p>
-                  <p><span className="text-gray-500">Current Expiry:</span> <strong>{wizardDateLabel(values.currentExpiryDate)}</strong></p>
-                  <p><span className="text-gray-500">Renewal Start:</span> <strong>{wizardDateLabel(values.renewalStartDate || commonSourceStartDate)}</strong></p>
-                </div>
-                <div className="rounded-lg bg-gray-50 p-3 space-y-1.5">
-                  <p className="text-xs font-bold uppercase text-gray-500">Renewal & Notifications</p>
-                  <p><span className="text-gray-500">Renewal Term:</span> <strong>{values.renewalTerm || commonSourceTerm || "—"}</strong></p>
-                  <p><span className="text-gray-500">Expected Amount:</span> <strong>{formatCurrencyAmount(String(estimatedAmount))}</strong></p>
-                  <p><span className="text-gray-500">Reminders:</span> <strong>{values.reminders.filter(Boolean).map(r => `${r}d`).join(", ") || "—"}</strong></p>
-                  <p><span className="text-gray-500">Notify To:</span> <strong>{values.notifyTo.join(", ") || "—"}</strong></p>
-                </div>
-              </div>
-            </WizardCard>
           </div>
           <div className="xl:sticky xl:top-6 xl:self-start">
             {sidebar}
@@ -1500,7 +1531,7 @@ function NewRenewalWizard({
         </div>
 
         <div className="mt-5 flex items-center justify-between gap-3">
-          <button type="button" onClick={onCancel} className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"><ArrowLeft className="h-4 w-4" /> Cancel</button>
+          <button type="button" onClick={handleCancelForm} className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50"><ArrowLeft className="h-4 w-4" /> Cancel</button>
           <button type="button" onClick={create} disabled={!canCreate} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"><Check className="h-4 w-4" /> {editingRenewal ? (editingRenewal.renewalStatus === "Draft" ? "Confirm & Save Renewal" : "Save Renewal") : "Create Renewal"}</button>
         </div>
       </div>
