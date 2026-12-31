@@ -188,7 +188,6 @@ const TABS = [
   "Upcoming Renewals",
   "Renewal History",
   "Expiring Soon",
-  "Auto Renewals",
 ] as const;
 
 const LEGACY_SAMPLE_RENEWAL_SIGNATURES = new Set([
@@ -299,7 +298,6 @@ function exportRenewals(rows: Renewal[]) {
     "Due Date",
     "Amount",
     "Renewal Status",
-    "Auto Renew",
   ];
   const values = rows.map((row) => [
     row.id,
@@ -309,7 +307,6 @@ function exportRenewals(rows: Renewal[]) {
     row.dueDate,
     row.amount,
     row.renewalStatus,
-    row.autoRenew,
   ]);
   const csv = [headings, ...values]
     .map((line) => line.map((value) => `"${value.replaceAll('"', '""')}"`).join(","))
@@ -504,13 +501,6 @@ function RenewalFormModal({
           <label>
             <span className="mb-1 block text-[10px] font-semibold text-gray-600">Amount</span>
             <input required value={form.amount} onChange={event => update("amount", event.target.value)} placeholder="₹0.00" className="h-9 w-full rounded-lg border border-gray-200 px-3 text-xs outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100" />
-          </label>
-          <label>
-            <span className="mb-1 block text-[10px] font-semibold text-gray-600">Auto Renew</span>
-            <select value={form.autoRenew} onChange={event => update("autoRenew", event.target.value as AutoRenew)} className="h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-xs outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100">
-              <option>Enabled</option>
-              <option>Disabled</option>
-            </select>
           </label>
         </div>
         <div className="mt-5 flex justify-end gap-2">
@@ -1014,7 +1004,7 @@ function RenewalProductSummary({
         <p className="text-xs text-gray-500">(Inclusive of applicable taxes)</p>
       </div>
       <div className="mt-5 rounded-lg bg-blue-50 p-3 text-xs text-blue-900">
-        <div className="flex items-start gap-2"><Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" /><div><p className="font-semibold">Reminder & Auto Renewal</p><p className="mt-1 text-blue-800">Reminder and auto-renew preferences are saved with this renewal. Automatic messages are not sent from this screen.</p></div></div>
+        <div className="flex items-start gap-2"><Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" /><div><p className="font-semibold">Reminder Settings</p><p className="mt-1 text-blue-800">Reminder preferences are saved with this renewal. Automatic messages are not sent from this screen.</p></div></div>
       </div>
     </aside>
   );
@@ -1487,7 +1477,6 @@ function NewRenewalWizard({
                 <WizardField label="Contract No."><WizardInput value={values.contractNo} onChange={value => update("contractNo", value)} /></WizardField>
                 <WizardField label="Purchase Order No. (Optional)"><WizardInput value={values.purchaseOrderNo} onChange={value => update("purchaseOrderNo", value)} placeholder="Enter PO number" /></WizardField>
               </div>
-              <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4"><div className="flex items-start justify-between gap-4"><div><h3 className="text-sm font-bold text-gray-900">Auto Renewal (Optional)</h3><p className="mt-1 text-sm font-semibold text-gray-800">Enable Auto Renewal</p><p className="text-xs text-gray-500">This preference is saved on the renewal record; it does not place an order automatically.</p></div><button type="button" aria-pressed={values.autoRenew} onClick={() => update("autoRenew", !values.autoRenew)} className={`relative mt-1 h-6 w-11 rounded-full transition-colors ${values.autoRenew ? "bg-blue-600" : "bg-gray-300"}`}><span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${values.autoRenew ? "translate-x-6" : "translate-x-1"}`} /></button></div></div>
               <div className="mt-4">
                 <label className="mb-1.5 block text-xs font-semibold text-gray-700">Renewal Summary Note (Optional)</label>
                 <textarea value={values.notes} onChange={event => update("notes", event.target.value)} maxLength={200} placeholder="Add any additional notes, special terms or instructions..." className="min-h-[76px] w-full resize-none rounded-lg border border-gray-200 p-3 text-sm outline-none placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
@@ -1607,7 +1596,7 @@ function formatCurrencyAmount(value: string): string {
 function downloadRenewalFile(row: Renewal, type: "license" | "renewal") {
   const contents = type === "license"
     ? `Renewal License Details\n\nRenewal ID: ${row.id}\nProduct: ${row.product}\nClient: ${row.client}\nLicense type: ${row.licenseType || "Not recorded"}\nQuantity: ${row.quantity || row.seats || "Not recorded"}\nOrder ID: ${row.orderId || "Not recorded"}\nSub-order ID: ${row.subOrderId || "Not recorded"}\nCurrent expiry: ${row.currentExpiryDate || "Not recorded"}\nRenewal start: ${row.renewalStartDate || "Not recorded"}\n`
-    : `Renewal Summary\n\nRenewal ID: ${row.id}\nProduct: ${row.product}\nClient: ${row.client}\nNext renewal: ${row.dueDate || "Not recorded"}\nRenewal amount: ${row.amount || "Not recorded"}\nStatus: ${row.renewalStatus}\nAuto renewal preference: ${row.autoRenew}\n`;
+    : `Renewal Summary\n\nRenewal ID: ${row.id}\nProduct: ${row.product}\nClient: ${row.client}\nNext renewal: ${row.dueDate || "Not recorded"}\nRenewal amount: ${row.amount || "Not recorded"}\nStatus: ${row.renewalStatus}\n`;
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));
   link.download = `${row.id}-${type}-details.txt`;
@@ -2042,7 +2031,7 @@ function RenewalDetailsPage({
             <div className="grid gap-4 md:grid-cols-3">
                <div className="flex items-start gap-3"><div className="flex h-10 w-10 items-center justify-center rounded bg-purple-50 text-purple-500"><ShieldCheck className="h-5 w-5" /></div><div className="space-y-2"><DetailField label="License Type" value={row.licenseType || "Digital License"} /><DetailField label="License Model" value={sourceItem?.commercialTerms?.licenseModel || row.renewalTerm || "Subscription"} /><DetailField label="Quantity Licensed" value={row.quantity || row.seats || "1"} /><DetailField label="Vendor" value={sourceItem?.selectedVendorName || linkedPO?.vendorName || "—"} /></div></div>
                <div className="space-y-2"><DetailField label="Activation / Tenant Domain" value={sourceValue(sourceItem, ["activationDomain", "tenantDomain", "domain", "deliveryEmail"]) || provisioningDetails?.howActivated || "—"} /><DetailField label="Assigned To" value={row.assignedToName ? `${row.assignedToName} (${row.client})` : row.client} /><DetailField label="Assigned Users" value={row.quantity || row.seats || "1"} /><DetailField label="License Notes" value={row.notes || row.notificationMessage || provisioningDetails?.notes || "—"} /></div>
-               <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
+               <div className="space-y-2"><DetailField label="Renewal Start Date" value={row.renewalStartDate ? wizardDateLabel(row.renewalStartDate) : "Not recorded"} /><DetailField label="Current Expiry Date" value={row.currentExpiryDate ? wizardDateLabel(row.currentExpiryDate) : "Not recorded"} /></div>
             </div>
             <div className="mt-3 flex justify-end"><button type="button" onClick={() => downloadRenewalFile(row, "license")} className="inline-flex items-center gap-1 text-[9px] font-medium text-blue-600 hover:underline"><Download className="h-3 w-3" /> Export license record</button></div>
           </DetailCard>
@@ -2051,10 +2040,9 @@ function RenewalDetailsPage({
         <section id="renewal-detail-renewals">
           <DetailCard title="Renewal Summary">
             <div className="mb-3 flex justify-end"><button type="button" onClick={onManageRenewal} className="rounded border border-blue-200 px-2 py-1 text-[8px] font-semibold text-blue-600 hover:bg-blue-50">Manage Renewal</button></div>
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2">
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Amount (Est.)" value={<span className="font-bold">{formatCurrencyAmount(row.amount)}</span>} /><p className="mt-1 text-[8px] text-gray-400">Incl. GST</p></div>
               <div className="rounded border border-gray-100 p-2"><DetailField label="Renewal Status" value={<span className={`rounded-full px-1.5 py-1 text-[8px] font-semibold ${STATUS_STYLES[row.renewalStatus]}`}>{row.renewalStatus}</span>} /></div>
-              <div className="rounded border border-gray-100 p-2"><DetailField label="Auto Renewal" value={row.autoRenew || "Not recorded"} /></div>
             </div>
           </DetailCard>
         </section>
@@ -2963,17 +2951,6 @@ export default function MyRenewalsPage() {
         setPage(1);
       },
     },
-    {
-      label: "Auto Renewals",
-      value: renewals.filter(row => row.autoRenew === "Enabled").length,
-      note: "Enabled",
-      icon: Repeat2,
-      iconClass: "bg-purple-50 text-purple-600",
-      onClick: () => {
-        setActiveTab("Auto Renewals");
-        setPage(1);
-      },
-    },
   ];
 
   const saveRenewal = (values: RenewalFormValues) => {
@@ -3533,15 +3510,6 @@ export default function MyRenewalsPage() {
               }}
             />
             <SelectField
-              label="Status"
-              value={status}
-              options={["All Statuses", "Enabled", "Disabled"]}
-              onChange={(value) => {
-                setStatus(value);
-                setPage(1);
-              }}
-            />
-            <SelectField
               label="Renewal Status"
               value={renewalStatus}
               options={["All", "Draft", "Activated", "Due Soon", "Overdue"]}
@@ -3585,18 +3553,6 @@ export default function MyRenewalsPage() {
               {filtersOpen && (
                 <div className="absolute right-0 top-9 z-20 w-56 rounded-lg border border-gray-200 bg-white p-3 text-[10px] text-gray-600 shadow-xl">
                   <p className="font-semibold text-gray-800">Additional filters</p>
-                  <label className="mt-3 flex cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={autoRenewOnly}
-                      onChange={event => {
-                        setAutoRenewOnly(event.target.checked);
-                        setPage(1);
-                      }}
-                      className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span>Show auto-renew enabled only</span>
-                  </label>
                   <button
                     type="button"
                     onClick={() => {
@@ -3727,14 +3683,13 @@ export default function MyRenewalsPage() {
           <div className="w-full overflow-visible">
             <table className="renewal-list-table text-[10px]">
               <colgroup>
-                <col style={{ width: "9%" }} />
-                <col style={{ width: "18%" }} />
-                <col style={{ width: "14%" }} />
+                <col style={{ width: "10%" }} />
+                <col style={{ width: "21%" }} />
+                <col style={{ width: "16%" }} />
+                <col style={{ width: "13%" }} />
                 <col style={{ width: "12%" }} />
-                <col style={{ width: "11%" }} />
                 <col style={{ width: "10%" }} />
                 <col style={{ width: "11%" }} />
-                <col style={{ width: "8%" }} />
                 {!isClientPortalUser && <col style={{ width: "7%" }} />}
               </colgroup>
               <thead>
@@ -3778,7 +3733,6 @@ export default function MyRenewalsPage() {
                   </th>
                   <th className="px-3 text-left">Amount</th>
                   <th className="px-3 text-left">Renewal Status</th>
-                  <th className="px-3 text-left">Auto Renew</th>
                   {!isClientPortalUser && <th className="px-2 text-center">Actions</th>}
                 </tr>
               </thead>
@@ -3838,16 +3792,6 @@ export default function MyRenewalsPage() {
                         {row.renewalStatus}
                       </span>
                     </td>
-                    <td className="px-3 align-middle">
-                      <span className={`inline-flex items-center gap-1 text-[9px] font-medium ${row.autoRenew === "Enabled" ? "text-gray-700" : "text-gray-500"}`}>
-                        {row.autoRenew === "Enabled" ? (
-                          <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                        ) : (
-                          <CheckCircle2 className="h-3 w-3 text-gray-400" />
-                        )}
-                        {row.autoRenew}
-                      </span>
-                    </td>
                     {!isClientPortalUser && (
                       <td className="px-2 text-center align-middle">
                         <RenewalActionMenu
@@ -3865,7 +3809,7 @@ export default function MyRenewalsPage() {
                 ))}
                 {visibleRows.length === 0 && (
                   <tr>
-                    <td colSpan={isClientPortalUser ? 8 : 9} className="h-40 text-center text-xs text-gray-400">
+                    <td colSpan={isClientPortalUser ? 7 : 8} className="h-40 text-center text-xs text-gray-400">
                       No renewals match the selected filters
                     </td>
                   </tr>
@@ -3919,7 +3863,6 @@ export default function MyRenewalsPage() {
                     <div><span className="block text-gray-400">Due date</span><span className="font-medium text-gray-700">{row.dueDate}</span></div>
                     <div><span className="block text-gray-400">Amount</span><span className="font-semibold text-gray-800">{row.amount}</span></div>
                     <div><span className="block text-gray-400">Renewal</span><span className={`font-medium ${row.renewalStatus === "Overdue" ? "text-rose-600" : "text-amber-600"}`}>{row.dueIn}</span></div>
-                    <div><span className="block text-gray-400">Auto renew</span><span className="font-medium text-gray-700">{row.autoRenew}</span></div>
                   </div>
                 </article>
               ))}
