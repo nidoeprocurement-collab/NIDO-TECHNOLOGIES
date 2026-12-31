@@ -1084,7 +1084,9 @@ function NewRenewalWizard({
     }
   }, [draftStorageKey, values]);
   const [createdRenewals, setCreatedRenewals] = useState<Renewal[]>([]);
+  const [extraEmailInput, setExtraEmailInput] = useState("");
   const selectedClientRecord = clients.find(client => client.name === values.client);
+  const selectedOrder = orders.find(order => order.id === values.order);
   const notificationRecipients = useMemo(() => {
     const recipients: RenewalNotificationRecipient[] = [];
     const addRecipient = (emailValue: string | undefined, name: string) => {
@@ -1093,16 +1095,61 @@ function NewRenewalWizard({
       recipients.push({ email, label: `${name || email} · ${email}` });
     };
 
-    internalUsers
-      .filter(user => String(user.status || "").toLowerCase() === "active")
-      .forEach(user => addRecipient(user.email, user.name));
-    addRecipient(selectedClientRecord?.email, selectedClientRecord?.name || "Client contact");
-    portalUsers
-      .filter(user =>
-        user.clientId === selectedClientRecord?.id &&
-        String(user.status || "").toLowerCase() === "active",
-      )
-      .forEach(user => addRecipient(user.email, user.name));
+    if (selectedClientRecord) {
+      addRecipient(
+        selectedClientRecord.email,
+        selectedClientRecord.contactName || `${selectedClientRecord.name} (Client Admin)`,
+      );
+      addRecipient(
+        selectedClientRecord.contactEmail,
+        selectedClientRecord.contactName || `${selectedClientRecord.name} Contact`,
+      );
+      addRecipient(
+        selectedClientRecord.billingEmail,
+        `${selectedClientRecord.name} Billing`,
+      );
+      portalUsers
+        .filter(pu =>
+          pu.clientId === selectedClientRecord.id &&
+          String(pu.status || "").toLowerCase() === "active",
+        )
+        .forEach(pu => addRecipient(pu.email, pu.name));
+    }
+
+    if (selectedOrder) {
+      addRecipient(
+        selectedOrder.requesterEmail,
+        selectedOrder.requester ? `${selectedOrder.requester} (Order Creator)` : "Order Creator",
+      );
+      if (!selectedOrder.requesterEmail && (selectedOrder.requesterId || selectedOrder.requester)) {
+        const matchedCreator =
+          internalUsers.find(
+            u =>
+              String(u.status || "").toLowerCase() === "active" &&
+              ((selectedOrder.requesterId && u.id === selectedOrder.requesterId) ||
+                (selectedOrder.requester &&
+                  u.name.trim().toLowerCase() === selectedOrder.requester.trim().toLowerCase())),
+          ) ||
+          portalUsers.find(
+            pu =>
+              String(pu.status || "").toLowerCase() === "active" &&
+              ((selectedOrder.requesterId && pu.id === selectedOrder.requesterId) ||
+                (selectedOrder.requester &&
+                  pu.name.trim().toLowerCase() === selectedOrder.requester.trim().toLowerCase())),
+          );
+        if (matchedCreator) {
+          addRecipient(matchedCreator.email, `${matchedCreator.name} (Order Creator)`);
+        }
+      }
+    }
+
+    // Include any manually added extra email addresses already in values.notifyTo
+    values.notifyTo.forEach(extra => {
+      const trimmed = String(extra || "").trim();
+      if (trimmed.includes("@")) {
+        addRecipient(trimmed, "Extra Recipient");
+      }
+    });
 
     const uniqueRecipients = new Map<string, RenewalNotificationRecipient>();
     recipients.forEach(recipient => {
@@ -1110,8 +1157,7 @@ function NewRenewalWizard({
       if (!uniqueRecipients.has(key)) uniqueRecipients.set(key, recipient);
     });
     return Array.from(uniqueRecipients.values());
-  }, [internalUsers, portalUsers, selectedClientRecord]);
-  const selectedOrder = orders.find(order => order.id === values.order);
+  }, [internalUsers, portalUsers, selectedClientRecord, selectedOrder, values.notifyTo]);
   const selectedSubOrders = selectedOrder?.subOrders.filter(subOrder => values.subOrders.includes(subOrder.id)) || [];
   const selectedRenewalItems = selectedSubOrders.flatMap(subOrder =>
     subOrder.products.map(product => ({ subOrderId: subOrder.id, product })),
@@ -1144,8 +1190,21 @@ function NewRenewalWizard({
     ),
   );
   const hasLiveRecipients = values.notifyTo.length > 0 && values.notifyTo.every(email =>
-    notificationRecipients.some(recipient => recipient.email.toLowerCase() === email.toLowerCase()),
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim()),
   );
+
+  const handleAddExtraEmail = () => {
+    const cleaned = extraEmailInput.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      toast.error("Please enter a valid email address.");
+      return;
+    }
+    const alreadySelected = values.notifyTo.some(e => e.toLowerCase() === cleaned.toLowerCase());
+    if (!alreadySelected) {
+      update("notifyTo", [...values.notifyTo, cleaned]);
+    }
+    setExtraEmailInput("");
+  };
   const estimatedAmount = selectedRenewalItems.reduce((total, { product }) => {
     const quantity = Number(renewalProductQuantity(product, values, selectedRenewalItems.length)) || 0;
     const unitPrice = Number(renewalProductUnitPrice(product, values, selectedRenewalItems.length)) || 0;
@@ -1507,6 +1566,28 @@ function NewRenewalWizard({
                   ) : (
                     <p className="rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-500">No active user or contact email is available for the selected client.</p>
                   )}
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <input
+                      type="email"
+                      value={extraEmailInput}
+                      onChange={e => setExtraEmailInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddExtraEmail();
+                        }
+                      }}
+                      placeholder="Add extra email address (e.g. finance@client.com)"
+                      className="h-9 flex-1 rounded-lg border border-gray-200 px-3 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddExtraEmail}
+                      className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Email
+                    </button>
+                  </div>
                 </div>
                 <div className="border-t border-gray-100 pt-4">
                   <label className="mb-1.5 block text-xs font-semibold text-gray-700">Notification Message (Optional)</label>
@@ -1688,8 +1769,36 @@ function ApproveRenewalModal({
     row.reminders && row.reminders.length > 0 ? row.reminders : [""],
   );
   const [notifyTo, setNotifyTo] = useState<string[]>(() => row.notifyTo || []);
+  const [extraEmailInput, setExtraEmailInput] = useState("");
   const [notificationMessage, setNotificationMessage] = useState<string>(() => row.notificationMessage || "");
   const [error, setError] = useState("");
+
+  const mergedRecipients = useMemo(() => {
+    const map = new Map<string, RenewalNotificationRecipient>();
+    recipients.forEach(r => map.set(r.email.toLowerCase(), r));
+    notifyTo.forEach(email => {
+      const trimmed = String(email || "").trim();
+      if (trimmed.includes("@") && !map.has(trimmed.toLowerCase())) {
+        map.set(trimmed.toLowerCase(), { email: trimmed, label: `Extra Recipient · ${trimmed}` });
+      }
+    });
+    return Array.from(map.values());
+  }, [recipients, notifyTo]);
+
+  const handleAddExtraEmail = () => {
+    const cleaned = extraEmailInput.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      const msg = "Please enter a valid email address.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (!notifyTo.some(e => e.toLowerCase() === cleaned.toLowerCase())) {
+      setNotifyTo(current => [...current, cleaned]);
+    }
+    setExtraEmailInput("");
+    setError("");
+  };
 
   const cleanReminders = reminders
     .map(r => r.trim())
@@ -1801,9 +1910,9 @@ function ApproveRenewalModal({
             <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-700">
               Notification Recipients (Notify To) <span className="text-rose-500">*</span>
             </h3>
-            {recipients.length > 0 ? (
+            {mergedRecipients.length > 0 ? (
               <div className="grid max-h-44 gap-2 overflow-y-auto rounded-lg border border-gray-100 p-3 sm:grid-cols-2">
-                {recipients.map(recipient => (
+                {mergedRecipients.map(recipient => (
                   <label key={recipient.email} className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-gray-800">
                     <input
                       type="checkbox"
@@ -1817,9 +1926,31 @@ function ApproveRenewalModal({
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-gray-300 p-3 text-xs text-gray-500">
-                No active user or contact email is available for this client.
+                No active user or contact email is available for this client. Add an extra email below.
               </p>
             )}
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="email"
+                value={extraEmailInput}
+                onChange={e => setExtraEmailInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddExtraEmail();
+                  }
+                }}
+                placeholder="Add extra email address (e.g. finance@client.com)"
+                className="h-9 flex-1 rounded-lg border border-gray-200 px-3 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              />
+              <button
+                type="button"
+                onClick={handleAddExtraEmail}
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Email
+              </button>
+            </div>
           </div>
 
           <div className="border-t border-gray-100 pt-4">
@@ -3557,16 +3688,40 @@ export default function MyRenewalsPage() {
       (target.clientId && c.id === target.clientId) || c.name === target.client,
     );
     if (matchedClient) {
-      addRec(matchedClient.email, matchedClient.contactName || matchedClient.name);
+      addRec(matchedClient.email, matchedClient.contactName || `${matchedClient.name} (Client Admin)`);
       addRec(matchedClient.contactEmail, matchedClient.contactName || `${matchedClient.name} Contact`);
       addRec(matchedClient.billingEmail, `${matchedClient.name} Billing`);
       livePortalUsers
         .filter(pu => pu.status === "Active" && pu.clientId === matchedClient.id)
         .forEach(pu => addRec(pu.email, pu.name));
     }
-    liveUsers
-      .filter(u => u.status === "Active")
-      .forEach(u => addRec(u.email, u.name));
+    const relatedOrder = liveOrders.find(o => o.id === target.orderId);
+    if (relatedOrder) {
+      addRec(
+        relatedOrder.requesterEmail,
+        relatedOrder.requester ? `${relatedOrder.requester} (Order Creator)` : "Order Creator",
+      );
+      if (!relatedOrder.requesterEmail && (relatedOrder.requesterId || relatedOrder.requester)) {
+        const matchedCreator =
+          liveUsers.find(
+            u =>
+              u.status === "Active" &&
+              ((relatedOrder.requesterId && u.id === relatedOrder.requesterId) ||
+                (relatedOrder.requester &&
+                  u.name.trim().toLowerCase() === relatedOrder.requester.trim().toLowerCase())),
+          ) ||
+          livePortalUsers.find(
+            pu =>
+              pu.status === "Active" &&
+              ((relatedOrder.requesterId && pu.id === relatedOrder.requesterId) ||
+                (relatedOrder.requester &&
+                  pu.name.trim().toLowerCase() === relatedOrder.requester.trim().toLowerCase())),
+          );
+        if (matchedCreator) {
+          addRec(matchedCreator.email, `${matchedCreator.name} (Order Creator)`);
+        }
+      }
+    }
     return Array.from(new Map(recipients.map(r => [r.email.toLowerCase(), r])).values());
   };
 
