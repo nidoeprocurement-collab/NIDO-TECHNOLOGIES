@@ -1432,7 +1432,7 @@ function UpdateStatusDropdown({ current, onChange }: { current: string; onChange
 }
 
 // ── Convert StoredPO → detail page shape ──────────────────────────────────────
-function storedPOToDetail(po: StoredPO) {
+function storedPOToDetail(po: StoredPO, masterOrder?: { cartItems?: any[] } | null) {
   const fmtINR = (n: number) =>
     "₹ " + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const dateObj = new Date(po.createdOn);
@@ -1491,7 +1491,7 @@ function storedPOToDetail(po: StoredPO) {
     items:
       po.items && po.items.length > 0
         ? po.items.map((li, i) => {
-          const orderItemMatch = (linkedMasterOrder?.cartItems || []).find(
+          const orderItemMatch = (masterOrder?.cartItems || []).find(
             (ci) =>
               (li.subOrderId && ci.subOrderId === li.subOrderId) ||
               (li.productCode && (ci.skuCode === li.productCode || ci.masterProductCode === li.productCode)) ||
@@ -1607,12 +1607,12 @@ export default function VendorOrderDetailPage() {
   const [isSavingPO, setIsSavingPO] = useState(false);
 
   const realPO: StoredPO | undefined = getPOByNumber(poKey);
-  const initialData = realPO
-    ? storedPOToDetail(realPO)
-    : { ...PO_DATA.default, poNumber: poKey };
   const linkedMasterOrder = masterOrders.find(order =>
-    order.id === (realPO?.orderId || initialData.linkedMasterOrder),
+    order.id === (realPO?.orderId || PO_DATA.default.linkedMasterOrder),
   );
+  const initialData = realPO
+    ? storedPOToDetail(realPO, linkedMasterOrder)
+    : { ...PO_DATA.default, poNumber: poKey };
   const [hydratedMasterOrder, setHydratedMasterOrder] = useState<any | null>(null);
   const [confirmingPO, setConfirmingPO] = useState(false);
   const [confirmNowMs, setConfirmNowMs] = useState(() => Date.now());
