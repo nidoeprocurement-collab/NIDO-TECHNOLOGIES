@@ -67,6 +67,7 @@ export const DEFAULT_CHECKOUT: CheckoutData = {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -93,6 +94,9 @@ import { NotificationProvider } from "@/contexts/NotificationContext";
 import { RealtimeSyncManager } from "@/lib/realtimeSync";
 import { OrganizationProvider } from "@/contexts/OrganizationContext";
 import { PageMetaProvider } from "@/contexts/PageMetaContext";
+import { isCatalogHydrated } from "@/lib/catalogStore";
+import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
+import { hydrateClientsFromSupabase, isClientsHydrated } from "@/lib/clientStore";
 import AppLayout from "@/components/layout/AppLayout";
 import PageErrorBoundary from "@/components/shared/PageErrorBoundary";
 import { AccessDeniedPage } from "@/components/auth/AuthPages";
@@ -369,6 +373,16 @@ function AppRoutes() {
   const { isAuthenticated, isLoading, accessDenied, isPasswordRecovery } = useAuth();
   const { isLoading: settingsLoading } = useConfig();
   const location = useLocation();
+
+  useEffect(() => {
+    if (!isAuthenticated || isLoading) return;
+    if (!isCatalogHydrated()) {
+      void hydrateMasterCatalogueFromSupabase().catch(() => {});
+    }
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase().catch(() => {});
+    }
+  }, [isAuthenticated, isLoading]);
 
   if (isLoading || settingsLoading) {
     return (

@@ -33,7 +33,8 @@ import { dispatchPlatformEmail } from "@/lib/emailDispatchApi";
 import { derivePOFulfillmentStatus, promoteOrderSubItemsToProcessingForPO } from "@/lib/orderFulfillmentStatus";
 import ProductConfigurationSummary from "@/components/shared/ProductConfigurationSummary";
 import { getProductSpecLines } from "@/lib/productConfiguration";
-import { getCatalogProducts, normalizeCatalogProductName } from "@/lib/catalogStore";
+import { getCatalogProducts, isCatalogHydrated, normalizeCatalogProductName } from "@/lib/catalogStore";
+import { hydrateMasterCatalogueFromSupabase } from "@/lib/masterCatalogueApi";
 import { useMyOrders, isOrderAssignmentCompleted } from "@/contexts/MyOrdersContext";
 import { appendOrderActivity, createActivityNote, getActivityActor } from "@/lib/orderActivityStore";
 import { toast } from "sonner";
@@ -1614,6 +1615,18 @@ export default function VendorOrderDetailPage() {
     ? storedPOToDetail(realPO, linkedMasterOrder)
     : { ...PO_DATA.default, poNumber: poKey };
   const [hydratedMasterOrder, setHydratedMasterOrder] = useState<any | null>(null);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+
+  useEffect(() => {
+    const onCatalogUpdate = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener("catalogUpdated", onCatalogUpdate);
+    if (!isCatalogHydrated()) {
+      void hydrateMasterCatalogueFromSupabase()
+        .then(() => setCatalogVersion((v) => v + 1))
+        .catch(() => {});
+    }
+    return () => window.removeEventListener("catalogUpdated", onCatalogUpdate);
+  }, []);
   const [confirmingPO, setConfirmingPO] = useState(false);
   const [confirmNowMs, setConfirmNowMs] = useState(() => Date.now());
   const effectiveMasterOrder = linkedMasterOrder || hydratedMasterOrder;
@@ -2007,7 +2020,7 @@ export default function VendorOrderDetailPage() {
         setPoLoadState("missing");
         return;
       }
-      const data = storedPOToDetail(po);
+      const data = storedPOToDetail(po, effectiveMasterOrder);
       setOrderStatus(data.status);
       setItems(data.items);
       setDocuments(data.documents);
@@ -2178,7 +2191,7 @@ export default function VendorOrderDetailPage() {
     const refreshFromStore = () => {
       const latest = getPOByNumber(poKey);
       if (!latest) return;
-      const data = storedPOToDetail(latest);
+      const data = storedPOToDetail(latest, effectiveMasterOrder);
       setOrderStatus(data.status);
       setItems(data.items);
       if (data.documents.length > 0) setDocuments(data.documents);
@@ -2200,7 +2213,63 @@ export default function VendorOrderDetailPage() {
     };
   }, [poKey]);
 
-  const filteredItems = items.filter(it =>
+  const enrichedItems = useMemo(() => {
+    const catalogProducts = getCatalogProducts();
+    const orderItems = effectiveMasterOrder?.cartItems || [];
+    return items.map((it) => {
+      const orderItemMatch = orderItems.find(
+        (ci: any) =>
+          (it.subOrderId && ci.subOrderId === it.subOrderId) ||
+          (it.productCode && (ci.skuCode === it.productCode || ci.masterProductCode === it.productCode)) ||
+          normalizeCatalogProductName(ci.name) === normalizeCatalogProductName(it.name),
+      );
+      const catalogMatch = catalogProducts.find(
+        (cp) =>
+          (it.productCode && (cp.skuCode === it.productCode || cp.masterProductCode === it.productCode)) ||
+          normalizeCatalogProductName(cp.productName) === normalizeCatalogProductName(it.name),
+      );
+      const catalogSpecs = [
+        ...(catalogMatch?.specifications || []).map((s) => {
+          const label = String(s.specification || "").trim();
+          const val = [s.value, s.unit].filter(Boolean).join(" ").trim();
+          return label && val ? `${label}: ${val}` : val || label;
+        }),
+        ...(catalogMatch?.generalSpecs || []).map((s) => {
+          const label = String(s.category || "").trim();
+          const val = String(s.attributeValue || "").trim();
+          return label && val ? `${label}: ${val}` : val || label;
+        }),
+      ].filter(Boolean);
+      const specs =
+        Array.isArray(it.specs) && it.specs.length > 0
+          ? it.specs
+          : Array.isArray(orderItemMatch?.specs) && orderItemMatch.specs.length > 0
+            ? orderItemMatch.specs
+            : catalogSpecs;
+      const configuration =
+        it.configuration && Object.keys(it.configuration).length > 0
+          ? it.configuration
+          : orderItemMatch?.configuration || {};
+      return {
+        ...it,
+        category: it.category || orderItemMatch?.category || catalogMatch?.category || "",
+        productCode:
+          it.productCode ||
+          orderItemMatch?.masterProductCode ||
+          orderItemMatch?.skuCode ||
+          catalogMatch?.masterProductCode ||
+          catalogMatch?.skuCode ||
+          "",
+        description: it.description || orderItemMatch?.description || catalogMatch?.description || "",
+        specs,
+        configuration,
+        configurationPriceAdjustment:
+          it.configurationPriceAdjustment || orderItemMatch?.configurationPriceAdjustment || 0,
+      };
+    });
+  }, [items, effectiveMasterOrder, catalogVersion]);
+
+  const filteredItems = enrichedItems.filter(it =>
     it.name.toLowerCase().includes(search.toLowerCase()) ||
     (it.referenceNumber || "").toLowerCase().includes(search.toLowerCase())
   );
@@ -2334,7 +2403,7 @@ export default function VendorOrderDetailPage() {
               : {}),
           })
             .then((persistedPO) => {
-              const reconciled = storedPOToDetail(persistedPO);
+              const reconciled = storedPOToDetail(persistedPO, effectiveMasterOrder);
               setItems(reconciled.items);
               setOrderStatus(reconciled.status);
             })
@@ -2434,7 +2503,7 @@ export default function VendorOrderDetailPage() {
         ...(activeLines.length === 0 ? { status: "Cancelled" as const, cancelReason: reason } : {}),
       });
 
-      const reconciled = storedPOToDetail(persistedPO);
+      const reconciled = storedPOToDetail(persistedPO, effectiveMasterOrder);
       setItems(reconciled.items);
       setOrderStatus(reconciled.status);
       setCancelled(persistedPO.status === "Cancelled");
@@ -2563,7 +2632,7 @@ export default function VendorOrderDetailPage() {
               ? { status: derivedStatus as StoredPO["status"] }
               : {}),
           });
-          const reconciled = storedPOToDetail(persistedPO);
+          const reconciled = storedPOToDetail(persistedPO, effectiveMasterOrder);
           setItems(reconciled.items);
           setOrderStatus(reconciled.status);
         } else {
@@ -4034,7 +4103,7 @@ export default function VendorOrderDetailPage() {
                 }
               }
               const activity = makePOActivity(`Purchase Order ${po.poNumber} status changed from ${po.status} to Cancelled. Reason: ${reason}`, "status-change", `activity_po_cancelled_${po.poNumber}_${Date.now()}`);
-              const reconciled = storedPOToDetail(persistedPO);
+              const reconciled = storedPOToDetail(persistedPO, effectiveMasterOrder);
               const hasServerCancelNote = reconciled.notes.some(
                 (n) => n.kind === "status-change" && /cancelled/i.test(n.text || ""),
               );

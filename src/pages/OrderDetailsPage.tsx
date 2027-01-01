@@ -4598,6 +4598,19 @@ export default function MyOrderPage() {
       ? applyItemState(cartItemsToSubOrders(order.cartItems, orderId, order.orderDate, order.poNumber, getOrderSnapshotDiscountPct(order)), loadItemState())
       : []
   );
+  useEffect(() => {
+    const onCatalogUpdate = () => {
+      if (!order?.cartItems?.length) return;
+      setSubOrders(
+        applyItemState(
+          cartItemsToSubOrders(order.cartItems, orderId, order.orderDate, order.poNumber, getOrderSnapshotDiscountPct(order)),
+          loadItemState(),
+        ),
+      );
+    };
+    window.addEventListener("catalogUpdated", onCatalogUpdate);
+    return () => window.removeEventListener("catalogUpdated", onCatalogUpdate);
+  }, [order, orderId]);
   const activeOrderSubOrders = subOrders.filter(sub => sub.itemStatus !== "Cancelled");
   const hasUnconfirmedActiveOrderPO = activeOrderSubOrders.some(
     sub => !isConfirmedPO(getCanonicalPOForSubOrder(orderPOs, sub)),
