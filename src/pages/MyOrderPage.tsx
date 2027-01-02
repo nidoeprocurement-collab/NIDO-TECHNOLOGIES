@@ -15,6 +15,7 @@ import { normalizeOrdersForList } from "@/lib/orderListData";
 import { getDocumentProductType, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import { getPaginationItems } from "@/lib/pagination";
 import { loadOrdersFromSupabase, loadOrdersPageFromSupabase, loadOrderStatusCountsFromSupabase } from "@/lib/ordersApi";
+import { loadReturnRequestsFromSupabase } from "@/lib/returnsApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 
 const ORDERS_PER_PAGE = 10;
@@ -471,6 +472,7 @@ export default function MyOrderPage() {
   const [remoteOrders, setRemoteOrders] = useState<Order[] | null>(null);
   const [totalCount, setTotalCount] = useState(0);
   const [serverOrderCounts, setServerOrderCounts] = useState<{ total: number; byStatus: Record<string, number> } | null>(null);
+  const [returnRequestOrderIds, setReturnRequestOrderIds] = useState<Set<string>>(() => new Set());
 
   const [showFilter, setShowFilter] = useState(false);
   const [showActions, setShowActions] = useState(false);
@@ -492,17 +494,25 @@ export default function MyOrderPage() {
         if (!(await hasAuthenticatedSupabaseSession())) return;
         const clientScope = isClientPortalUser ? user?.clientId : undefined;
         if (useClientSideFullList) {
-          const [allRows, countsRes] = await Promise.all([
+          const [allRows, countsRes, returnReqs] = await Promise.all([
             loadOrdersFromSupabase(clientScope, force),
             loadOrderStatusCountsFromSupabase(clientScope, force).catch(() => null),
+            !isClientPortalUser ? loadReturnRequestsFromSupabase().catch(() => []) : Promise.resolve([]),
           ]);
           if (!active) return;
           setRemoteOrders(allRows);
           setTotalCount(allRows.length);
           if (countsRes) setServerOrderCounts(countsRes);
+          setReturnRequestOrderIds(
+            new Set(
+              returnReqs
+                .filter((rr) => rr.status !== "Cancelled" && rr.status !== "Rejected")
+                .map((rr) => rr.order_id),
+            ),
+          );
           return;
         }
-        const [res, countsRes] = await Promise.all([
+        const [res, countsRes, returnReqs] = await Promise.all([
           loadOrdersPageFromSupabase({
             clientId: clientScope,
             page: currentPage,
@@ -512,16 +522,24 @@ export default function MyOrderPage() {
             force,
           }),
           loadOrderStatusCountsFromSupabase(clientScope, force).catch(() => null),
+          !isClientPortalUser ? loadReturnRequestsFromSupabase().catch(() => []) : Promise.resolve([]),
         ]);
         if (!active) return;
         setRemoteOrders(res.rows);
         setTotalCount(res.totalCount);
         if (countsRes) setServerOrderCounts(countsRes);
+        setReturnRequestOrderIds(
+          new Set(
+            returnReqs
+              .filter((rr) => rr.status !== "Cancelled" && rr.status !== "Rejected")
+              .map((rr) => rr.order_id),
+          ),
+        );
       } catch {
         // Fallback to local context orders
       }
     };
-    void fetchPage(false);
+    void fetchPage(true);
     const onRefresh = () => void fetchPage(true);
     window.addEventListener("nidoOrdersRefreshRequested", onRefresh);
     return () => {
@@ -584,7 +602,11 @@ export default function MyOrderPage() {
     }
     return [...seen];
   };
-  const hasReturnRequestRaised = (o: Order) => getOrderReturnStatuses(o).length > 0;
+  const hasReturnRequestRaised = (o: Order) => {
+    if (getOrderReturnStatuses(o).length > 0) return true;
+    const dbUuid = String((o as { dbOrderId?: string; supabaseId?: string }).dbOrderId || (o as { supabaseId?: string }).supabaseId || "").trim();
+    return Boolean(dbUuid && returnRequestOrderIds.has(dbUuid));
+  };
 
   const ALL_TABS = useMemo(() => {
     const statuses: OrderStatus[] = [

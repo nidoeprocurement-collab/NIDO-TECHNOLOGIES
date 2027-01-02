@@ -19,6 +19,7 @@ import {
   updateOrderStatusInSupabase,
 } from "@/lib/ordersApi";
 import { supabase } from "@/lib/supabase";
+import { invalidateEgressCache } from "@/lib/egressCache";
 import {
   getLiveAssignmentConfig,
   hydrateLiveAssignmentConfigFromSupabase,
@@ -5215,6 +5216,8 @@ export default function MyOrderPage() {
     updateStatus(subId, "Return Request Accepted", {
       returnAcceptedAt: new Date().toISOString(),
     });
+    invalidateEgressCache("procurement_orders:");
+    window.dispatchEvent(new Event("nidoOrdersRefreshRequested"));
     queueDocumentsAuditNote(
       `Return Request Accepted\nItem: ${target.itemName}`,
     );
