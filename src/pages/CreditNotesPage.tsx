@@ -55,7 +55,7 @@ type Reason =
 
 import { downloadCreditNotePdf } from "@/lib/creditNotePdf";
 
-type CreditStatus = "draft" | "pending_approval" | "approved" | "open";
+type CreditStatus = "draft" | "pending_approval" | "approved" | "open" | "closed";
 
 interface CreditItem {
   itemName: string;
@@ -190,11 +190,13 @@ const normalize = (entry: Partial<CreditNoteEntry>): CreditNoteEntry => {
     status:
       entry.status === "open"
         ? "open"
-        : entry.status === "pending_approval"
-          ? "pending_approval"
-          : entry.status === "approved"
-            ? "approved"
-            : "draft",
+        : entry.status === "closed"
+          ? "closed"
+          : entry.status === "pending_approval"
+            ? "pending_approval"
+            : entry.status === "approved"
+              ? "approved"
+              : "draft",
     taxMode: entry.taxMode === "tcs" ? "tcs" : "tds",
   };
 };
@@ -214,6 +216,7 @@ const STATUS_STYLES: Record<CreditStatus, string> = {
   approved: "bg-blue-100 text-blue-700",
   pending_approval: "bg-amber-100 text-amber-800",
   draft: "bg-yellow-100 text-yellow-700",
+  closed: "bg-slate-200 text-slate-700",
 };
 
 const STATUS_LABELS: Record<CreditStatus, string> = {
@@ -221,10 +224,12 @@ const STATUS_LABELS: Record<CreditStatus, string> = {
   approved: "APPROVED",
   pending_approval: "PENDING APPROVAL",
   draft: "DRAFT",
+  closed: "CLOSED",
 };
 
 function mapCreditStatusFromDb(rawStatus?: string | null): CreditStatus {
   const normalized = String(rawStatus || "").trim();
+  if (normalized === "Applied" || normalized === "Closed") return "closed";
   if (normalized === "Pending Approval") return "pending_approval";
   if (normalized === "Approved") return "approved";
   return toUiCreditNoteStatus(normalized);
@@ -787,7 +792,7 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
             issueDate: r.note_date,
             reason: (r.reason as Reason) || "Others",
             placeOfSupply: "",
-            status: isDebit ? toUiCreditNoteStatus(r.status) : mapCreditStatusFromDb(r.status),
+            status: mapCreditStatusFromDb(r.status),
             rawStatus: r.status,
             returnRequestId: linkedReturn?.id,
             returnNumber: linkedReturn?.returnNumber,

@@ -17,6 +17,24 @@ import {
 import type { PaymentReceipt, PaymentReceiptAttachment } from "@/lib/paymentReceiptStore";
 import { downloadReceiptPdf } from "@/lib/paymentReceiptPdf";
 import { getDocumentProductPresentation, getDocumentProductType, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
+import {
+  hasAuthenticatedSupabaseSession,
+  loadCreditNotesFromSupabase,
+  loadDebitNotesFromSupabase,
+} from "@/lib/financeApi";
+import { isSupabaseUuid } from "@/lib/nidoRolesApi";
+import { supabase } from "@/lib/supabase";
+import { safeReadJson } from "@/lib/utils";
+
+interface AvailableAdjustmentNote {
+  key: string; // "credit:<id>" | "debit:<id>"
+  id: string;
+  kind: "credit" | "debit";
+  noteNumber: string;
+  partyName: string;
+  totalAmount: number;
+  sourceDocumentNumber?: string;
+}
 
 // ── Shared style tokens ───────────────────────────────────────────────────────
 const inp =
@@ -116,6 +134,82 @@ export default function NewPaymentReceiptPage() {
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const [editingReceipt, setEditingReceipt] = useState<PaymentReceipt | null>(null);
   const [extraEmailInput, setExtraEmailInput] = useState("");
+  const [availableAdjustmentNotes, setAvailableAdjustmentNotes] = useState<AvailableAdjustmentNote[]>([]);
+  const [selectedAdjustmentKey, setSelectedAdjustmentKey] = useState("");
+
+  useEffect(() => {
+    if (isEditMode) return;
+    let active = true;
+    const loadNotes = async () => {
+      const closedStatuses = new Set(["draft", "applied", "closed", "cancelled"]);
+      try {
+        if (await hasAuthenticatedSupabaseSession()) {
+          const [creditRows, debitRows] = await Promise.all([
+            loadCreditNotesFromSupabase().catch(() => []),
+            loadDebitNotesFromSupabase().catch(() => []),
+          ]);
+          if (!active) return;
+          const mapped: AvailableAdjustmentNote[] = [
+            ...creditRows
+              .filter((r) => r.party_type === "client" && !closedStatuses.has(String(r.status || "").trim().toLowerCase()))
+              .map((r) => ({
+                key: `credit:${r.id}`,
+                id: r.id,
+                kind: "credit" as const,
+                noteNumber: r.credit_note_number || r.id,
+                partyName: r.party_name || "",
+                totalAmount: Number(r.total_amount) || 0,
+                sourceDocumentNumber: r.source_document_number || undefined,
+              })),
+            ...debitRows
+              .filter((r) => r.party_type === "client" && !closedStatuses.has(String(r.status || "").trim().toLowerCase()))
+              .map((r) => ({
+                key: `debit:${r.id}`,
+                id: r.id,
+                kind: "debit" as const,
+                noteNumber: r.debit_note_number || r.id,
+                partyName: r.party_name || "",
+                totalAmount: Number(r.total_amount) || 0,
+                sourceDocumentNumber: r.source_document_number || undefined,
+              })),
+          ];
+          setAvailableAdjustmentNotes(mapped);
+          return;
+        }
+      } catch {
+        // Fallback to localStorage below
+      }
+      const localCredits = safeReadJson<Array<{ id: string; creditNoteNumber?: string; customerName?: string; total?: number; status?: string; invoiceNumber?: string }>>("nido_credit_notes_v3", []);
+      const localDebits = safeReadJson<Array<{ id: string; creditNoteNumber?: string; customerName?: string; total?: number; status?: string; invoiceNumber?: string }>>("nido_client_debit_notes_v1", []);
+      if (!active) return;
+      setAvailableAdjustmentNotes([
+        ...(Array.isArray(localCredits) ? localCredits : [])
+          .filter((n) => !closedStatuses.has(String(n.status || "").trim().toLowerCase()))
+          .map((n) => ({
+            key: `credit:${n.id}`,
+            id: n.id,
+            kind: "credit" as const,
+            noteNumber: n.creditNoteNumber || n.id,
+            partyName: n.customerName || "",
+            totalAmount: Number(n.total) || 0,
+            sourceDocumentNumber: n.invoiceNumber || undefined,
+          })),
+        ...(Array.isArray(localDebits) ? localDebits : [])
+          .filter((n) => !closedStatuses.has(String(n.status || "").trim().toLowerCase()))
+          .map((n) => ({
+            key: `debit:${n.id}`,
+            id: n.id,
+            kind: "debit" as const,
+            noteNumber: n.creditNoteNumber || n.id,
+            partyName: n.customerName || "",
+            totalAmount: Number(n.total) || 0,
+            sourceDocumentNumber: n.invoiceNumber || undefined,
+          })),
+      ]);
+    };
+    void loadNotes();
+    return () => { active = false; };
+  }, [isEditMode]);
 
   const [form, setForm] = useState<FormState>(() =>
     makeDefaultForm({
@@ -231,11 +325,51 @@ export default function NewPaymentReceiptPage() {
     return emails;
   };
 
+  const customerAdjustmentNotes = form.customerName.trim()
+    ? availableAdjustmentNotes.filter(
+        (n) => n.partyName.trim().toLowerCase() === form.customerName.trim().toLowerCase(),
+      )
+    : [];
+  const selectedAdjustmentNote =
+    customerAdjustmentNotes.find((n) => n.key === selectedAdjustmentKey) || null;
+
+  const handleSelectAdjustmentNote = (nextKey: string) => {
+    setSelectedAdjustmentKey(nextKey);
+    const linkedInvoice = invoices.find((inv) => inv.invoiceNumber === form.invoiceNumber.trim());
+    const baseAmount = linkedInvoice
+      ? getInvoiceAmountDue(linkedInvoice)
+      : Number(form.amountReceived) || 0;
+
+    if (!nextKey) {
+      if (linkedInvoice) {
+        setF("amountReceived", baseAmount.toFixed(2));
+      }
+      return;
+    }
+
+    const note = customerAdjustmentNotes.find((n) => n.key === nextKey);
+    if (!note) return;
+
+    const adjusted =
+      note.kind === "credit"
+        ? Math.max(0, baseAmount - note.totalAmount)
+        : Math.max(0, baseAmount + note.totalAmount);
+
+    setForm((prev) => ({
+      ...prev,
+      amountReceived: adjusted.toFixed(2),
+      note: prev.note
+        ? `${prev.note} | Applied ${note.kind === "credit" ? "Credit" : "Debit"} Note ${note.noteNumber} (₹${note.totalAmount.toFixed(2)})`
+        : `Applied ${note.kind === "credit" ? "Credit" : "Debit"} Note ${note.noteNumber} (₹${note.totalAmount.toFixed(2)})`,
+    }));
+  };
+
   const handleSelectCustomer = (customerName: string) => {
     const matchedClient = clients.find(
       (c) => c.name.trim().toLowerCase() === customerName.trim().toLowerCase(),
     );
     const emails = customerName ? getCustomerEmails(customerName) : [];
+    setSelectedAdjustmentKey("");
     setForm((prev) => ({
       ...prev,
       customerName,
@@ -249,6 +383,7 @@ export default function NewPaymentReceiptPage() {
   };
 
   const handleSelectInvoice = (inv: StoredInvoice) => {
+    setSelectedAdjustmentKey("");
     if (inv.invoiceNumber === form.invoiceNumber) {
       setForm((prev) => ({
         ...prev,
@@ -422,7 +557,12 @@ export default function NewPaymentReceiptPage() {
           { label: "Customer Name", valid: Boolean(form.customerName.trim()) },
           { label: "Payment #", valid: Boolean(form.paymentNumber.trim()) },
           { label: "Payment Date", valid: Boolean(form.paymentDate) },
-          { label: "Amount Received", valid: Boolean(form.amountReceived && amountValue > 0) },
+          {
+            label: "Amount Received",
+            valid: Boolean(
+              form.amountReceived && (amountValue > 0 || (Boolean(selectedAdjustmentNote) && amountValue >= 0)),
+            ),
+          },
         ],
         "payment receipt",
       )
@@ -444,6 +584,30 @@ export default function NewPaymentReceiptPage() {
     try {
       const receipt = buildReceipt();
       saveReceipt(receipt);
+      if (!isEditMode && selectedAdjustmentNote) {
+        try {
+          if (isSupabaseUuid(selectedAdjustmentNote.id) && (await hasAuthenticatedSupabaseSession())) {
+            const tableName = selectedAdjustmentNote.kind === "credit" ? "credit_notes" : "debit_notes";
+            await supabase
+              .from(tableName)
+              .update({ status: "Applied", updated_at: new Date().toISOString() })
+              .eq("id", selectedAdjustmentNote.id);
+          }
+        } catch {
+          // Local storage status update still runs below
+        }
+        const localKey =
+          selectedAdjustmentNote.kind === "credit" ? "nido_credit_notes_v3" : "nido_client_debit_notes_v1";
+        const localList = safeReadJson<Array<Record<string, unknown>>>(localKey, []);
+        if (Array.isArray(localList) && localList.length > 0) {
+          const updatedLocal = localList.map((entry) =>
+            entry.id === selectedAdjustmentNote.id
+              ? { ...entry, status: "closed", creditsRemaining: 0 }
+              : entry,
+          );
+          localStorage.setItem(localKey, JSON.stringify(updatedLocal));
+        }
+      }
       toast.success(
         isEditMode
           ? `Receipt ${receipt.paymentNumber} updated`
@@ -715,6 +879,39 @@ export default function NewPaymentReceiptPage() {
                   </select>
                 </div>
 
+                {!isEditMode && form.customerName.trim() && (customerAdjustmentNotes.length > 0 || form.paymentMode === "Credit Note" || form.paymentMode === "Debit Note") && (
+                  <div className="md:col-span-2 lg:col-span-3">
+                    <FieldLabel>Apply Credit Note / Debit Note</FieldLabel>
+                    <select
+                      className={sel}
+                      value={selectedAdjustmentKey}
+                      onChange={(e) => handleSelectAdjustmentNote(e.target.value)}
+                    >
+                      <option value="">None — do not apply a credit/debit note</option>
+                      {customerAdjustmentNotes.map((n) => (
+                        <option key={n.key} value={n.key}>
+                          {n.kind === "credit" ? "Credit Note" : "Debit Note"} · {n.noteNumber} — ₹{n.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {n.sourceDocumentNumber ? ` (${n.sourceDocumentNumber})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedAdjustmentNote && (
+                      <p className="text-xs text-blue-700 mt-1.5 font-medium">
+                        {selectedAdjustmentNote.kind === "credit" ? "Credit Note" : "Debit Note"}{" "}
+                        {selectedAdjustmentNote.noteNumber} (
+                        {selectedAdjustmentNote.kind === "credit" ? "−" : "+"}₹
+                        {selectedAdjustmentNote.totalAmount.toFixed(2)}) applied. Remaining payable adjusted to ₹
+                        {Number(form.amountReceived || 0).toFixed(2)}. This note will be marked Closed on save.
+                      </p>
+                    )}
+                    {customerAdjustmentNotes.length === 0 && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        No open credit or debit notes available for {form.customerName}.
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <FieldLabel required>Deposit To</FieldLabel>
                   <select
@@ -876,6 +1073,34 @@ export default function NewPaymentReceiptPage() {
                   ))}
                 </select>
               </div>
+
+              {!isEditMode && form.customerName.trim() && (customerAdjustmentNotes.length > 0 || form.paymentMode === "Credit Note" || form.paymentMode === "Debit Note") && (
+                <div>
+                  <FieldLabel>Apply Credit Note / Debit Note</FieldLabel>
+                  <select
+                    className={sel}
+                    value={selectedAdjustmentKey}
+                    onChange={(e) => handleSelectAdjustmentNote(e.target.value)}
+                  >
+                    <option value="">None — do not apply a credit/debit note</option>
+                    {customerAdjustmentNotes.map((n) => (
+                      <option key={n.key} value={n.key}>
+                        {n.kind === "credit" ? "Credit Note" : "Debit Note"} · {n.noteNumber} — ₹{n.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {n.sourceDocumentNumber ? ` (${n.sourceDocumentNumber})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedAdjustmentNote && (
+                    <p className="text-xs text-blue-700 mt-1.5 font-medium">
+                      {selectedAdjustmentNote.kind === "credit" ? "Credit Note" : "Debit Note"}{" "}
+                      {selectedAdjustmentNote.noteNumber} (
+                      {selectedAdjustmentNote.kind === "credit" ? "−" : "+"}₹
+                      {selectedAdjustmentNote.totalAmount.toFixed(2)}) applied. Remaining payable: ₹
+                      {Number(form.amountReceived || 0).toFixed(2)}.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <FieldLabel required>Deposit To</FieldLabel>
