@@ -13,15 +13,16 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { validateRequiredDocumentFields } from "@/lib/documentValidation";
-import { getClients } from "@/lib/clientStore";
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated } from "@/lib/clientStore";
 import type { StoredClient } from "@/lib/clientStore";
-import { getInvoices } from "@/lib/invoiceStore";
+import { getInvoices, hydrateInvoicesFromSupabase, isInvoicesHydrated } from "@/lib/invoiceStore";
 import type { StoredInvoice } from "@/lib/invoiceStore";
 import { sanitizePhoneNumber, isValidPhoneNumber } from "@/lib/phoneValidation";
 import { safeReadJson } from "@/lib/utils";
 import { getPrefix } from "@/lib/configService";
 import {
   hasAuthenticatedSupabaseSession,
+  loadClientInvoiceByIdFromSupabase,
   resolveAuthoritativeDocumentNumber,
   saveCreditNoteAtomicInSupabase,
   saveDebitNoteAtomicInSupabase,
@@ -29,7 +30,7 @@ import {
 import { calculateWithholdingBreakdown } from "@/lib/withholdingEngine";
 import { getWithholdingRules } from "@/lib/taxEngine";
 
-// â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Types ─────────────────────────────────────────────────────────────────────
 type Reason = string;
 
 type CreditStatus = "draft" | "open";
@@ -72,7 +73,7 @@ interface CreditNoteEntry {
   taxMode: "tds" | "tcs";
 }
 
-// â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Constants ─────────────────────────────────────────────────────────────────
 const STORAGE_KEY = "nido_credit_notes_v3";
 const DEBIT_STORAGE_KEY = "nido_client_debit_notes_v1";
 
@@ -147,7 +148,7 @@ function buildAddress(c: StoredClient): string {
   return parts.join("\n");
 }
 
-// â”€â”€ Shared style tokens â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Shared style tokens ───────────────────────────────────────────────────────
 const inp = "w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 bg-white placeholder-gray-400 transition-colors";
 const ta = "w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 bg-white placeholder-gray-400 transition-colors resize-none";
 
@@ -174,7 +175,7 @@ function Section({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="bg-white border border-gray-200 rounded-xl mb-4 overflow-hidden">
-      {/* Header â€” tappable on mobile to collapse */}
+      {/* Header — tappable on mobile to collapse */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -222,7 +223,7 @@ function blankForm(creditNoteNumber: string, defaultReason: Reason = "Sales Retu
   };
 }
 
-// â”€â”€ Main Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Main Component ────────────────────────────────────────────────────────────
 export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?: "credit" | "debit" }) {
   const isDebit = noteKind === "debit";
   const storageKey = isDebit ? DEBIT_STORAGE_KEY : STORAGE_KEY;
@@ -246,8 +247,23 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
     const allClients = getClients();
     setClients(allClients);
 
-    const invoices = getInvoices();
+    const invoices = getInvoices().filter((inv) => !inv.archived && inv.status !== "Proforma Invoice");
     setAllInvoices(invoices);
+
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase()
+        .then((loadedClients) => {
+          setClients(loadedClients);
+        })
+        .catch(() => undefined);
+    }
+    if (!isInvoicesHydrated()) {
+      void hydrateInvoicesFromSupabase()
+        .then((loadedInvoices) => {
+          setAllInvoices(loadedInvoices.filter((inv) => !inv.archived && inv.status !== "Proforma Invoice"));
+        })
+        .catch(() => undefined);
+    }
 
     const stored = safeReadJson<CreditNoteEntry[]>(storageKey, []);
     const list: CreditNoteEntry[] = Array.isArray(stored) ? stored : [];
@@ -294,9 +310,12 @@ const handleCustomerSelect = (clientId: string) => {
   const client = clients.find((c) => c.id === clientId);
   if (!client) return;
   setSelectedClient(client);
-  // Filter invoices for this client
+  // Filter invoices for this client (exclude Proforma Invoices and archived invoices)
   const filtered = allInvoices.filter(
-    (inv) => inv.clientName.toLowerCase() === client.name.toLowerCase()
+    (inv) =>
+      !inv.archived &&
+      inv.status !== "Proforma Invoice" &&
+      inv.clientName.toLowerCase() === client.name.toLowerCase()
   );
   setClientInvoices(filtered);
   setSelectedInvoice(null);
@@ -316,14 +335,23 @@ const handleCustomerSelect = (clientId: string) => {
   });
 };
 
-const handleInvoiceSelect = (invoiceId: string) => {
+const handleInvoiceSelect = async (invoiceId: string) => {
   if (!invoiceId) {
     setSelectedInvoice(null);
     setForm((prev) => prev ? { ...prev, invoiceNumber: "", invoiceDate: "" } : prev);
     return;
   }
-  const inv = clientInvoices.find((i) => i.id === invoiceId);
-  if (!inv) return;
+  const summaryInv = clientInvoices.find((i) => i.id === invoiceId);
+  if (!summaryInv) return;
+
+  let inv = summaryInv;
+  try {
+    const detailed = await loadClientInvoiceByIdFromSupabase(summaryInv.id || summaryInv.invoiceNumber);
+    if (detailed) inv = detailed;
+  } catch {
+    // Use summary invoice if detail fetch is unavailable
+  }
+
   setSelectedInvoice(inv);
   // Auto-populate from the first line item (or blank item if none)
   const firstLine = inv.lineItems[0];
@@ -333,9 +361,15 @@ const handleInvoiceSelect = (invoiceId: string) => {
       ...prev,
       invoiceNumber: inv.invoiceNumber,
       invoiceDate: inv.invoiceDate,
+      referenceNumber: prev.referenceNumber || inv.poReference || inv.originatingOrderId || "",
       placeOfSupply: inv.placeOfSupply || prev.placeOfSupply,
+      customerAddress: inv.billingAddress || prev.customerAddress,
+      customerEmail: inv.clientEmail || inv.clientContacts?.[0] || inv.clientContact || prev.customerEmail,
+      customerPhone: inv.clientPhone || prev.customerPhone,
       shippingCharges: inv.shippingCharges ?? prev.shippingCharges,
       adjustment: inv.adjustment ?? prev.adjustment,
+      notes: inv.notes || prev.notes,
+      terms: inv.termsAndConditions || prev.terms,
       item: firstLine ? {
         itemName: firstLine.description,
         account: "Sales",
@@ -472,7 +506,7 @@ const taxAmt = Math.round(itemAmount * (form.item.taxRate / 100) * 100) / 100;
 return (
   <div className="min-h-screen bg-gray-50">
 
-    {/* â”€â”€ Sticky Top Bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+    {/* ── Sticky Top Bar ─────────────────────────────────────────────────── */}
     <div className="bg-white border-b border-gray-200 sticky top-0 z-30">
       <div className="px-3 sm:px-5 lg:px-8 py-2.5 sm:py-3 flex items-center justify-between gap-2">
 
@@ -487,7 +521,7 @@ return (
           </button>
           <div className="min-w-0">
             <p className="hidden sm:block text-[11px] text-gray-400 font-medium leading-none mb-0.5">
-              Sales â€º {isDebit ? "Client Debit Note" : "Client Credit Notes"}
+              Sales › {isDebit ? "Client Debit Note" : "Client Credit Notes"}
             </p>
             <h1 className="text-sm sm:text-base font-bold text-gray-900 truncate leading-tight">
               {isEdit ? `Edit ${form.creditNoteNumber}` : (isDebit ? "New Client Debit Note" : "New Client Credit Note")}
@@ -495,7 +529,7 @@ return (
           </div>
         </div>
 
-        {/* Right: actions â€” desktop */}
+        {/* Right: actions — desktop */}
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           <button
             onClick={() => navigate(backPath)}
@@ -521,7 +555,7 @@ return (
           </button>
         </div>
 
-        {/* Right: actions â€” mobile (sheet toggle) */}
+        {/* Right: actions — mobile (sheet toggle) */}
         <div className="flex sm:hidden items-center gap-1.5 shrink-0">
           <button
             onClick={() => handleSave("open")}
@@ -559,18 +593,18 @@ return (
       )}
     </div>
 
-    {/* â”€â”€ Page Body â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+    {/* ── Page Body ──────────────────────────────────────────────────────── */}
     <div className="px-3 sm:px-5 lg:px-8 py-4 sm:py-6 max-w-screen-xl mx-auto">
       <div className="flex flex-col lg:grid lg:grid-cols-[1fr_280px] xl:grid-cols-[1fr_300px] gap-4 lg:gap-6 items-start">
 
-        {/* â”€â”€ Main form column â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Main form column ─────────────────────────────────────────── */}
         <div className="w-full min-w-0">
 
-          {/* â”€â”€ Section 1: Customer & Reference â”€â”€ */}
+          {/* ── Section 1: Customer & Reference ── */}
           <Section title="Customer & Reference Details" icon={User}>
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
 
-              {/* Customer dropdown â€” full width on mobile, 2 cols on sm */}
+              {/* Customer dropdown — full width on mobile, 2 cols on sm */}
               <div className="sm:col-span-2 xl:col-span-1">
                 <FieldLabel required>Customer Name</FieldLabel>
                 <select
@@ -578,7 +612,7 @@ return (
                   value={selectedClient?.id || ""}
                   onChange={(e) => handleCustomerSelect(e.target.value)}
                 >
-                  <option value="">Select a customerâ€¦</option>
+                  <option value="">Select a customer…</option>
                   {clients.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
@@ -634,10 +668,10 @@ return (
                       value={selectedInvoice?.id || ""}
                       onChange={(e) => handleInvoiceSelect(e.target.value)}
                     >
-                      <option value="">Select an invoiceâ€¦</option>
+                      <option value="">Select an invoice…</option>
                       {clientInvoices.map((inv) => (
                         <option key={inv.id} value={inv.id}>
-                          {inv.invoiceNumber} â€” â‚¹{inv.grandTotal.toLocaleString("en-IN")}
+                          {inv.invoiceNumber} — ₹{inv.grandTotal.toLocaleString("en-IN")}
                         </option>
                       ))}
                     </select>
@@ -655,7 +689,7 @@ return (
                 ) : (
                   <input
                     className={`${inp} bg-gray-50 text-gray-400 cursor-not-allowed`}
-                    placeholder="Select a customer firstâ€¦"
+                    placeholder="Select a customer first…"
                     value={form.invoiceNumber}
                     readOnly
                   />
@@ -684,7 +718,7 @@ return (
             </div>
           </Section>
 
-          {/* â”€â”€ Section 2: Customer Details â”€â”€ */}
+          {/* ── Section 2: Customer Details ── */}
           <Section title="Customer Details" icon={User}>
             {/* Auto-fill banner */}
             {selectedClient ? (
@@ -700,7 +734,7 @@ return (
                   {selectedClient.phone && (
                     <p className="text-xs text-blue-500 truncate">{selectedClient.phone}</p>
                   )}
-                  <p className="text-[11px] text-blue-400 mt-1">Auto-filled â€” you can still edit below.</p>
+                  <p className="text-[11px] text-blue-400 mt-1">Auto-filled — you can still edit below.</p>
                 </div>
               </div>
             ) : (
@@ -754,7 +788,7 @@ return (
             </div>
           </Section>
 
-          {/* â”€â”€ Section 3: Item Details â”€â”€ */}
+          {/* ── Section 3: Item Details ── */}
           <Section title="Item Details" icon={FileText}>
 
             {/* Invoice auto-fill banner */}
@@ -769,11 +803,11 @@ return (
                   </p>
                   <p className="text-xs text-green-600 mt-0.5">
                     {selectedInvoice.lineItems.length} line item{selectedInvoice.lineItems.length !== 1 ? "s" : ""} on invoice
-                    {" "}Â·{" "}Grand Total â‚¹{selectedInvoice.grandTotal.toLocaleString("en-IN")}
+                    {" "}·{" "}Grand Total ₹{selectedInvoice.grandTotal.toLocaleString("en-IN")}
                   </p>
                   {selectedInvoice.lineItems.length > 1 && (
                     <p className="text-[11px] text-green-500 mt-0.5 italic">
-                      First item loaded â€” you can edit below or add more items.
+                      First item loaded — you can edit below or add more items.
                     </p>
                   )}
                 </div>
@@ -793,7 +827,7 @@ return (
               <table className="w-full text-sm" style={{ minWidth: 680 }}>
                 <thead>
                   <tr className="border-b border-gray-100">
-                    {["Item Name", "Account", "HSN/SAC", "Qty", "Rate (â‚¹)", "Disc (â‚¹)", "Tax %", "Amount (â‚¹)"].map((h) => (
+                    {["Item Name", "Account", "HSN/SAC", "Qty", "Rate (₹)", "Disc (₹)", "Tax %", "Amount (₹)"].map((h) => (
                       <th key={h} className="pb-2 pr-3 text-left text-[10px] font-bold uppercase tracking-widest text-gray-400 last:pr-0 last:text-right">{h}</th>
                     ))}
                   </tr>
@@ -851,11 +885,11 @@ return (
                   <input type="number" min="0" className={inp} value={form.item.quantity} onChange={(e) => setItemField("quantity", toNumber(e.target.value, 1))} />
                 </div>
                 <div>
-                  <FieldLabel>Rate (â‚¹)</FieldLabel>
+                  <FieldLabel>Rate (₹)</FieldLabel>
                   <input type="number" min="0" className={inp} value={form.item.rate} onChange={(e) => setItemField("rate", toNumber(e.target.value))} />
                 </div>
                 <div>
-                  <FieldLabel>Discount (â‚¹)</FieldLabel>
+                  <FieldLabel>Discount (₹)</FieldLabel>
                   <input type="number" min="0" className={inp} value={form.item.discount} onChange={(e) => setItemField("discount", toNumber(e.target.value))} />
                 </div>
                 <div>
@@ -866,11 +900,11 @@ return (
               {/* Amount badge */}
               <div className="flex items-center justify-between px-4 py-2.5 bg-blue-50 border border-blue-100 rounded-lg">
                 <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Amount</span>
-                <span className="text-base font-bold text-blue-700">â‚¹{(itemAmount + taxAmt).toFixed(2)}</span>
+                <span className="text-base font-bold text-blue-700">₹{(itemAmount + taxAmt).toFixed(2)}</span>
               </div>
             </div>
 
-            {/* Description â€” shared */}
+            {/* Description — shared */}
             <div className="mt-4">
               <FieldLabel>Description</FieldLabel>
               <input
@@ -890,7 +924,7 @@ return (
             </button>
           </Section>
 
-          {/* â”€â”€ Section 4: Notes & Terms â”€â”€ */}
+          {/* ── Section 4: Notes & Terms ── */}
           <Section title="Notes & Terms" icon={StickyNote} defaultOpen={false}>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <div>
@@ -898,7 +932,7 @@ return (
                 <textarea
                   className={ta}
                   rows={4}
-                  placeholder="e.g. Clarification will be made on the post quality checkâ€¦"
+                  placeholder="e.g. Clarification will be made on the post quality check…"
                   value={form.notes}
                   onChange={(e) => setField("notes", e.target.value)}
                 />
@@ -916,7 +950,7 @@ return (
             </div>
           </Section>
 
-          {/* â”€â”€ Mobile-only bottom save bar â”€â”€ */}
+          {/* ── Mobile-only bottom save bar ── */}
           <div className="lg:hidden mt-2 mb-4 bg-white border border-gray-200 rounded-xl p-4 flex flex-col gap-2">
             <button
               onClick={() => handleSave("open")}
@@ -936,7 +970,7 @@ return (
 
         </div>{/* end main column */}
 
-        {/* â”€â”€ Sidebar (desktop only sticky) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── Sidebar (desktop only sticky) ─────────────────────────────── */}
         <div className="hidden lg:flex flex-col gap-4 sticky top-[60px]">
 
           {/* Amount Summary */}
@@ -949,12 +983,12 @@ return (
             <div className="p-4 space-y-3">
               <div className="flex justify-between text-sm">
                 <span className="text-gray-500">Sub Total</span>
-                <span className="font-semibold text-gray-800">â‚¹{computed.subtotal.toFixed(2)}</span>
+                <span className="font-semibold text-gray-800">₹{computed.subtotal.toFixed(2)}</span>
               </div>
               {form.item.taxRate > 0 && (
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-500">Tax ({form.item.taxRate}%)</span>
-                  <span className="font-semibold text-gray-800">â‚¹{computed.taxAmount.toFixed(2)}</span>
+                  <span className="font-semibold text-gray-800">₹{computed.taxAmount.toFixed(2)}</span>
                 </div>
               )}
               <div className="flex items-center justify-between gap-2">
@@ -978,7 +1012,7 @@ return (
               <div className="pt-3 border-t border-gray-100 space-y-1.5">
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-bold text-gray-900">Gross Document Total</span>
-                  <span className="text-lg font-bold text-blue-700">â‚¹{(withholding?.grossTotal ?? computed.total).toFixed(2)}</span>
+                  <span className="text-lg font-bold text-blue-700">₹{(withholding?.grossTotal ?? computed.total).toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-gray-600">
                   <span>
@@ -989,11 +1023,11 @@ return (
                         ? " (Added to collection)"
                         : " (Not configured)"}
                   </span>
-                  <span className="font-semibold">â‚¹{(withholding?.withholdingAmount ?? 0).toFixed(2)}</span>
+                  <span className="font-semibold">₹{(withholding?.withholdingAmount ?? 0).toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-blue-700 pt-1 border-t border-gray-100">
                   <span className="font-semibold">Net Settlement Amount</span>
-                  <span className="font-bold">â‚¹{(withholding?.netSettlementAmount ?? computed.total).toFixed(2)}</span>
+                  <span className="font-bold">₹{(withholding?.netSettlementAmount ?? computed.total).toFixed(2)}</span>
                 </div>
               </div>
               {computed.total > 0 && (
