@@ -3,6 +3,7 @@ import { Archive, AlertTriangle, FileDown, MoreVertical, Plus, Edit, Eye, FileTe
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useMyOrders } from '@/contexts/MyOrdersContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatCurrency } from '@/lib/formatters';
 import {
@@ -11,6 +12,7 @@ import {
   getArchivedInvoices,
   getInvoiceReminderAvailability,
   getInvoices,
+  getProformaReturnBlockedReason,
   hydrateInvoicesFromSupabase,
   isProformaInvoiceEligible,
   saveInvoiceToSupabase,
@@ -313,6 +315,7 @@ export default function InvoicePage() {
   useI18n();
   const navigate = useNavigate();
   const { user, isClientPortalUser } = useAuth();
+  const { orders } = useMyOrders();
   const { config } = useConfig();
   const prefix = config.prefixes.find((item) => item.key === 'invoice')?.value || 'INV-';
   const [invoices, setInvoices] = useState<StoredInvoice[]>([]);
@@ -590,6 +593,12 @@ export default function InvoicePage() {
   };
 
   const handleConvertProforma = async (proforma: StoredInvoice) => {
+    const returnBlockedReason = getProformaReturnBlockedReason(proforma, orders);
+    if (returnBlockedReason) {
+      setRowMenu(null);
+      toast.error(returnBlockedReason);
+      return;
+    }
     const hasActiveConversion =
       convertedProformaIds.has(proforma.id) ||
       invoices.some((invoice) => invoice.sourceProformaId === proforma.id) ||
@@ -915,6 +924,8 @@ export default function InvoicePage() {
           convertedProformaIds.has(rowMenu.invoice.id) ||
           invoices.some((invoice) => invoice.sourceProformaId === rowMenu.invoice.id) ||
           getInvoices().some((invoice) => !invoice.archived && invoice.sourceProformaId === rowMenu.invoice.id);
+        const proformaReturnBlockedReason = getProformaReturnBlockedReason(rowMenu.invoice, orders);
+        const isConvertDisabled = isProformaConverted || Boolean(proformaReturnBlockedReason);
         const hasPaymentReceipt =
           receipts.some((r) => !r.archived && r.invoiceNumber === rowMenu.invoice.invoiceNumber) ||
           (rowMenu.invoice.payments?.length ?? 0) > 0 ||
@@ -986,10 +997,14 @@ export default function InvoicePage() {
                 )}
                 {rowMenu.invoice.status === 'Proforma Invoice' && (
                     <button
-                      onClick={() => { if (!isProformaConverted) void handleConvertProforma(rowMenu.invoice); }}
-                      disabled={isProformaConverted}
-                      title={isProformaConverted ? 'Already converted to an invoice' : 'Convert this proforma invoice to a tax invoice'}
-                      className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${isProformaConverted ? 'text-gray-400 cursor-not-allowed opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
+                      onClick={() => { if (!isConvertDisabled) void handleConvertProforma(rowMenu.invoice); }}
+                      disabled={isConvertDisabled}
+                      title={
+                        isProformaConverted
+                          ? 'Already converted to an invoice'
+                          : proformaReturnBlockedReason || 'Convert this proforma invoice to a tax invoice'
+                      }
+                      className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${isConvertDisabled ? 'text-gray-400 cursor-not-allowed opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
                     >
                       <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
                     </button>

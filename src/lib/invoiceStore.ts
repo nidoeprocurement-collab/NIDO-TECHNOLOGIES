@@ -111,6 +111,62 @@ export interface StoredInvoice {
  * physical or hybrid product. Empty invoice rows are ignored while editing,
  * but at least one populated line item is required.
  */
+export interface OrderReturnCheckInput {
+  id: string;
+  cartItems?: Array<{
+    subOrderId?: string;
+    name?: string;
+    itemStatus?: string;
+  }>;
+}
+
+const ACTIVE_RETURN_ITEM_STATUSES = new Set([
+  'return request raised',
+  'return request accepted',
+  'return approved',
+  'pickup scheduled',
+  'pickup done',
+  'return completed',
+]);
+
+export function getProformaReturnBlockedReason(
+  proforma: Pick<StoredInvoice, 'status' | 'originatingOrderId' | 'lineItems'>,
+  orders: OrderReturnCheckInput[],
+): string | null {
+  if (proforma.status !== 'Proforma Invoice' || !proforma.originatingOrderId) return null;
+  const order = orders.find((o) => o.id === proforma.originatingOrderId);
+  if (!order || !Array.isArray(order.cartItems) || order.cartItems.length === 0) return null;
+
+  const returnItems = order.cartItems
+    .map((ci, idx) => ({
+      ci,
+      derivedSubId: ci.subOrderId || `SO-${order.id}-${String(idx + 1).padStart(3, '0')}`,
+    }))
+    .filter(({ ci }) => ACTIVE_RETURN_ITEM_STATUSES.has(String(ci.itemStatus || '').trim().toLowerCase()));
+
+  if (returnItems.length === 0) return null;
+
+  const lines = Array.isArray(proforma.lineItems) ? proforma.lineItems : [];
+  const matchesReturnItem = lines.some((li) => {
+    const lineSubId = String(li.subOrderId || '').trim();
+    const lineDesc = String(li.description || '').trim().toLowerCase();
+    return returnItems.some(({ ci, derivedSubId }) => {
+      if (lineSubId && (lineSubId === ci.subOrderId || lineSubId === derivedSubId)) {
+        return true;
+      }
+      if (!lineSubId && lineDesc && ci.name) {
+        return lineDesc === String(ci.name).trim().toLowerCase();
+      }
+      return false;
+    });
+  });
+
+  if (matchesReturnItem) {
+    return 'Cannot convert to invoice because a return request has been raised for this product.';
+  }
+  return null;
+}
+
 export function isProformaInvoiceEligible(invoice: Pick<StoredInvoice, 'lineItems'>): boolean {
   const populatedItems = invoice.lineItems.filter((item) => item.description.trim());
   return populatedItems.length > 0

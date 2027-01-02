@@ -5,6 +5,7 @@ import {
   convertProformaToInvoiceInSupabase,
   getInvoiceById,
   getInvoiceReminderAvailability,
+  getProformaReturnBlockedReason,
   hydrateInvoicesFromSupabase,
   isInvoicesHydrated,
   isProformaInvoiceEligible,
@@ -21,6 +22,7 @@ import { formatCurrency } from '@/lib/formatters';
 import { getAvailabilityLabel } from '@/lib/productCommercialTerms';
 import { DIGITAL_PRODUCT_HEADERS, getDocumentProductPresentation, isDigitalDocumentProduct } from '@/lib/productDocumentRules';
 import { useAuth } from '@/contexts/AuthContext';
+import { useMyOrders } from '@/contexts/MyOrdersContext';
 import { toast } from 'sonner';
 
 function fmt(value: number) {
@@ -59,6 +61,7 @@ function invoiceStatusLabel(invoice: StoredInvoice) {
 export default function InvoiceDetails() {
   const { currencySymbol } = useI18n();
   const { isClientPortalUser } = useAuth();
+  const { orders } = useMyOrders();
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [invoice, setInvoice] = useState<StoredInvoice | null>(null);
@@ -371,7 +374,15 @@ export default function InvoiceDetails() {
       },
     });
   };
+  const proformaReturnBlockedReason = getProformaReturnBlockedReason(invoice, orders);
+  const isConvertDisabled = isProformaConverted || Boolean(proformaReturnBlockedReason);
+
   const handleConvertToInvoice = async () => {
+    if (proformaReturnBlockedReason) {
+      closeActions();
+      toast.error(proformaReturnBlockedReason);
+      return;
+    }
     try {
       const converted = await convertProformaToInvoiceInSupabase(invoice.id);
       closeActions();
@@ -486,10 +497,14 @@ export default function InvoiceDetails() {
                 {invoice.status === 'Proforma Invoice' && (
                   <button
                     type="button"
-                    disabled={isProformaConverted}
-                    title={isProformaConverted ? 'Already converted to an invoice' : 'Convert this proforma invoice to an invoice'}
-                    onClick={() => { if (!isProformaConverted) void handleConvertToInvoice(); }}
-                    className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm ${isProformaConverted ? 'cursor-not-allowed text-gray-400 opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
+                    disabled={isConvertDisabled}
+                    title={
+                      isProformaConverted
+                        ? 'Already converted to an invoice'
+                        : proformaReturnBlockedReason || 'Convert this proforma invoice to an invoice'
+                    }
+                    onClick={() => { if (!isConvertDisabled) void handleConvertToInvoice(); }}
+                    className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm ${isConvertDisabled ? 'cursor-not-allowed text-gray-400 opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
                   >
                     <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
                   </button>
