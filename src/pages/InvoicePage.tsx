@@ -31,6 +31,7 @@ import {
 } from '@/lib/financeApi';
 import { ServerPaginationBar } from '@/components/shared/ServerPaginationBar';
 import { sendInvoiceEmail } from '@/lib/invoiceEmailService';
+import { notifyBusinessEvent } from '@/lib/businessNotifications';
 
 async function ensureFullInvoice(inv: StoredInvoice): Promise<StoredInvoice> {
   if (inv.items && inv.items.length > 0 && inv.billingAddress !== undefined) return inv;
@@ -327,6 +328,8 @@ export default function InvoicePage() {
   const [documentTab, setDocumentTab] = useState<InvoiceDocumentTab>('invoice');
   const [showArchived, setShowArchived] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<StoredInvoice | null>(null);
+  const [convertTarget, setConvertTarget] = useState<StoredInvoice | null>(null);
+  const [isConverting, setIsConverting] = useState(false);
   const [sendingInvoiceId, setSendingInvoiceId] = useState<string | null>(null);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(false);
   const [loadInvoicesError, setLoadInvoicesError] = useState<string | null>(null);
@@ -596,6 +599,7 @@ export default function InvoicePage() {
     const returnBlockedReason = getProformaReturnBlockedReason(proforma, orders);
     if (returnBlockedReason) {
       setRowMenu(null);
+      setConvertTarget(null);
       toast.error(returnBlockedReason);
       return;
     }
@@ -605,19 +609,34 @@ export default function InvoicePage() {
       getInvoices().some((invoice) => !invoice.archived && invoice.sourceProformaId === proforma.id);
     if (hasActiveConversion) {
       setRowMenu(null);
+      setConvertTarget(null);
       toast.info('This proforma invoice has already been converted.');
       return;
     }
+    setIsConverting(true);
     try {
       const converted = await convertProformaToInvoiceInSupabase(proforma.id);
       setRowMenu(null);
+      setConvertTarget(null);
       if (!converted) return;
       setConvertedProformaIds((prev) => new Set(prev).add(proforma.id));
       setDocumentTab('invoice');
       setStatusFilter('all');
-      toast.success(`Converted to invoice ${converted.invoiceNumber}.`);
+      toast.success(`Proforma Invoice ${proforma.invoiceNumber} converted to Invoice ${converted.invoiceNumber}.`);
+      void notifyBusinessEvent({
+        category: 'invoice_notification',
+        module: 'Invoices',
+        title: 'Proforma Invoice Converted to Invoice',
+        summary: `Proforma Invoice ${proforma.invoiceNumber} was converted to Invoice ${converted.invoiceNumber}.`,
+        documentNumber: converted.invoiceNumber,
+        clientId: converted.clientId ?? null,
+        actionLink: `/sales/invoices/${converted.id}`,
+        dedupeKey: `proforma-converted-${proforma.id}-${converted.id}`,
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to convert proforma invoice.');
+    } finally {
+      setIsConverting(false);
     }
   };
 
@@ -996,19 +1015,24 @@ export default function InvoicePage() {
                   </>
                 )}
                 {rowMenu.invoice.status === 'Proforma Invoice' && (
-                    <button
-                      onClick={() => { if (!isConvertDisabled) void handleConvertProforma(rowMenu.invoice); }}
-                      disabled={isConvertDisabled}
-                      title={
-                        isProformaConverted
-                          ? 'Already converted to an invoice'
-                          : proformaReturnBlockedReason || 'Convert this proforma invoice to a tax invoice'
+                  <button
+                    onClick={() => {
+                      if (!isConvertDisabled) {
+                        setConvertTarget(rowMenu.invoice);
+                        setRowMenu(null);
                       }
-                      className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${isConvertDisabled ? 'text-gray-400 cursor-not-allowed opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
-                    >
-                      <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
-                    </button>
-                  )}
+                    }}
+                    disabled={isConvertDisabled}
+                    title={
+                      isProformaConverted
+                        ? 'Already converted to an invoice'
+                        : proformaReturnBlockedReason || 'Convert this proforma invoice to a tax invoice'
+                    }
+                    className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${isConvertDisabled ? 'text-gray-400 cursor-not-allowed opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
+                  >
+                    <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
+                  </button>
+                )}
                 <div className="my-1 border-t border-gray-100" />
                 <button
                   onClick={() => { setArchiveTarget(rowMenu.invoice); setRowMenu(null); }}
@@ -1021,6 +1045,50 @@ export default function InvoicePage() {
           </div>
         );
       })()}
+
+      {/* Convert Proforma to Invoice confirmation dialog */}
+      {convertTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl border border-gray-200 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-gray-900">Convert Proforma Invoice to Invoice</h3>
+                <p className="text-sm text-gray-600 mt-1">
+                  Are you sure you want to convert Proforma Invoice{' '}
+                  <span className="font-semibold text-gray-900">{convertTarget.invoiceNumber}</span>
+                  {convertTarget.clientName ? ` for ${convertTarget.clientName}` : ''} into a regular Invoice?
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { if (!isConverting) setConvertTarget(null); }}
+                className="text-gray-400 hover:text-gray-600"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isConverting}
+                onClick={() => setConvertTarget(null)}
+                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isConverting}
+                onClick={() => void handleConvertProforma(convertTarget)}
+                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+              >
+                {isConverting ? 'Converting…' : 'Confirm & Convert'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Archive confirmation dialog */}
       {archiveTarget && (

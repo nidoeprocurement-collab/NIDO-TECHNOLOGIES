@@ -23,6 +23,7 @@ import { getAvailabilityLabel } from '@/lib/productCommercialTerms';
 import { DIGITAL_PRODUCT_HEADERS, getDocumentProductPresentation, isDigitalDocumentProduct } from '@/lib/productDocumentRules';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMyOrders } from '@/contexts/MyOrdersContext';
+import { notifyBusinessEvent } from '@/lib/businessNotifications';
 import { toast } from 'sonner';
 
 function fmt(value: number) {
@@ -69,6 +70,8 @@ export default function InvoiceDetails() {
   const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceipt[]>([]);
   const [sending, setSending] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [showConvertConfirm, setShowConvertConfirm] = useState(false);
+  const [isConverting, setIsConverting] = useState(false);
   const [isProformaConverted, setIsProformaConverted] = useState(false);
 
   useEffect(() => {
@@ -380,15 +383,33 @@ export default function InvoiceDetails() {
   const handleConvertToInvoice = async () => {
     if (proformaReturnBlockedReason) {
       closeActions();
+      setShowConvertConfirm(false);
       toast.error(proformaReturnBlockedReason);
       return;
     }
+    setIsConverting(true);
     try {
       const converted = await convertProformaToInvoiceInSupabase(invoice.id);
       closeActions();
-      if (converted) navigate(`/sales/invoices/${converted.id}`);
+      setShowConvertConfirm(false);
+      if (converted) {
+        toast.success(`Proforma Invoice ${invoice.invoiceNumber} converted to Invoice ${converted.invoiceNumber}.`);
+        void notifyBusinessEvent({
+          category: 'invoice_notification',
+          module: 'Invoices',
+          title: 'Proforma Invoice Converted to Invoice',
+          summary: `Proforma Invoice ${invoice.invoiceNumber} was converted to Invoice ${converted.invoiceNumber}.`,
+          documentNumber: converted.invoiceNumber,
+          clientId: converted.clientId ?? null,
+          actionLink: `/sales/invoices/${converted.id}`,
+          dedupeKey: `proforma-converted-${invoice.id}-${converted.id}`,
+        });
+        navigate(`/sales/invoices/${converted.id}`);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to convert proforma invoice.');
+    } finally {
+      setIsConverting(false);
     }
   };
 
@@ -503,7 +524,12 @@ export default function InvoiceDetails() {
                         ? 'Already converted to an invoice'
                         : proformaReturnBlockedReason || 'Convert this proforma invoice to an invoice'
                     }
-                    onClick={() => { if (!isConvertDisabled) void handleConvertToInvoice(); }}
+                    onClick={() => {
+                      if (!isConvertDisabled) {
+                        closeActions();
+                        setShowConvertConfirm(true);
+                      }
+                    }}
                     className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm ${isConvertDisabled ? 'cursor-not-allowed text-gray-400 opacity-60' : 'text-blue-700 hover:bg-blue-50'}`}
                   >
                     <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
@@ -515,6 +541,36 @@ export default function InvoiceDetails() {
         )}
       </div>
       {/* Tabs */}
+      {showConvertConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl border border-gray-200 space-y-4">
+            <h3 className="text-base font-bold text-gray-900">Convert Proforma Invoice to Invoice</h3>
+            <p className="text-sm text-gray-600">
+              Are you sure you want to convert Proforma Invoice{' '}
+              <span className="font-semibold text-gray-900">{invoice.invoiceNumber}</span>
+              {invoice.clientName ? ` for ${invoice.clientName}` : ''} into a regular Invoice?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isConverting}
+                onClick={() => setShowConvertConfirm(false)}
+                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isConverting}
+                onClick={() => void handleConvertToInvoice()}
+                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+              >
+                {isConverting ? 'Converting…' : 'Confirm & Convert'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex gap-5 border-b border-gray-200 overflow-x-auto">
         {tabs.map(([value, label]) => (
           <button
