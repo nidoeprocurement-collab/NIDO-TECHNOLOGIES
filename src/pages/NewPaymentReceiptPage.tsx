@@ -415,7 +415,7 @@ export default function NewPaymentReceiptPage() {
     }));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (
       !validateRequiredDocumentFields(
         [
