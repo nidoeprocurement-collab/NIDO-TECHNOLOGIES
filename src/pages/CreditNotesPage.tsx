@@ -151,57 +151,6 @@ function nextCode(prefix: string, existing: string[], pad = 5): string {
   return `${prefix}${String(next).padStart(pad, "0")}`;
 }
 
-const defaultNotes: CreditNoteEntry[] = [
-  {
-    id: "cn-1",
-    creditNoteNumber: "CN-God-00002",
-    referenceNumber: "142012681",
-    customerName: "Godrej & Boyce",
-    customerAddress: "Godrej & Boyce Mfg. Co. Ltd.\nMADKAI\nD6 MADKAI INDUSTRIAL ESTATE\nPonda\n403404 Goa\nIndia",
-    customerGstin: "30AAACG1395D1Z7",
-    invoiceNumber: "18/GB/050715",
-    invoiceDate: "2018-12-02",
-    issueDate: "2019-11-07",
-    reason: "Sales Return",
-    placeOfSupply: "Goa (30)",
-    status: "draft",
-    item: { itemName: "MRT-113-24-G1", account: "Sales", description: "Gauge Manufacturing & Inspection", hsnSac: "90173021", quantity: 1, rate: 3380, discount: 0, taxRate: 0 },
-    shippingCharges: 0,
-    adjustment: 0,
-    subtotal: 3380,
-    total: 3380,
-    creditsRemaining: 3380,
-    totalInWords: "Indian Rupee Three Thousand Three Hundred Eighty Only",
-    notes: "1. Clarification will be made on the post quality check mutually.",
-    terms: "1. As per the debit note, credit note raised for the correction of the product.\n2. Quality check will be made as on F2F on the dated supply, post confirmation by mutual understanding.\n3. Price mentioned are excluding Taxes.",
-    taxMode: "tds",
-  },
-  {
-    id: "cn-2",
-    creditNoteNumber: "CN-God-00006",
-    referenceNumber: "142012684",
-    customerName: "Godrej & Boyce",
-    customerAddress: "Godrej & Boyce Mfg. Co. Ltd.\nMADKAI\nD6 MADKAI INDUSTRIAL ESTATE\nPonda\n403404 Goa\nIndia",
-    customerGstin: "30AAACG1395D1Z7",
-    invoiceNumber: "INV-18/GB/050761",
-    invoiceDate: "2019-11-07",
-    issueDate: "2019-11-07",
-    reason: "Sales Return",
-    placeOfSupply: "Goa (30)",
-    status: "open",
-    item: { itemName: "MRT-113-24-G1", account: "Sales", description: "Gauge Manufacturing & Inspection", hsnSac: "90173021", quantity: 1, rate: 3380, discount: 0, taxRate: 0 },
-    shippingCharges: 0,
-    adjustment: 0,
-    subtotal: 3380,
-    total: 3380,
-    creditsRemaining: 3380,
-    totalInWords: "Indian Rupee Three Thousand Three Hundred Eighty Only",
-    notes: "1. Clarification will be made on the post quality check mutually.",
-    terms: "1. As per the debit note, credit note raised for the correction of the product.\n2. Quality check will be made as on F2F on the dated supply, post confirmation by mutual understanding.\n3. Price mentioned are excluding Taxes.",
-    taxMode: "tds",
-  },
-];
-
 const normalize = (entry: Partial<CreditNoteEntry>): CreditNoteEntry => {
   const item: CreditItem = {
     itemName: entry.item?.itemName || "",
@@ -217,7 +166,19 @@ const normalize = (entry: Partial<CreditNoteEntry>): CreditNoteEntry => {
   const adjustment = toNumber(entry.adjustment, 0);
   const computed = computeTotals(item, shippingCharges, adjustment);
   return {
-    ...defaultNotes[0],
+    id: entry.id || `cn-${Date.now()}`,
+    creditNoteNumber: entry.creditNoteNumber || "",
+    referenceNumber: entry.referenceNumber || "",
+    customerName: entry.customerName || "",
+    customerAddress: entry.customerAddress || "",
+    customerGstin: entry.customerGstin || "",
+    invoiceNumber: entry.invoiceNumber || "",
+    invoiceDate: entry.invoiceDate || "",
+    issueDate: entry.issueDate || "",
+    reason: entry.reason || "Sales Return",
+    placeOfSupply: entry.placeOfSupply || "",
+    notes: entry.notes || "",
+    terms: entry.terms || "",
     ...entry,
     item,
     shippingCharges,
@@ -767,9 +728,12 @@ export default function CreditNotesPage({ noteKind = "credit" }: { noteKind?: "c
     );
 
   const [notes, setNotes] = useState<CreditNoteEntry[]>(() => {
-    const fallback = isDebit ? [] : defaultNotes;
-    const stored = safeReadJson<CreditNoteEntry[]>(storageKey, fallback);
-    const list = Array.isArray(stored) && stored.length ? stored : fallback;
+    const stored = safeReadJson<CreditNoteEntry[]>(storageKey, []);
+    const list = (Array.isArray(stored) ? stored : []).filter(
+      (e) =>
+        !(e.id === "cn-1" && e.creditNoteNumber === "CN-God-00002") &&
+        !(e.id === "cn-2" && e.creditNoteNumber === "CN-God-00006"),
+    );
     return list.map((e) => normalize(e));
   });
 
