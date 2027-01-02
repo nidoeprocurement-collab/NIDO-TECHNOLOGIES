@@ -14,7 +14,7 @@ import { formatCurrency, formatDateTime } from "@/lib/formatters";
 import { normalizeOrdersForList } from "@/lib/orderListData";
 import { getDocumentProductType, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import { getPaginationItems } from "@/lib/pagination";
-import { loadOrdersPageFromSupabase, loadOrderStatusCountsFromSupabase } from "@/lib/ordersApi";
+import { loadOrdersFromSupabase, loadOrdersPageFromSupabase, loadOrderStatusCountsFromSupabase } from "@/lib/ordersApi";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 
 const ORDERS_PER_PAGE = 10;
@@ -194,9 +194,10 @@ function Sel({ label, fkey, placeholder, options, filters, setFilters }: {
   );
 }
 
-function FilterPanel({ filters, setFilters, onClose, onApply, onClear }: {
+function FilterPanel({ filters, setFilters, onClose, onApply, onClear, clientOptions, requesterOptions }: {
   filters: FilterState; setFilters: (f: FilterState) => void;
   onClose: () => void; onApply: () => void; onClear: () => void;
+  clientOptions: string[]; requesterOptions: string[];
 }) {
   const [nidoUserNames, setNidoUserNames] = useState<string[]>(() =>
     getUsers().map(u => (u.name || u.email || u.employeeId || "").trim()).filter(Boolean),
@@ -241,7 +242,7 @@ function FilterPanel({ filters, setFilters, onClose, onApply, onClear }: {
         </div>
         <Inp label="Request Title / Description" fkey="requestTitle" placeholder="Enter request title or description" {...p} />
         <Sel label="Client" fkey="client" placeholder="Select Client"
-          options={["TechHub Solutions", "OfficeMart Supplies", "PaperWorld Distributors", "Global Industrial"]} {...p} />
+          options={clientOptions} {...p} />
         <Sel label="Order Status" fkey="orderStatus" placeholder="Select status"
           options={ALL_STATUSES} {...p} />
         <Sel label="Assigned To" fkey="assignedTo" placeholder="Select users"
@@ -283,7 +284,7 @@ function FilterPanel({ filters, setFilters, onClose, onApply, onClear }: {
           </div>
         </div>
         <Sel label="Requester" fkey="requester" placeholder="Select requester"
-          options={["Pavan", "Rohit Sharma", "Anita Desai", "Sanjay Patel", "Priya Nair", "Rahul Verma", "Arjun Mehta", "Sneha Iyer"]} {...p} />
+          options={requesterOptions} {...p} />
         <Sel label="Vendor Status" fkey="vendorStatus" placeholder="Select vendor status"
           options={["Active", "Inactive", "Pending"]} {...p} />
         <div style={{ display: "flex", gap: 10 }}>
@@ -471,12 +472,36 @@ export default function MyOrderPage() {
   const [totalCount, setTotalCount] = useState(0);
   const [serverOrderCounts, setServerOrderCounts] = useState<{ total: number; byStatus: Record<string, number> } | null>(null);
 
+  const [showFilter, setShowFilter] = useState(false);
+  const [showActions, setShowActions] = useState(false);
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [selected, setSelected] = useState<Set<string>>(new Set<string>());
+  const [showBulkNotes, setShowBulkNotes] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+
+  const activeFilterCount = Object.values(appliedFilters).filter(v => v !== "").length;
+  const useClientSideFullList = activeTab === "Return Requests" || activeFilterCount > 0;
+
   useEffect(() => {
     let active = true;
     const fetchPage = async (force = false) => {
       try {
         if (!(await hasAuthenticatedSupabaseSession())) return;
         const clientScope = isClientPortalUser ? user?.clientId : undefined;
+        if (useClientSideFullList) {
+          const [allRows, countsRes] = await Promise.all([
+            loadOrdersFromSupabase(clientScope, force),
+            loadOrderStatusCountsFromSupabase(clientScope, force).catch(() => null),
+          ]);
+          if (!active) return;
+          setRemoteOrders(allRows);
+          setTotalCount(allRows.length);
+          if (countsRes) setServerOrderCounts(countsRes);
+          return;
+        }
         const [res, countsRes] = await Promise.all([
           loadOrdersPageFromSupabase({
             clientId: clientScope,
@@ -503,7 +528,7 @@ export default function MyOrderPage() {
       active = false;
       window.removeEventListener("nidoOrdersRefreshRequested", onRefresh);
     };
-  }, [currentPage, pageSize, search, activeTab, isClientPortalUser, user?.clientId]);
+  }, [currentPage, pageSize, search, activeTab, useClientSideFullList, isClientPortalUser, user?.clientId]);
 
   const effectiveOrders = remoteOrders ?? orders;
   const orderListData = useMemo(() => normalizeOrdersForList(effectiveOrders), [effectiveOrders]);
@@ -530,17 +555,16 @@ export default function MyOrderPage() {
       .map(([value, label]) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [visibleOrders]);
-  const [showFilter, setShowFilter] = useState(false);
-  const [showActions, setShowActions] = useState(false);
-  const [showExportDialog, setShowExportDialog] = useState(false);
-  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const [appliedFilters, setAppliedFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const [selected, setSelected] = useState<Set<string>>(new Set<string>());
-  const [showBulkNotes, setShowBulkNotes] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const actionsRef = useRef<HTMLDivElement>(null);
-
-  const activeFilterCount = Object.values(appliedFilters).filter(v => v !== "").length;
+  const filterClientOptions = useMemo(() => {
+    const set = new Set<string>();
+    [...orders, ...visibleOrders].forEach(o => { if (o.client && o.client.trim()) set.add(o.client.trim()); });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [orders, visibleOrders]);
+  const filterRequesterOptions = useMemo(() => {
+    const set = new Set<string>();
+    [...orders, ...visibleOrders].forEach(o => { if (o.requester && o.requester.trim()) set.add(o.requester.trim()); });
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [orders, visibleOrders]);
 
   // Derive tab counts from live orders
   const hasReturnRequestRaised = (o: Order) =>
@@ -571,27 +595,68 @@ export default function MyOrderPage() {
       const q = search.toLowerCase();
       if (q && !o.id.toLowerCase().includes(q) && !o.client.toLowerCase().includes(q) &&
         !o.requester.toLowerCase().includes(q)) return false;
+      if (appliedFilters.orderId) {
+        const qId = appliedFilters.orderId.trim().toLowerCase();
+        if (!o.id.toLowerCase().includes(qId)) return false;
+      }
+      if (appliedFilters.masterOrderId) {
+        const qMaster = appliedFilters.masterOrderId.trim().toLowerCase();
+        if (!o.id.toLowerCase().includes(qMaster)) return false;
+      }
+      if (appliedFilters.clientOrderRef) {
+        const qRef = appliedFilters.clientOrderRef.trim().toLowerCase();
+        const matchesPo = (o.poNumber || "").toLowerCase().includes(qRef);
+        const matchesItemRef = (o.cartItems || []).some(ci => String(ci.referenceNumber || "").toLowerCase().includes(qRef));
+        if (!matchesPo && !matchesItemRef) return false;
+      }
+      if (appliedFilters.requestTitle) {
+        const qTitle = appliedFilters.requestTitle.trim().toLowerCase();
+        const matchesNotes = (o.orderNotes || "").toLowerCase().includes(qTitle);
+        const matchesItem = (o.cartItems || []).some(ci => String(ci.name || "").toLowerCase().includes(qTitle));
+        if (!matchesNotes && !matchesItem && !o.client.toLowerCase().includes(qTitle)) return false;
+      }
       if (appliedFilters.client && o.client !== appliedFilters.client) return false;
       if (appliedFilters.orderStatus && o.status !== appliedFilters.orderStatus) return false;
       if (appliedFilters.requester && !o.requester.toLowerCase().includes(appliedFilters.requester.toLowerCase())) return false;
       if (appliedFilters.assignedTo && !o.assigned.toLowerCase().includes(appliedFilters.assignedTo.toLowerCase())) return false;
+      if (appliedFilters.slaStatus) {
+        const tiers = getClientSLA();
+        const std = tiers.find(t => t.name === "Standard") ?? tiers[0];
+        const targetHrs = std?.orderProcessingTime ?? 24;
+        const start = o.orderDate ? `${o.orderDate} ${o.orderTime || ""}` : null;
+        const done = o.status === "Delivered" || o.status === "Cancelled";
+        const sla = computeSLAStatus(start, targetHrs, done);
+        const mappedSla = sla.state === "breached" ? "Breached" : sla.state === "warning" ? "At Risk" : "On Track";
+        if (mappedSla !== appliedFilters.slaStatus) return false;
+      }
+      if (appliedFilters.orderDate && appliedFilters.orderDate !== "Custom range") {
+        const rawDate = o.createdAt || o.orderDate;
+        const parsedMs = rawDate ? Date.parse(rawDate) : NaN;
+        if (isNaN(parsedMs)) return false;
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        if (appliedFilters.orderDate === "Today" && parsedMs < startOfToday) return false;
+        if (appliedFilters.orderDate === "Last 7 days" && parsedMs < startOfToday - 6 * 86400000) return false;
+        if (appliedFilters.orderDate === "Last 30 days" && parsedMs < startOfToday - 29 * 86400000) return false;
+      }
       if (appliedFilters.minAmount) {
         const min = parseFloat(appliedFilters.minAmount.replace(/[^0-9.]/g, ""));
-        const amt = parseFloat(o.totalAmount.replace(/[^0-9.]/g, ""));
+        const amt = typeof o.totalAmountNum === "number" ? o.totalAmountNum : parseFloat(o.totalAmount.replace(/[^0-9.]/g, ""));
         if (!isNaN(min) && amt < min) return false;
       }
       if (appliedFilters.maxAmount) {
         const max = parseFloat(appliedFilters.maxAmount.replace(/[^0-9.]/g, ""));
-        const amt = parseFloat(o.totalAmount.replace(/[^0-9.]/g, ""));
+        const amt = typeof o.totalAmountNum === "number" ? o.totalAmountNum : parseFloat(o.totalAmount.replace(/[^0-9.]/g, ""));
         if (!isNaN(max) && amt > max) return false;
       }
       return true;
     });
   }, [visibleOrders, activeTab, search, appliedFilters]);
-  const effectiveTotal = remoteOrders ? totalCount : filteredOrders.length;
+  const isServerPaginated = Boolean(remoteOrders) && !useClientSideFullList;
+  const effectiveTotal = isServerPaginated ? totalCount : filteredOrders.length;
   const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
   const safePage = Math.min(currentPage, totalPages);
-  const pageOrders = remoteOrders
+  const pageOrders = isServerPaginated
     ? filteredOrders
     : filteredOrders.slice((safePage - 1) * pageSize, safePage * pageSize);
   const paginationItems = getPaginationItems(safePage, totalPages);
@@ -1036,7 +1101,15 @@ export default function MyOrderPage() {
       {showFilter && (
         <>
           <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.12)", zIndex: 299 }} onClick={() => setShowFilter(false)} />
-          <FilterPanel filters={filters} setFilters={setFilters} onClose={() => setShowFilter(false)} onApply={handleApply} onClear={handleClear} />
+          <FilterPanel
+            filters={filters}
+            setFilters={setFilters}
+            onClose={() => setShowFilter(false)}
+            onApply={handleApply}
+            onClear={handleClear}
+            clientOptions={filterClientOptions}
+            requesterOptions={filterRequesterOptions}
+          />
         </>
       )}
 
