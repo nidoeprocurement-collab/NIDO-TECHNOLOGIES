@@ -3344,12 +3344,31 @@ export default function VendorOrderDetailPage() {
                   setGrnRecordedSubOrderIds(recorded);
                 })
                 .catch(() => undefined);
+              const previousItems = items;
               void loadPurchaseOrderByNumberFromSupabase(poKey)
                 .then((fetched) => {
                   if (!fetched) return;
                   const reconciled = storedPOToDetail(fetched, effectiveMasterOrder);
                   setItems(reconciled.items);
                   setOrderStatus(reconciled.status);
+                  reconciled.items.forEach((nextItem, idx) => {
+                    const prevItem =
+                      previousItems.find(
+                        (it) =>
+                          (nextItem.subOrderId && it.subOrderId === nextItem.subOrderId) ||
+                          it.id === nextItem.id,
+                      ) || previousItems[idx];
+                    if (prevItem && prevItem.status !== nextItem.status) {
+                      const text = `${nextItem.name || "Item"} status changed from ${prevItem.status} to ${nextItem.status}.`;
+                      recordPOActivity(
+                        makePOActivity(
+                          text,
+                          "status-change",
+                          `activity_item_status_${poKey}_${nextItem.id}_${nextItem.status}_${Date.now()}`,
+                        ),
+                      );
+                    }
+                  });
                 })
                 .catch(() => undefined);
             }}
