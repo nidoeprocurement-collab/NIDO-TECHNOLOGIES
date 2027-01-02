@@ -7078,6 +7078,68 @@ export default function MyOrderPage() {
             )}
           </div>
         )}
+        {!isClientPortalUser && (() => {
+          const pendingReturnItems = subOrders.filter(s => s.itemStatus === "Return Request Raised");
+          if (pendingReturnItems.length === 0) return null;
+          return (
+            <div
+              role="alert"
+              style={{
+                background: "#f5f3ff",
+                border: "1px solid #c4b5fd",
+                borderRadius: 10,
+                padding: "12px 16px",
+                marginBottom: 16,
+                color: "#4c1d95",
+                fontSize: 13,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 3 }}>
+                  ↩ Return Request Raised ({pendingReturnItems.length} item{pendingReturnItems.length > 1 ? "s" : ""})
+                </div>
+                <div style={{ fontSize: 12.5, color: "#5b21b6" }}>
+                  {pendingReturnItems.map(item => (
+                    <div key={item.id}>
+                      <strong>{item.itemName}</strong> ({item.id})
+                      {item.returnReason ? ` — Reason: ${item.returnReason}` : ""}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              {!isOrderInactive && !isProcessingLockedForCurrentUser && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {pendingReturnItems.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => void handleAcceptReturn(item.id)}
+                      style={{
+                        padding: "7px 14px",
+                        border: "1px solid #7c3aed",
+                        borderRadius: 7,
+                        background: "#7c3aed",
+                        color: "#fff",
+                        cursor: "pointer",
+                        fontWeight: 600,
+                        fontSize: 12.5,
+                        fontFamily: "inherit",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Accept Return ({item.id})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {isProcessingLockedForCurrentUser && (
           <div
             role="status"

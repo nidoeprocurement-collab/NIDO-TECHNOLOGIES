@@ -11,12 +11,16 @@ import { getDismissedAlerts } from "@/lib/slaAlertStore";
 
 export interface SLAAlert {
   key: string;       // unique stable key — used for dismiss tracking
-  type: "order" | "po" | "ticket";
+  type: "order" | "po" | "ticket" | "return";
   id: string;        // display ID (ORD-xxx, PO-xxx, TKT-xxx)
   label: string;     // human-readable "Order ORD-001"
   status: string;    // item's current status
   sla: SLAStatus;
   href: string;      // navigate target
+  returnInfo?: {
+    clientName: string;
+    itemNames: string[];
+  };
 }
 
 const PO_STAGE_MAP: Record<string, string> = {
@@ -51,6 +55,34 @@ export function useSLAAlerts() {
     const orderTargetHrs = stdTier?.orderProcessingTime ?? 24;
 
     for (const order of orders) {
+      const returnItems = (order.cartItems || []).filter(
+        ci => String(ci.itemStatus || "").trim() === "Return Request Raised",
+      );
+      if (returnItems.length > 0) {
+        const retKey = `return-${order.id}-${returnItems.length}`;
+        if (!dismissed.has(retKey)) {
+          result.push({
+            key: retKey,
+            type: "return",
+            id: order.id,
+            label: `Return Request · ${order.id}`,
+            status: "Return Request Raised",
+            sla: {
+              state: "warning",
+              label: "Return Request Raised",
+              pctUsed: 100,
+              remainingLabel: `${returnItems.length} item${returnItems.length > 1 ? "s" : ""}`,
+              targetHours: 24,
+            },
+            href: `/orders/${order.id}`,
+            returnInfo: {
+              clientName: order.client || "Client",
+              itemNames: returnItems.map(ci => ci.name).filter(Boolean),
+            },
+          });
+        }
+      }
+
       const done = order.status === "Delivered" || order.status === "Cancelled";
       if (done) continue;
       const start = order.orderDate ? `${order.orderDate} ${order.orderTime || ""}` : null;

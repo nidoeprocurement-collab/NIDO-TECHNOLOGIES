@@ -7,19 +7,21 @@ import { Bell, X, AlertTriangle, XCircle, ArrowRight, CheckCheck } from "lucide-
 import { useSLAAlerts, type SLAAlert } from "@/hooks/useSLAAlerts";
 import { dismissAlert, dismissAlerts } from "@/lib/slaAlertStore";
 
-const TYPE_LABEL: Record<string, string> = { order: "Order", po: "PO", ticket: "Ticket" };
+const TYPE_LABEL: Record<string, string> = { order: "Order", po: "PO", ticket: "Ticket", return: "Return" };
 const TYPE_COLOR: Record<string, { bg: string; color: string }> = {
   order:  { bg: "#eff6ff", color: "#1d4ed8" },
   po:     { bg: "#faf5ff", color: "#7c3aed" },
   ticket: { bg: "#fef3c7", color: "#92400e" },
+  return: { bg: "#f5f3ff", color: "#6d28d9" },
 };
 
 function AlertCard({ alert, onDismiss }: { alert: SLAAlert; onDismiss: () => void }) {
   const navigate = useNavigate();
-  const isBreached = alert.sla.state === "breached";
-  const borderColor = isBreached ? "#ef4444" : "#f59e0b";
-  const bgColor     = isBreached ? "#fef2f2" : "#fffbeb";
-  const textColor   = isBreached ? "#991b1b" : "#92400e";
+  const isReturn = alert.type === "return";
+  const isBreached = !isReturn && alert.sla.state === "breached";
+  const borderColor = isReturn ? "#7c3aed" : isBreached ? "#ef4444" : "#f59e0b";
+  const bgColor     = isReturn ? "#f5f3ff" : isBreached ? "#fef2f2" : "#fffbeb";
+  const textColor   = isReturn ? "#5b21b6" : isBreached ? "#991b1b" : "#92400e";
   const Icon = isBreached ? XCircle : AlertTriangle;
   const tc = TYPE_COLOR[alert.type];
 
@@ -59,31 +61,37 @@ function AlertCard({ alert, onDismiss }: { alert: SLAAlert; onDismiss: () => voi
       </div>
 
       <div style={{ fontSize: 13, fontWeight: 700, color: textColor, marginBottom: 3 }}>
-        {isBreached ? `⏰ ${alert.sla.label} SLA` : `⚡ ${alert.sla.label}`}
+        {isReturn
+          ? `↩ Return Request Raised${alert.returnInfo?.clientName ? ` · ${alert.returnInfo.clientName}` : ""}`
+          : isBreached ? `⏰ ${alert.sla.label} SLA` : `⚡ ${alert.sla.label}`}
       </div>
       <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 7 }}>
-        {isBreached
-          ? "SLA deadline has passed"
-          : `Warning — ${Math.round(alert.sla.pctUsed)}% of SLA window used`}
+        {isReturn
+          ? `Product: ${alert.returnInfo?.itemNames?.join(", ") || "Ordered item"}`
+          : isBreached
+            ? "SLA deadline has passed"
+            : `Warning — ${Math.round(alert.sla.pctUsed)}% of SLA window used`}
       </div>
 
-      <div style={{ height: 3, background: "#e5e7eb", borderRadius: 2, overflow: "hidden", marginBottom: 7 }}>
-        <div style={{
-          height: "100%", borderRadius: 2,
-          width: `${Math.min(100, alert.sla.pctUsed)}%`,
-          background: borderColor,
-        }} />
-      </div>
+      {!isReturn && (
+        <div style={{ height: 3, background: "#e5e7eb", borderRadius: 2, overflow: "hidden", marginBottom: 7 }}>
+          <div style={{
+            height: "100%", borderRadius: 2,
+            width: `${Math.min(100, alert.sla.pctUsed)}%`,
+            background: borderColor,
+          }} />
+        </div>
+      )}
 
       <button
         onClick={() => { navigate(alert.href); onDismiss(); }}
         style={{
           display: "inline-flex", alignItems: "center", gap: 4,
-          fontSize: 11.5, fontWeight: 600, color: isBreached ? "#dc2626" : "#d97706",
+          fontSize: 11.5, fontWeight: 600, color: isReturn ? "#6d28d9" : isBreached ? "#dc2626" : "#d97706",
           background: "none", border: "none", cursor: "pointer", padding: 0,
         }}
       >
-        View {TYPE_LABEL[alert.type]} <ArrowRight size={11} />
+        {isReturn ? "Review Return" : `View ${TYPE_LABEL[alert.type]}`} <ArrowRight size={11} />
       </button>
     </div>
   );

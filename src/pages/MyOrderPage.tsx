@@ -543,20 +543,31 @@ export default function MyOrderPage() {
   const activeFilterCount = Object.values(appliedFilters).filter(v => v !== "").length;
 
   // Derive tab counts from live orders
+  const hasReturnRequestRaised = (o: Order) =>
+    (o.cartItems || []).some(ci => String(ci.itemStatus || "").trim() === "Return Request Raised");
+
   const ALL_TABS = useMemo(() => {
     const statuses: OrderStatus[] = [
       "Draft", "Processing", "Provisioning", "Partially Provisioned", "Provisioned", "Activated", "Completed",
       "Pending Shipping", "Partially Shipped", "Shipped", "Partially Delivered", "Delivered", "Cancelled",
     ];
+    const returnRequestCount = visibleOrders.filter(hasReturnRequestRaised).length;
     return [
       { key: "All Orders", label: "All Orders", count: serverOrderCounts ? serverOrderCounts.total : visibleOrders.length },
+      ...(!isClientPortalUser
+        ? [{ key: "Return Requests", label: "Return Requests", count: returnRequestCount }]
+        : []),
       ...statuses.map(s => ({ key: s, label: s, count: serverOrderCounts ? (serverOrderCounts.byStatus[s] || 0) : visibleOrders.filter(o => o.status === s).length })),
     ];
-  }, [visibleOrders, serverOrderCounts]);
+  }, [visibleOrders, serverOrderCounts, isClientPortalUser]);
 
   const filteredOrders = useMemo(() => {
     return visibleOrders.filter(o => {
-      if (activeTab !== "All Orders" && o.status !== activeTab) return false;
+      if (activeTab === "Return Requests") {
+        if (!hasReturnRequestRaised(o)) return false;
+      } else if (activeTab !== "All Orders" && o.status !== activeTab) {
+        return false;
+      }
       const q = search.toLowerCase();
       if (q && !o.id.toLowerCase().includes(q) && !o.client.toLowerCase().includes(q) &&
         !o.requester.toLowerCase().includes(q)) return false;
@@ -913,7 +924,31 @@ export default function MyOrderPage() {
                           );
                         })()}
                       </td>
-                      <td style={tdSt}><StatusBadge status={order.status} /></td>
+                      <td style={tdSt}>
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+                          <StatusBadge status={order.status} />
+                          {!isClientPortalUser && hasReturnRequestRaised(order) && (
+                            <span
+                              title="Client raised a return request on one or more items in this order"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                padding: "2px 7px",
+                                borderRadius: 999,
+                                background: "#f5f3ff",
+                                color: "#6d28d9",
+                                border: "1px solid #ddd6fe",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              ↩ Return Requested
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td style={tdSt}>
                         {(() => {
                           const tiers = getClientSLA();
