@@ -15,7 +15,7 @@ import { normalizeOrdersForList } from "@/lib/orderListData";
 import { getDocumentProductType, isDigitalDocumentProduct } from "@/lib/productDocumentRules";
 import { getPaginationItems } from "@/lib/pagination";
 import { loadOrdersFromSupabase, loadOrdersPageFromSupabase, loadOrderStatusCountsFromSupabase } from "@/lib/ordersApi";
-import { loadReturnRequestsFromSupabase } from "@/lib/returnsApi";
+import { supabase } from "@/lib/supabase";
 import { hasAuthenticatedSupabaseSession } from "@/lib/financeApi";
 
 const ORDERS_PER_PAGE = 10;
@@ -493,26 +493,33 @@ export default function MyOrderPage() {
       try {
         if (!(await hasAuthenticatedSupabaseSession())) return;
         const clientScope = isClientPortalUser ? user?.clientId : undefined;
+        const fetchActiveReturnOrderIds = async (): Promise<string[]> => {
+          try {
+            const { data, error } = await supabase
+              .from("return_requests")
+              .select("order_id, status");
+            if (error || !Array.isArray(data)) return [];
+            return (data as Array<{ order_id?: string | null; status?: string | null }>)
+              .filter((rr) => rr.order_id && rr.status !== "Cancelled" && rr.status !== "Rejected")
+              .map((rr) => String(rr.order_id));
+          } catch {
+            return [];
+          }
+        };
         if (useClientSideFullList) {
-          const [allRows, countsRes, returnReqs] = await Promise.all([
+          const [allRows, countsRes, returnOrderIds] = await Promise.all([
             loadOrdersFromSupabase(clientScope, force),
             loadOrderStatusCountsFromSupabase(clientScope, force).catch(() => null),
-            !isClientPortalUser ? loadReturnRequestsFromSupabase().catch(() => []) : Promise.resolve([]),
+            !isClientPortalUser ? fetchActiveReturnOrderIds() : Promise.resolve([]),
           ]);
           if (!active) return;
           setRemoteOrders(allRows);
           setTotalCount(allRows.length);
           if (countsRes) setServerOrderCounts(countsRes);
-          setReturnRequestOrderIds(
-            new Set(
-              returnReqs
-                .filter((rr) => rr.status !== "Cancelled" && rr.status !== "Rejected")
-                .map((rr) => rr.order_id),
-            ),
-          );
+          setReturnRequestOrderIds(new Set(returnOrderIds));
           return;
         }
-        const [res, countsRes, returnReqs] = await Promise.all([
+        const [res, countsRes, returnOrderIds] = await Promise.all([
           loadOrdersPageFromSupabase({
             clientId: clientScope,
             page: currentPage,
@@ -522,19 +529,13 @@ export default function MyOrderPage() {
             force,
           }),
           loadOrderStatusCountsFromSupabase(clientScope, force).catch(() => null),
-          !isClientPortalUser ? loadReturnRequestsFromSupabase().catch(() => []) : Promise.resolve([]),
+          !isClientPortalUser ? fetchActiveReturnOrderIds() : Promise.resolve([]),
         ]);
         if (!active) return;
         setRemoteOrders(res.rows);
         setTotalCount(res.totalCount);
         if (countsRes) setServerOrderCounts(countsRes);
-        setReturnRequestOrderIds(
-          new Set(
-            returnReqs
-              .filter((rr) => rr.status !== "Cancelled" && rr.status !== "Rejected")
-              .map((rr) => rr.order_id),
-          ),
-        );
+        setReturnRequestOrderIds(new Set(returnOrderIds));
       } catch {
         // Fallback to local context orders
       }
@@ -598,7 +599,11 @@ export default function MyOrderPage() {
     const seen = new Set<string>();
     for (const ci of o.cartItems || []) {
       const st = String(ci.itemStatus || "").trim();
-      if (st && RETURN_BADGE_STYLES[st]) seen.add(st);
+      if (st && (RETURN_BADGE_STYLES[st] || /return|pickup/i.test(st))) {
+        seen.add(st);
+      } else if (Number((ci as { returnedQty?: number }).returnedQty || 0) > 0) {
+        seen.add("Return Requested");
+      }
     }
     return [...seen];
   };
