@@ -3344,6 +3344,14 @@ export default function VendorOrderDetailPage() {
                   setGrnRecordedSubOrderIds(recorded);
                 })
                 .catch(() => undefined);
+              void loadPurchaseOrderByNumberFromSupabase(poKey)
+                .then((fetched) => {
+                  if (!fetched) return;
+                  const reconciled = storedPOToDetail(fetched, effectiveMasterOrder);
+                  setItems(reconciled.items);
+                  setOrderStatus(reconciled.status);
+                })
+                .catch(() => undefined);
             }}
           />
         )}
