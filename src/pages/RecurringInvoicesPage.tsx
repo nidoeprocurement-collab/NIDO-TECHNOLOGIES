@@ -196,70 +196,6 @@ const computeTotals = (
   };
 };
 
-// ── default / seed data ───────────────────────────────────────────────────────
-const defaultProfile: RecurringInvoiceProfile = {
-  id: "ri-1",
-  profileName: "Design",
-  customerName: "Nido Technologies",
-  customerEmail: "pavannido@gmail.com",
-  customerPhone: "9844440412",
-  customerPan: "BPAPP1867G",
-  customerGstin: "29BPAPP1867G1ZN",
-  frequency: "weekly",
-  startOn: "2026-04-02",
-  endsOn: "",
-  neverExpires: true,
-  paymentTerms: "Due on Receipt",
-  orderNumber: "",
-  placeOfSupply: "Karnataka (29)",
-  billingAddress:
-    "Nido Technologies\n41/1, 2nd Floor, 10th Cross,\n11th Main, Wilsongarden,\nBangalore\nKarnataka 560027\nIndia\nPhone: 9844440412",
-  shippingAddress:
-    "Nido Technologies\n41/1, 2nd Floor, 10th Cross,\n11th Main, Wilsongarden,\nBangalore\nKarnataka 560027\nIndia\nPhone: 9844440412",
-  item: {
-    itemName: "3D Design Model",
-    description: "3D Model Mould Designs for Handel.",
-    hsnSac: "9983",
-    quantity: 1,
-    rate: 400,
-    discount: 0,
-    taxRate: 18,
-  },
-  items: [
-    {
-      id: "rli-default-1",
-      itemName: "3D Design Model",
-      description: "3D Model Mould Designs for Handel.",
-      hsnSac: "9983",
-      quantity: 1,
-      rate: 400,
-      discount: 0,
-      taxRate: 18,
-    },
-  ],
-  shippingCharges: 0,
-  adjustment: 0,
-  tds: 0,
-  roundOff: 0,
-  amount: 472,
-  status: "active",
-  notes: "Thanks for your business.",
-  termsAndConditions:
-    "1. The particulars shown in the tax invoice are true and correct.\n2. Any changes/re-work in the manufactured gauge should be intimated before 20 days.",
-  createAsDraft: true,
-  childInvoiceIds: [],
-  recentActivities: [
-    {
-      id: "ra-1",
-      message: "Recurring invoice created for Rs.472.00",
-      by: "nidotechnologies",
-      timestamp: "2026-04-02T20:07:00.000Z",
-    },
-  ],
-  nextInvoiceDate: "2026-04-09",
-  lastInvoiceDate: "2026-04-02",
-};
-
 const toNumber = (value: unknown, fallback = 0) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -311,7 +247,28 @@ const normalizeProfile = (
   const totals = computeTotals(item, shippingCharges, adjustment, tds, roundOff);
 
   return {
-    ...defaultProfile,
+    id: raw.id || `ri-${Date.now()}`,
+    profileName: raw.profileName || "",
+    customerName: raw.customerName || "",
+    customerEmail: raw.customerEmail || "",
+    customerPhone: raw.customerPhone || "",
+    customerPan: raw.customerPan || "",
+    customerGstin: raw.customerGstin || "",
+    frequency: raw.frequency || "weekly",
+    startOn: raw.startOn || "",
+    endsOn: raw.endsOn || "",
+    neverExpires: raw.neverExpires ?? true,
+    paymentTerms: raw.paymentTerms || "Due on Receipt",
+    orderNumber: raw.orderNumber || "",
+    placeOfSupply: raw.placeOfSupply || "",
+    billingAddress: raw.billingAddress || "",
+    shippingAddress: raw.shippingAddress || "",
+    status: raw.status || "active",
+    notes: raw.notes || "",
+    termsAndConditions: raw.termsAndConditions || "",
+    createAsDraft: raw.createAsDraft ?? true,
+    nextInvoiceDate: raw.nextInvoiceDate || "",
+    lastInvoiceDate: raw.lastInvoiceDate || "",
     ...raw,
     item,
     items,
@@ -559,8 +516,10 @@ export default function RecurringInvoicesPage() {
   }, []);
 
   const [profiles, setProfiles] = useState<RecurringInvoiceProfile[]>(() => {
-    const stored = safeReadJson<RecurringInvoiceProfile[]>(STORAGE_KEY, [defaultProfile]);
-    const list = Array.isArray(stored) && stored.length > 0 ? stored : [defaultProfile];
+    const stored = safeReadJson<RecurringInvoiceProfile[]>(STORAGE_KEY, []);
+    const list = (Array.isArray(stored) ? stored : []).filter(
+      (p) => !(p.id === "ri-1" && p.profileName === "Design" && p.customerEmail === "pavannido@gmail.com"),
+    );
     return list.map((entry) => normalizeProfile(entry));
   });
 
@@ -590,8 +549,10 @@ export default function RecurringInvoicesPage() {
   // and when a custom event is dispatched by the form page after saving.
   useEffect(() => {
     const reload = () => {
-      const stored = safeReadJson<RecurringInvoiceProfile[]>(STORAGE_KEY, [defaultProfile]);
-      const list = Array.isArray(stored) && stored.length > 0 ? stored : [defaultProfile];
+      const stored = safeReadJson<RecurringInvoiceProfile[]>(STORAGE_KEY, []);
+      const list = (Array.isArray(stored) ? stored : []).filter(
+        (p) => !(p.id === "ri-1" && p.profileName === "Design" && p.customerEmail === "pavannido@gmail.com"),
+      );
       setProfiles(list.map((entry) => normalizeProfile(entry)));
     };
     reload();
