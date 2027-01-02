@@ -631,6 +631,7 @@ export default function NewPaymentReceiptPage() {
           : `Receipt ${receipt.paymentNumber} saved`
       );
       if (!isEditMode && form.sendThankYou) {
+        const linkedInvoice = invoices.find((inv) => inv.invoiceNumber === form.invoiceNumber.trim());
         const recipientsToSend =
           finalRecipients.length > 0
             ? finalRecipients
@@ -647,8 +648,9 @@ export default function NewPaymentReceiptPage() {
         }
       }
       navigate("/sales/payment-receipts", { replace: true });
-    } catch {
-      toast.error("Failed to save receipt");
+    } catch (err) {
+      console.error("Failed to save receipt:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to save receipt");
       setSaving(false);
     }
   };
