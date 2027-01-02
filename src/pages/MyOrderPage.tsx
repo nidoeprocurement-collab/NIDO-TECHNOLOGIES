@@ -1008,30 +1008,26 @@ export default function MyOrderPage() {
                       <td style={tdSt}>
                         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
                           <StatusBadge status={order.status} />
-                          {!isClientPortalUser && getOrderReturnStatuses(order).map((retStatus) => {
-                            const rs = RETURN_BADGE_STYLES[retStatus] || RETURN_BADGE_STYLES["Return Request Raised"];
-                            return (
-                              <span
-                                key={retStatus}
-                                title={`Return workflow status: ${retStatus}`}
-                                style={{
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  padding: "2px 7px",
-                                  borderRadius: 999,
-                                  background: rs.bg,
-                                  color: rs.color,
-                                  border: `1px solid ${rs.border}`,
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                ↩ {retStatus}
-                              </span>
-                            );
-                          })}
+                          {!isClientPortalUser && hasReturnRequestRaised(order) && (
+                            <span
+                              title={`Return status: ${getOrderReturnStatuses(order).join(", ")}`}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                padding: "2px 7px",
+                                borderRadius: 999,
+                                background: "#f5f3ff",
+                                color: "#6d28d9",
+                                border: "1px solid #ddd6fe",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              ↩ Return Requested
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td style={tdSt}>
