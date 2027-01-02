@@ -2287,6 +2287,7 @@ function DocumentsNotesTab({
   // Internal Notes are staff-only and never leave the owner platform.
   const visibleNotes = notes.filter((n) => {
     if (isClientPortalUser && n.visibility === "Internal Note") return false;
+    if (isClientPortalUser && /^Document (downloaded|uploaded|deleted):/i.test(String(n.text || "").trim())) return false;
     if (isVendorOrderOnlyNote(n) && !isProvisionedOrDeliveredStatusNote(n)) return false;
     return true;
   });
@@ -2502,13 +2503,18 @@ function DocumentsNotesTab({
         <div style={{ background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 9, padding: "12px 16px", marginBottom: 20, display: "flex", alignItems: "flex-start", gap: 10 }}>
           <span style={{ fontSize: 17, lineHeight: 1.2 }}>🔒</span>
           <div>
-            <div style={{ fontSize: 13.5, fontWeight: 700, color: "#374151" }}>Documents & Notes are read-only</div>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: "#374151" }}>
+              {isClientPortalUser ? "Notes are read-only" : "Documents & Notes are read-only"}
+            </div>
             <div style={{ fontSize: 12.5, color: "#6b7280", marginTop: 3 }}>
-              Existing notes and documents remain available for review and download. New uploads and notes are disabled until a return request is raised.
+              {isClientPortalUser
+                ? "Existing notes remain available for review. New notes are disabled until a return request is raised."
+                : "Existing notes and documents remain available for review and download. New uploads and notes are disabled until a return request is raised."}
             </div>
           </div>
         </div>
       )}
+      {!isClientPortalUser && (
       <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", marginBottom: 16, background: "#fff" }}>
         <div
           onClick={() => setDocsOpen(prev => !prev)}
@@ -2593,6 +2599,7 @@ function DocumentsNotesTab({
           </div>
         )}
       </div>
+      )}
 
       <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, overflow: "hidden", background: "#fff" }}>
         <div
@@ -4532,7 +4539,11 @@ export default function MyOrderPage() {
   const [provisionedUploadPrompt, setProvisionedUploadPrompt] = useState<{ subId: string; itemName: string } | null>(null);
   const [licenseUploadRequest, setLicenseUploadRequest] = useState<{ id: number; itemName: string } | null>(null);
 
-  const queueDocumentsAuditNote = (text: string, kind: "activity" | "status-change" = "status-change") => {
+  const queueDocumentsAuditNote = (
+    text: string,
+    kind: "activity" | "status-change" = "status-change",
+    noteVisibility: "Internal Note" | "External Note" = "External Note",
+  ) => {
     const now = new Date();
     const date = now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
       + " " + now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
@@ -4544,7 +4555,7 @@ export default function MyOrderPage() {
       author: actor,
       date,
       text: fullText,
-      visibility: "External Note",
+      visibility: noteVisibility,
       kind,
     });
     void appendOrderNoteInSupabase({
@@ -4553,7 +4564,7 @@ export default function MyOrderPage() {
       eventId: id,
       eventType: kind,
       noteText: fullText,
-      visibility: "External Note",
+      visibility: noteVisibility,
       actorName: actor,
     }).catch(() => undefined);
   };
@@ -8175,7 +8186,7 @@ export default function MyOrderPage() {
               locked={documentsLocked}
               auditNote={documentsAuditNote}
               licenseUploadRequest={licenseUploadRequest}
-              onDocumentActivity={(text) => queueDocumentsAuditNote(text, "activity")}
+              onDocumentActivity={(text) => queueDocumentsAuditNote(text, "activity", "Internal Note")}
             />
         </div>
       </div>
