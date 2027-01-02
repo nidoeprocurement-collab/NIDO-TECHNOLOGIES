@@ -2288,6 +2288,7 @@ function DocumentsNotesTab({
   const visibleNotes = notes.filter((n) => {
     if (isClientPortalUser && n.visibility === "Internal Note") return false;
     if (isClientPortalUser && /^Document (downloaded|uploaded|deleted):/i.test(String(n.text || "").trim())) return false;
+    if (isClientPortalUser && /Proforma Invoice\b.*\bgenerated/i.test(String(n.text || ""))) return false;
     if (isVendorOrderOnlyNote(n) && !isProvisionedOrDeliveredStatusNote(n)) return false;
     return true;
   });

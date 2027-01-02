@@ -337,7 +337,7 @@ export async function autoGenerateProformaInvoiceForOrderItem(params: {
     order.id,
     `activity_proforma_${saved.id}`,
     `Proforma Invoice ${saved.invoiceNumber} automatically generated and attached for ${cartItem.name}.`,
-    { eventType: 'activity', visibility: 'External Note' },
+    { eventType: 'activity', visibility: 'Internal Note' },
   );
   window.dispatchEvent(new CustomEvent('nidoInvoicesUpdated'));
 

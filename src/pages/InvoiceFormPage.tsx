@@ -901,7 +901,7 @@ export default function InvoiceFormPage() {
           targetOrderId,
           `activity_proforma_${invoice.id}`,
           `Proforma Invoice ${invoice.invoiceNumber} generated${itemSummary ? ` for ${itemSummary}` : ''}.`,
-          { eventType: 'activity', visibility: 'External Note' },
+          { eventType: 'activity', visibility: 'Internal Note' },
         );
       }
     }
