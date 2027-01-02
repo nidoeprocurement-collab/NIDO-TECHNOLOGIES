@@ -709,7 +709,7 @@ export default function NewPaymentReceiptPage() {
                     value={form.paymentMode}
                     onChange={(e) => setF("paymentMode", e.target.value)}
                   >
-                    {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Other"].map((m) => (
+                    {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Credit Note", "Debit Note", "Other"].map((m) => (
                       <option key={m}>{m}</option>
                     ))}
                   </select>
@@ -871,7 +871,7 @@ export default function NewPaymentReceiptPage() {
                   value={form.paymentMode}
                   onChange={(e) => setF("paymentMode", e.target.value)}
                 >
-                  {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Other"].map((m) => (
+                  {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Credit Note", "Debit Note", "Other"].map((m) => (
                     <option key={m}>{m}</option>
                   ))}
                 </select>
