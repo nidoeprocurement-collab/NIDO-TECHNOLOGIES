@@ -567,8 +567,24 @@ export default function MyOrderPage() {
   }, [orders, visibleOrders]);
 
   // Derive tab counts from live orders
-  const hasReturnRequestRaised = (o: Order) =>
-    (o.cartItems || []).some(ci => String(ci.itemStatus || "").trim() === "Return Request Raised");
+  const RETURN_BADGE_STYLES: Record<string, { bg: string; color: string; border: string }> = {
+    "Return Request Raised": { bg: "#f5f3ff", color: "#6d28d9", border: "#ddd6fe" },
+    "Return Request Accepted": { bg: "#eef2ff", color: "#4338ca", border: "#c7d2fe" },
+    "Return Approved": { bg: "#eef2ff", color: "#4338ca", border: "#c7d2fe" },
+    "Pickup Scheduled": { bg: "#fffbeb", color: "#b45309", border: "#fcd34d" },
+    "Pickup Done": { bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" },
+    "Return Completed": { bg: "#f0fdf4", color: "#166534", border: "#bbf7d0" },
+    "Return Rejected": { bg: "#fef2f2", color: "#b91c1c", border: "#fecaca" },
+  };
+  const getOrderReturnStatuses = (o: Order): string[] => {
+    const seen = new Set<string>();
+    for (const ci of o.cartItems || []) {
+      const st = String(ci.itemStatus || "").trim();
+      if (st && RETURN_BADGE_STYLES[st]) seen.add(st);
+    }
+    return [...seen];
+  };
+  const hasReturnRequestRaised = (o: Order) => getOrderReturnStatuses(o).length > 0;
 
   const ALL_TABS = useMemo(() => {
     const statuses: OrderStatus[] = [
@@ -992,26 +1008,30 @@ export default function MyOrderPage() {
                       <td style={tdSt}>
                         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
                           <StatusBadge status={order.status} />
-                          {!isClientPortalUser && hasReturnRequestRaised(order) && (
-                            <span
-                              title="Client raised a return request on one or more items in this order"
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 4,
-                                fontSize: 10.5,
-                                fontWeight: 700,
-                                padding: "2px 7px",
-                                borderRadius: 999,
-                                background: "#f5f3ff",
-                                color: "#6d28d9",
-                                border: "1px solid #ddd6fe",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              ↩ Return Requested
-                            </span>
-                          )}
+                          {!isClientPortalUser && getOrderReturnStatuses(order).map((retStatus) => {
+                            const rs = RETURN_BADGE_STYLES[retStatus] || RETURN_BADGE_STYLES["Return Request Raised"];
+                            return (
+                              <span
+                                key={retStatus}
+                                title={`Return workflow status: ${retStatus}`}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: 999,
+                                  background: rs.bg,
+                                  color: rs.color,
+                                  border: `1px solid ${rs.border}`,
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                ↩ {retStatus}
+                              </span>
+                            );
+                          })}
                         </div>
                       </td>
                       <td style={tdSt}>
