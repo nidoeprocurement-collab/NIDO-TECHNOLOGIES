@@ -5406,7 +5406,7 @@ export default function MyOrderPage() {
             .then((res) => {
               if (res) {
                 setInvoiceRefreshKey((k) => k + 1);
-                setInvoiceDocsTick((k) => k + 1);
+                window.dispatchEvent(new CustomEvent("nidoInvoicesUpdated"));
                 if (res.created) {
                   toast.success(`Proforma Invoice ${res.invoice.invoiceNumber} generated and attached.`);
                 }
