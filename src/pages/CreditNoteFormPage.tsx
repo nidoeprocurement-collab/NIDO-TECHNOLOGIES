@@ -118,10 +118,10 @@ const numberToWords = (value: number): string => {
   return `Indian Rupee ${convert(Math.max(0, Math.round(value)))} Only`;
 };
 
-const computeTotals = (item: CreditItem, shippingCharges: number, adjustment: number) => {
+const computeTotals = (item: CreditItem, adjustment: number) => {
   const base = Math.max(0, item.quantity * item.rate - item.discount);
   const taxAmt = Math.round(base * (item.taxRate / 100) * 100) / 100;
-  const total = Math.round((base + taxAmt + shippingCharges + adjustment) * 100) / 100;
+  const total = Math.round((base + taxAmt + adjustment) * 100) / 100;
   return {
     subtotal: Math.round(base * 100) / 100,
     taxAmount: taxAmt,
@@ -399,7 +399,6 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
         customerAddress: inv.billingAddress || prev.customerAddress,
         customerEmail: inv.clientEmail || inv.clientContacts?.[0] || inv.clientContact || prev.customerEmail,
         customerPhone: inv.clientPhone || prev.customerPhone,
-        shippingCharges: inv.shippingCharges ?? prev.shippingCharges,
         adjustment: inv.adjustment ?? prev.adjustment,
         notes: inv.notes || prev.notes,
         terms: inv.termsAndConditions || prev.terms,
@@ -425,8 +424,8 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
 
   const computed = useMemo(() => {
     if (!form) return { subtotal: 0, taxAmount: 0, total: 0, creditsRemaining: 0, totalInWords: "" };
-    return computeTotals(form.item, form.shippingCharges, form.adjustment);
-  }, [form?.item, form?.shippingCharges, form?.adjustment]);
+    return computeTotals(form.item, form.adjustment);
+  }, [form?.item, form?.adjustment]);
 
   const withholding = useMemo(() => {
     if (!form) return null;
@@ -438,13 +437,13 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
       grossSubtotal: grossSub,
       discountTotal: disc,
       gstAmount: gstAmt,
-      shippingCharges: form.shippingCharges,
+      shippingCharges: 0,
       adjustment: form.adjustment,
       transactionClassification: isDebit ? "client_debit_note" : "client_credit_note",
       requestedMode: form.taxMode,
       rules: getWithholdingRules(),
     });
-  }, [form?.item, form?.shippingCharges, form?.adjustment, form?.taxMode, isDebit]);
+  }, [form?.item, form?.adjustment, form?.taxMode, isDebit]);
 
   const handleSave = async (status: CreditStatus) => {
     if (!form) return;
@@ -476,7 +475,7 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
           sourceDocumentNumber: form.invoiceNumber || form.referenceNumber || null,
           noteDate: form.issueDate,
           reason: form.reason,
-          shippingCharges: form.shippingCharges,
+          shippingCharges: 0,
           adjustment: form.adjustment,
           taxMode: form.taxMode,
           transactionClassification: isDebit ? "client_debit_note" : "client_credit_note",
@@ -501,6 +500,7 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
       } else {
         const payload: CreditNoteEntry = {
           ...form,
+          shippingCharges: 0,
           status,
           subtotal: computed.subtotal,
           total: computed.total,
@@ -1024,15 +1024,6 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
                     <span className="font-semibold text-gray-800">₹{computed.taxAmount.toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm text-gray-500">Shipping</span>
-                  <input
-                    type="number" min="0"
-                    className="w-24 px-2 py-1 text-sm text-right border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
-                    value={form.shippingCharges}
-                    onChange={(e) => setField("shippingCharges", toNumber(e.target.value))}
-                  />
-                </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm text-gray-500">Adjustment</span>
                   <input
