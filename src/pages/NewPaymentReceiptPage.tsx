@@ -3,12 +3,13 @@ import { useNavigate, useLocation, useParams } from "react-router-dom";
 import { ArrowLeft, Save, CreditCard, FileText, StickyNote, Paperclip, Heart, X, Download, Plus, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { validateRequiredDocumentFields } from "@/lib/documentValidation";
-import { getClients } from "@/lib/clientStore";
-import { getInvoices, type StoredInvoice } from "@/lib/invoiceStore";
+import { getClients, hydrateClientsFromSupabase, isClientsHydrated, type StoredClient } from "@/lib/clientStore";
+import { getInvoices, hydrateInvoicesFromSupabase, isInvoicesHydrated, type StoredInvoice } from "@/lib/invoiceStore";
 import {
   saveReceipt,
   getReceiptById,
   getActiveReceipts,
+  hydratePaymentReceiptsFromSupabase,
   allocatePaymentReceiptNumber,
   downloadReceiptAttachment,
   formatAttachmentSize,
@@ -124,8 +125,24 @@ export default function NewPaymentReceiptPage() {
     email?: string;
   };
 
-  const clients = getClients();
-  const invoices = getInvoices();
+  const [clients, setClients] = useState<StoredClient[]>(() => getClients());
+  const [invoices, setInvoices] = useState<StoredInvoice[]>(() => getInvoices());
+
+  useEffect(() => {
+    let active = true;
+    if (!isClientsHydrated()) {
+      void hydrateClientsFromSupabase()
+        .then((loaded) => { if (active) setClients(loaded); })
+        .catch(() => undefined);
+    }
+    if (!isInvoicesHydrated()) {
+      void hydrateInvoicesFromSupabase()
+        .then((loaded) => { if (active) setInvoices(loaded); })
+        .catch(() => undefined);
+    }
+    void hydratePaymentReceiptsFromSupabase().catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const [tab, setTab] = useState<"invoice" | "advance">("invoice");
   const [saving, setSaving] = useState(false);
