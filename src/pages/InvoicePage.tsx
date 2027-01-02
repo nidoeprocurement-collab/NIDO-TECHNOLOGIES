@@ -1033,6 +1033,44 @@ export default function InvoicePage() {
                     <ArrowRight size={15} /> {isProformaConverted ? 'Converted to Invoice' : 'Convert to Invoice'}
                   </button>
                 )}
+                {rowMenu.invoice.status !== 'Proforma Invoice' && (
+                  <>
+                    <button
+                      onClick={() => {
+                        const target = rowMenu.invoice;
+                        setRowMenu(null);
+                        navigate('/sales/credit-notes/create', {
+                          state: {
+                            invoiceId: target.id,
+                            invoiceNumber: target.invoiceNumber,
+                            clientId: target.clientId,
+                            clientName: target.clientName,
+                          },
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-left text-sm text-indigo-700 hover:bg-indigo-50 flex items-center gap-2"
+                    >
+                      <ArrowDownLeft size={15} /> Raise Credit Note
+                    </button>
+                    <button
+                      onClick={() => {
+                        const target = rowMenu.invoice;
+                        setRowMenu(null);
+                        navigate('/sales/debit-notes/create', {
+                          state: {
+                            invoiceId: target.id,
+                            invoiceNumber: target.invoiceNumber,
+                            clientId: target.clientId,
+                            clientName: target.clientName,
+                          },
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-left text-sm text-purple-700 hover:bg-purple-50 flex items-center gap-2"
+                    >
+                      <FileText size={15} /> Raise Debit Note
+                    </button>
+                  </>
+                )}
                 <div className="my-1 border-t border-gray-100" />
                 <button
                   onClick={() => { setArchiveTarget(rowMenu.invoice); setRowMenu(null); }}

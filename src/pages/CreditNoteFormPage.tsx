@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronDown,
@@ -238,8 +238,16 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
   const backPath = isDebit ? "/client-debit-notes" : "/credit-notes";
   const reasonOptions = isDebit ? DEBIT_REASONS : REASONS;
   const navigate = useNavigate();
+  const location = useLocation();
   const { id } = useParams<{ id?: string }>();
   const isEdit = !!id;
+  const prefillState = (location.state as {
+    invoiceId?: string;
+    invoiceNumber?: string;
+    clientId?: string;
+    clientName?: string;
+  } | null) ?? null;
+  const didPrefillFromInvoiceRef = useRef(false);
 
   const [clients, setClients] = useState<StoredClient[]>([]);
   const [selectedClient, setSelectedClient] = useState<StoredClient | null>(null);
@@ -313,6 +321,89 @@ export default function CreditNoteFormPage({ noteKind = "credit" }: { noteKind?:
         });
     }
   }, []);
+
+  useEffect(() => {
+    if (isEdit || didPrefillFromInvoiceRef.current || !form) return;
+    const targetInvoiceKey = prefillState?.invoiceId || prefillState?.invoiceNumber;
+    if (!targetInvoiceKey) return;
+
+    didPrefillFromInvoiceRef.current = true;
+    void (async () => {
+      let inv: StoredInvoice | null =
+        allInvoices.find(
+          (i) => i.id === prefillState?.invoiceId || i.invoiceNumber === prefillState?.invoiceNumber,
+        ) || null;
+      try {
+        const detailed = await loadClientInvoiceByIdFromSupabase(targetInvoiceKey);
+        if (detailed) inv = detailed;
+      } catch {
+        // Fallback to summary invoice if available
+      }
+      if (!inv) return;
+
+      const matchedClient =
+        clients.find(
+          (c) =>
+            (inv?.clientId && c.id === inv.clientId) ||
+            (prefillState?.clientId && c.id === prefillState.clientId) ||
+            c.name.toLowerCase() === String(inv?.clientName || prefillState?.clientName || "").toLowerCase(),
+        ) || null;
+
+      if (matchedClient) {
+        setSelectedClient(matchedClient);
+        const filtered = allInvoices.filter(
+          (i) =>
+            !i.archived &&
+            i.status !== "Proforma Invoice" &&
+            i.clientName.toLowerCase() === matchedClient.name.toLowerCase(),
+        );
+        setClientInvoices(filtered.some((i) => i.id === inv!.id) ? filtered : [inv, ...filtered]);
+        applyClientFieldsToForm(matchedClient, false);
+
+        void loadClientOrganizationByIdFromSupabase(matchedClient.id)
+          .then((fullClient) => {
+            if (!fullClient) return;
+            setSelectedClient(fullClient);
+            applyClientFieldsToForm(fullClient, false);
+          })
+          .catch(() => undefined);
+      } else if (inv.clientName) {
+        setClientInvoices([inv]);
+      }
+
+      setSelectedInvoice(inv);
+      const firstLine = inv.lineItems[0];
+      setForm((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          customerName: inv!.clientName || prev.customerName,
+          invoiceNumber: inv!.invoiceNumber,
+          invoiceDate: inv!.invoiceDate,
+          referenceNumber: prev.referenceNumber || inv!.poReference || inv!.originatingOrderId || "",
+          placeOfSupply: inv!.placeOfSupply || prev.placeOfSupply,
+          customerAddress: inv!.billingAddress || prev.customerAddress,
+          customerEmail: inv!.clientEmail || inv!.clientContacts?.[0] || inv!.clientContact || prev.customerEmail,
+          customerPhone: inv!.clientPhone || prev.customerPhone,
+          adjustment: inv!.adjustment ?? prev.adjustment,
+          notes: inv!.notes || prev.notes,
+          terms: inv!.termsAndConditions || prev.terms,
+          item: firstLine
+            ? {
+                itemName: firstLine.description,
+                account: "Sales",
+                description: firstLine.itemDetails || "",
+                hsnSac: firstLine.hsnSac || "",
+                quantity: firstLine.quantity,
+                rate: firstLine.rate,
+                discount: firstLine.discount ?? 0,
+                taxRate: firstLine.taxPercent,
+              }
+            : prev.item,
+        };
+      });
+    })();
+  }, [isEdit, form, prefillState?.invoiceId, prefillState?.invoiceNumber, prefillState?.clientId, prefillState?.clientName, clients, allInvoices]);
 
   const applyClientFieldsToForm = (client: StoredClient, clearInvoiceSelection: boolean) => {
     const resolvedAddress = buildAddress(client);
