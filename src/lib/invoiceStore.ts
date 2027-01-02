@@ -427,15 +427,20 @@ export function convertProformaToInvoice(proformaId: string): StoredInvoice | nu
 }
 
 export async function convertProformaToInvoiceInSupabase(proformaId: string): Promise<StoredInvoice | null> {
-  const proforma = getInvoiceById(proformaId);
-  if (
-    !proforma
-    || proforma.status !== 'Proforma Invoice'
-    || !isProformaInvoiceEligible(proforma)
-  ) return null;
+  let proforma = getInvoiceById(proformaId);
+  if (!proforma || !proforma.lineItems || proforma.lineItems.length === 0 || proforma.billingAddress === undefined) {
+    const loaded = await loadClientInvoiceByIdFromSupabase(proformaId).catch(() => null);
+    if (loaded) proforma = loaded;
+  }
+  if (!proforma) {
+    throw new Error('Proforma invoice not found.');
+  }
+  if (proforma.status !== 'Proforma Invoice') {
+    throw new Error('Only Proforma Invoices can be converted to an invoice.');
+  }
 
   const existingConversion = getInvoices().find(
-    (invoice) => invoice.sourceProformaId === proformaId,
+    (invoice) => !invoice.archived && invoice.sourceProformaId === proformaId,
   );
   if (existingConversion) return existingConversion;
 
