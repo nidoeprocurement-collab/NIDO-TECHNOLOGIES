@@ -2705,6 +2705,16 @@ export default function VendorOrderDetailPage() {
     updatePO(poKey, { items: updatedLines, status: shipmentStatus as StoredPO["status"] });
     void updatePOAndPersist(poKey, { items: updatedLines, status: shipmentStatus as StoredPO["status"] }).catch(() => undefined);
     const subOrderId = updatedLines[itemIndex]?.subOrderId || po.subOrderIds?.[itemIndex] || po.subOrderId;
+    if (isSupabaseUuid(po.vendorId) && subOrderId && (referenceNumber || serialNumber)) {
+      void supabase
+        .from("procurement_order_items")
+        .update({
+          ...(referenceNumber ? { reference_number: referenceNumber } : {}),
+          ...(serialNumber ? { serial_numbers: [serialNumber] } : {}),
+        })
+        .eq("sub_order_id", subOrderId)
+        .then(() => undefined, () => undefined);
+    }
     if (isSupabaseUuid(po.vendorId)) {
       if (subOrderId && normalizedTracking) {
         void recordPartialDispatchInSupabase({

@@ -7369,6 +7369,19 @@ export default function MyOrderPage() {
                     );
                     const cancelledPO = getCancelledPOForSubOrder(allOrderPOs, sub.id, sub);
                     const canonicalPO = getCanonicalPOForSubOrder(allOrderPOs, sub);
+                    const poMatchingLine = canonicalPO ? findPOLineForSubOrder(canonicalPO, sub.id, sub) : undefined;
+                    const displayReferenceNumber = String(
+                      sub.referenceNumber ||
+                      poMatchingLine?.referenceNumber ||
+                      (!poMatchingLine && canonicalPO?.items?.length === 1 ? canonicalPO.referenceNumber : "") ||
+                      "",
+                    ).trim();
+                    const displaySerialNumber = String(
+                      sub.serialNumber ||
+                      poMatchingLine?.serialNumber ||
+                      (!poMatchingLine && canonicalPO?.items?.length === 1 ? canonicalPO.serialNumber : "") ||
+                      "",
+                    ).trim();
                     const itemCancelled = isSubOrderCancelled;
                     const unitPriceExclGst = Math.max(0, Number(sub.unitPriceExclGst) || 0);
                     const discountPct = Math.max(0, Math.min(99.99, Number(sub.cartDiscountPct) || 0));
@@ -7432,8 +7445,8 @@ export default function MyOrderPage() {
                               configuration={sub.configuration}
                               priceAdjustment={sub.configurationPriceAdjustment}
                             />
-                            {!subIsDigital && sub.referenceNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Reference No: {sub.referenceNumber}</div>}
-                            {!subIsDigital && sub.serialNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Serial No: {sub.serialNumber}</div>}
+                            {!subIsDigital && displayReferenceNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Reference No: {displayReferenceNumber}</div>}
+                            {!subIsDigital && displaySerialNumber && <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 3, whiteSpace: "normal", overflowWrap: "break-word", wordBreak: "break-word" }}>Serial No: {displaySerialNumber}</div>}
                           </div>
                         </div>
                       </div>
