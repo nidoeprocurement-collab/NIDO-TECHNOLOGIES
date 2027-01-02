@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   allocateInvoiceNumber,
   getInvoiceById,
+  getOrderInvoiceReturnBlockedReason,
   hydrateInvoicesFromSupabase,
   isInvoicesHydrated,
   saveInvoiceToSupabase,
@@ -788,6 +789,13 @@ export default function InvoiceFormPage() {
         : importSource === "shippedproduct"
           ? shippedOrderId || ""
           : existing?.originatingOrderId || "";
+    if (status !== 'Proforma Invoice' && originatingOrderId) {
+      const returnBlocked = getOrderInvoiceReturnBlockedReason(originatingOrderId, populatedLineItems, myOrders);
+      if (returnBlocked) {
+        toast.error(returnBlocked);
+        return;
+      }
+    }
     const matchingClient = getClients().find(
       (client) => client.name.trim().toLowerCase() === clientName.trim().toLowerCase(),
     );

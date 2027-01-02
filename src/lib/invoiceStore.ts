@@ -117,7 +117,52 @@ export interface OrderReturnCheckInput {
     subOrderId?: string;
     name?: string;
     itemStatus?: string;
+    deliveredAt?: string | Date | null;
+    productType?: string;
+    physicalType?: string;
+    fulfillmentType?: string;
+    category?: string;
+    commercialTerms?: { productType?: string } | null;
   }>;
+}
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const RETURN_WORKING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+function getReturnWorkingDeadlineMs(deliveredMs: number): number {
+  let cursor = deliveredMs;
+  let remaining = RETURN_WORKING_WINDOW_MS;
+  while (remaining > 0) {
+    const istMs = cursor + IST_OFFSET_MS;
+    const dayOfWeek = new Date(istMs).getUTCDay();
+    const msIntoDay = ((istMs % ONE_DAY_MS) + ONE_DAY_MS) % ONE_DAY_MS;
+    const msUntilEndOfDay = ONE_DAY_MS - msIntoDay || ONE_DAY_MS;
+    const step = Math.min(remaining, msUntilEndOfDay);
+    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+      remaining -= step;
+    }
+    cursor += step;
+  }
+  return cursor;
+}
+
+export function isCartItemWithinReturnWindow(item: {
+  itemStatus?: string;
+  deliveredAt?: string | Date | null;
+  productType?: string;
+  physicalType?: string;
+  fulfillmentType?: string;
+  category?: string;
+  commercialTerms?: { productType?: string } | null;
+}): boolean {
+  if (!isPhysicalOrHybridProduct(item)) return false;
+  if (String(item.itemStatus || '').trim() !== 'Delivered') return false;
+  if (!item.deliveredAt) return false;
+  const deliveredMs = item.deliveredAt instanceof Date ? item.deliveredAt.getTime() : new Date(item.deliveredAt).getTime();
+  if (!Number.isFinite(deliveredMs)) return false;
+  const nowMs = Date.now();
+  return nowMs >= deliveredMs && nowMs <= getReturnWorkingDeadlineMs(deliveredMs);
 }
 
 const ACTIVE_RETURN_ITEM_STATUSES = new Set([
@@ -129,42 +174,58 @@ const ACTIVE_RETURN_ITEM_STATUSES = new Set([
   'return completed',
 ]);
 
+export function getOrderInvoiceReturnBlockedReason(
+  originatingOrderId: string | undefined,
+  lineItems: Array<{ subOrderId?: string; description?: string }>,
+  orders: OrderReturnCheckInput[],
+): string | null {
+  if (!originatingOrderId) return null;
+  const order = orders.find((o) => o.id === originatingOrderId);
+  if (!order || !Array.isArray(order.cartItems) || order.cartItems.length === 0) return null;
+
+  const indexedItems = order.cartItems.map((ci, idx) => ({
+    ci,
+    derivedSubId: ci.subOrderId || `SO-${order.id}-${String(idx + 1).padStart(3, '0')}`,
+  }));
+
+  const returnItems = indexedItems.filter(({ ci }) =>
+    ACTIVE_RETURN_ITEM_STATUSES.has(String(ci.itemStatus || '').trim().toLowerCase()),
+  );
+  const windowItems = indexedItems.filter(({ ci }) => isCartItemWithinReturnWindow(ci));
+
+  const lines = Array.isArray(lineItems) ? lineItems : [];
+  const matchesAny = (
+    candidates: typeof indexedItems,
+  ) =>
+    lines.some((li) => {
+      const lineSubId = String(li.subOrderId || '').trim();
+      const lineDesc = String(li.description || '').trim().toLowerCase();
+      return candidates.some(({ ci, derivedSubId }) => {
+        if (lineSubId && (lineSubId === ci.subOrderId || lineSubId === derivedSubId)) {
+          return true;
+        }
+        if (!lineSubId && lineDesc && ci.name) {
+          return lineDesc === String(ci.name).trim().toLowerCase();
+        }
+        return false;
+      });
+    });
+
+  if (returnItems.length > 0 && matchesAny(returnItems)) {
+    return 'Cannot raise or convert to invoice because a return request has been raised for this product.';
+  }
+  if (windowItems.length > 0 && matchesAny(windowItems)) {
+    return 'Cannot raise or convert to invoice until the 3-working-day return request period completes.';
+  }
+  return null;
+}
+
 export function getProformaReturnBlockedReason(
   proforma: Pick<StoredInvoice, 'status' | 'originatingOrderId' | 'lineItems'>,
   orders: OrderReturnCheckInput[],
 ): string | null {
   if (proforma.status !== 'Proforma Invoice' || !proforma.originatingOrderId) return null;
-  const order = orders.find((o) => o.id === proforma.originatingOrderId);
-  if (!order || !Array.isArray(order.cartItems) || order.cartItems.length === 0) return null;
-
-  const returnItems = order.cartItems
-    .map((ci, idx) => ({
-      ci,
-      derivedSubId: ci.subOrderId || `SO-${order.id}-${String(idx + 1).padStart(3, '0')}`,
-    }))
-    .filter(({ ci }) => ACTIVE_RETURN_ITEM_STATUSES.has(String(ci.itemStatus || '').trim().toLowerCase()));
-
-  if (returnItems.length === 0) return null;
-
-  const lines = Array.isArray(proforma.lineItems) ? proforma.lineItems : [];
-  const matchesReturnItem = lines.some((li) => {
-    const lineSubId = String(li.subOrderId || '').trim();
-    const lineDesc = String(li.description || '').trim().toLowerCase();
-    return returnItems.some(({ ci, derivedSubId }) => {
-      if (lineSubId && (lineSubId === ci.subOrderId || lineSubId === derivedSubId)) {
-        return true;
-      }
-      if (!lineSubId && lineDesc && ci.name) {
-        return lineDesc === String(ci.name).trim().toLowerCase();
-      }
-      return false;
-    });
-  });
-
-  if (matchesReturnItem) {
-    return 'Cannot convert to invoice because a return request has been raised for this product.';
-  }
-  return null;
+  return getOrderInvoiceReturnBlockedReason(proforma.originatingOrderId, proforma.lineItems, orders);
 }
 
 export function isProformaInvoiceEligible(invoice: Pick<StoredInvoice, 'lineItems'>): boolean {
