@@ -890,13 +890,13 @@ export default function NewPaymentReceiptPage() {
                     value={form.paymentMode}
                     onChange={(e) => setF("paymentMode", e.target.value)}
                   >
-                    {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Credit Note", "Debit Note", "Other"].map((m) => (
+                    {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Other"].map((m) => (
                       <option key={m}>{m}</option>
                     ))}
                   </select>
                 </div>
 
-                {!isEditMode && form.customerName.trim() && (customerAdjustmentNotes.length > 0 || form.paymentMode === "Credit Note" || form.paymentMode === "Debit Note") && (
+                {!isEditMode && form.customerName.trim() && customerAdjustmentNotes.length > 0 && (
                   <div className="md:col-span-2 lg:col-span-3">
                     <FieldLabel>Apply Credit Note / Debit Note</FieldLabel>
                     <select
@@ -1085,13 +1085,13 @@ export default function NewPaymentReceiptPage() {
                   value={form.paymentMode}
                   onChange={(e) => setF("paymentMode", e.target.value)}
                 >
-                  {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Credit Note", "Debit Note", "Other"].map((m) => (
+                  {["Cash", "Bank Transfer", "UPI", "Cheque", "NEFT", "RTGS", "IMPS", "Credit Card", "Debit Card", "Other"].map((m) => (
                     <option key={m}>{m}</option>
                   ))}
                 </select>
               </div>
 
-              {!isEditMode && form.customerName.trim() && (customerAdjustmentNotes.length > 0 || form.paymentMode === "Credit Note" || form.paymentMode === "Debit Note") && (
+              {!isEditMode && form.customerName.trim() && customerAdjustmentNotes.length > 0 && (
                 <div>
                   <FieldLabel>Apply Credit Note / Debit Note</FieldLabel>
                   <select
