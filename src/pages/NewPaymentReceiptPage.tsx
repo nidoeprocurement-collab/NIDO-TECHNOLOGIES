@@ -450,13 +450,19 @@ export default function NewPaymentReceiptPage() {
           : `Receipt ${receipt.paymentNumber} saved`
       );
       if (!isEditMode && form.sendThankYou) {
-        if (finalRecipients.length > 0) {
-          const emailResult = sendThankYouNoteEmail(receipt, finalRecipients);
+        const recipientsToSend =
+          finalRecipients.length > 0
+            ? finalRecipients
+            : getCustomerEmails(form.customerName, linkedInvoice);
+        if (recipientsToSend.length > 0) {
+          const emailResult = await sendThankYouNoteEmail(receipt, recipientsToSend);
           if (emailResult.sentCount > 0) {
-            toast.success(`Thank you note email sent to ${emailResult.recipients.join(", ")}`);
+            toast.success(`Payment receipt email with PDF sent to ${emailResult.recipients.join(", ")}`);
+          } else {
+            toast.error(emailResult.error || "Receipt saved, but failed to send payment receipt email to client.");
           }
         } else {
-          toast.warning("Receipt saved, but no recipient email IDs were added for the Thank You Note.");
+          toast.warning("Receipt saved, but no recipient email IDs were found for the client.");
         }
       }
       navigate("/sales/payment-receipts", { replace: true });

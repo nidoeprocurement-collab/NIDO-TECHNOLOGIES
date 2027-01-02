@@ -6,6 +6,9 @@ import {
   recordFinancialPaymentInSupabase,
   resolveAuthoritativeDocumentNumber,
 } from "./financeApi";
+import { dispatchPlatformEmail } from "./emailDispatchApi";
+import { notifyBusinessEvent } from "./businessNotifications";
+import { generateReceiptPdfBase64 } from "./paymentReceiptPdf";
 import {
   fetchPaymentReceiptsFromSupabase,
   isValidUuid,
@@ -227,15 +230,117 @@ export interface PaymentReceiptEmailOutboxItem {
   createdAt: string;
 }
 
-export function sendThankYouNoteEmail(
+export async function sendThankYouNoteEmail(
   receipt: PaymentReceipt,
   recipients: string[],
-): { recipients: string[]; sentCount: number; success: boolean } {
+): Promise<{ recipients: string[]; sentCount: number; success: boolean; error?: string }> {
   const uniqueRecipients = Array.from(
     new Set(recipients.map((email) => email.trim()).filter(Boolean)),
   );
   if (uniqueRecipients.length === 0) {
-    return { recipients: [], sentCount: 0, success: false };
+    return { recipients: [], sentCount: 0, success: false, error: "No recipient email addresses provided." };
+  }
+
+  let base64Pdf = "";
+  try {
+    const dataUri = await generateReceiptPdfBase64(receipt);
+    base64Pdf = dataUri.includes(",") ? dataUri.slice(dataUri.indexOf(",") + 1) : dataUri;
+  } catch (err) {
+    return {
+      recipients: uniqueRecipients,
+      sentCount: 0,
+      success: false,
+      error: err instanceof Error ? `Unable to generate receipt PDF: ${err.message}` : "Unable to generate receipt PDF.",
+    };
+  }
+
+  if (!base64Pdf.trim()) {
+    return {
+      recipients: uniqueRecipients,
+      sentCount: 0,
+      success: false,
+      error: "Generated payment receipt PDF was empty.",
+    };
+  }
+
+  const amountFormatted = `₹${Number(receipt.amountReceived || 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+  const subject = `Payment Receipt ${receipt.paymentNumber} — ${receipt.customerName}`;
+  const attachmentName = `${receipt.paymentNumber}.pdf`;
+  const esc = (v: unknown) =>
+    String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const htmlBody = `<!DOCTYPE html>
+<html>
+  <body style="margin:0;padding:24px;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif;color:#1f2937;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;margin:0 auto;background:#ffffff;border-radius:10px;border:1px solid #e5e7eb;overflow:hidden;">
+      <tr>
+        <td style="padding:20px 24px;background:#1f5fbe;color:#ffffff;">
+          <div style="font-size:18px;font-weight:700;">Payment Receipt ${esc(receipt.paymentNumber)}</div>
+          <div style="font-size:13px;opacity:0.9;margin-top:4px;">Thank you for your payment</div>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:22px 24px;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 12px;">Dear ${esc(receipt.customerName || "Customer")},</p>
+          <p style="margin:0 0 16px;">We have received your payment. Please find the attached payment receipt PDF (<strong>${esc(attachmentName)}</strong>) for your records.</p>
+          <table width="100%" cellpadding="6" cellspacing="0" style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;font-size:13px;margin-bottom:16px;">
+            <tr><td style="color:#6b7280;">Receipt Number</td><td style="font-weight:600;text-align:right;">${esc(receipt.paymentNumber)}</td></tr>
+            <tr><td style="color:#6b7280;">Payment Date</td><td style="font-weight:600;text-align:right;">${esc(receipt.paymentDate || "—")}</td></tr>
+            <tr><td style="color:#6b7280;">Payment Mode</td><td style="font-weight:600;text-align:right;">${esc(receipt.paymentMode || "—")}</td></tr>
+            ${receipt.invoiceNumber ? `<tr><td style="color:#6b7280;">Invoice Reference</td><td style="font-weight:600;text-align:right;">${esc(receipt.invoiceNumber)}</td></tr>` : ""}
+            <tr><td style="color:#6b7280;">Amount Received</td><td style="font-weight:700;color:#047857;text-align:right;">${esc(amountFormatted)}</td></tr>
+          </table>
+          <p style="margin:0;font-size:12.5px;color:#6b7280;">Attachment: <strong>${esc(attachmentName)}</strong></p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const textBody = [
+    `Payment Receipt: ${receipt.paymentNumber}`,
+    `Customer: ${receipt.customerName}`,
+    `Payment Date: ${receipt.paymentDate || "—"}`,
+    `Payment Mode: ${receipt.paymentMode || "—"}`,
+    ...(receipt.invoiceNumber ? [`Invoice Reference: ${receipt.invoiceNumber}`] : []),
+    `Amount Received: ${amountFormatted}`,
+    "",
+    `Attached PDF: ${attachmentName}`,
+  ].join("\n");
+
+  const dispatchResult = await dispatchPlatformEmail({
+    category: "payment_notification",
+    to: uniqueRecipients,
+    subject,
+    htmlBody,
+    textBody,
+    attachments: [
+      {
+        filename: attachmentName,
+        content: base64Pdf,
+        contentType: "application/pdf",
+      },
+    ],
+    dedupeKey: `payment-receipt-email:${receipt.id}:${Math.floor(Date.now() / 10_000)}`,
+    referenceType: "payment_receipt",
+    referenceId: receipt.id,
+  });
+
+  if (!dispatchResult.sent) {
+    return {
+      recipients: uniqueRecipients,
+      sentCount: 0,
+      success: false,
+      error: dispatchResult.error || "Failed to send payment receipt email.",
+    };
   }
 
   let outbox: PaymentReceiptEmailOutboxItem[] = [];
@@ -250,11 +355,22 @@ export function sendThankYouNoteEmail(
     receiptId: receipt.id,
     paymentNumber: receipt.paymentNumber,
     recipients: uniqueRecipients,
-    subject: `Thank you for your payment — ${receipt.paymentNumber}`,
+    subject,
     amount: receipt.amountReceived,
     createdAt: new Date().toISOString(),
   };
 
   localStorage.setItem(THANK_YOU_OUTBOX_KEY, JSON.stringify([item, ...outbox].slice(0, 100)));
+
+  void notifyBusinessEvent({
+    category: "payment_notification",
+    module: "Payment Receipts",
+    title: `Payment Receipt Mail Sent — ${receipt.paymentNumber}`,
+    summary: `Payment receipt ${receipt.paymentNumber} (${amountFormatted}) with PDF attachment was sent to ${uniqueRecipients.join(", ")}.`,
+    documentNumber: receipt.paymentNumber,
+    actionLink: "/sales/payment-receipts",
+    dedupeKey: `payment-receipt-mail-sent-${receipt.id}`,
+  });
+
   return { recipients: uniqueRecipients, sentCount: uniqueRecipients.length, success: true };
 }
